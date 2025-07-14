@@ -3,19 +3,23 @@ import { Binary } from "./Binary";
 import { Config as ConfigClass } from './Config';
 import { spawn } from "child_process";
 import { ProcessResponse, ResponseEngine } from "../@types/Engine";
+import { BinaryType } from "../@types/Binary";
 
 class Engine{
     private name: string;
     private config: any;
     private arguments: any;
-    private binaryPath: string;
+    private binary: BinaryType;
     private timeout: number;
 
     constructor(name: string, timeout = 30000){
         this.name = name; 
         this.config = this.setConfig(name);
-        const binaryPath = Binary.get();
-        this.binaryPath = path.resolve(__dirname, '../bin', binaryPath);
+        const binary: BinaryType = Binary.get();
+        this.binary = {
+            query_engine: path.resolve(__dirname, '../bin', binary.query_engine),
+            schema_engine: path.resolve(__dirname, '../bin', binary.schema_engine),
+        }
         this.arguments = this.setArguments();
         this.timeout = timeout;
     }
@@ -62,9 +66,9 @@ class Engine{
         return this.config;
     }
 
-    async run(args: []){
+    async run(binary:string, args: []){
         return new Promise<ResponseEngine>((resolve, reject) => {
-            const child = spawn(this.binaryPath, [...this.arguments, ...args]);
+            const child = spawn(this.binary[binary as keyof BinaryType], [...this.arguments, ...args]);
 
             let stdoutBuffer = '';
             let isResolved = false;
