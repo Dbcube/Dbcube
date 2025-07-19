@@ -29,12 +29,14 @@ class Engine{
         if(this.config.type=='sqlite'){
             args = [
                 '--id', 'dbcube-'+this.name,
+                '--database-ref', this.name,
                 '--database', this.config.config.DATABASE+".db",
                 '--motor', this.config.type
             ];
         }else{
             args = [
                 '--id', 'dbcube-'+this.name,
+                '--database-ref', this.name,
                 '--database', this.config.config.DATABASE,
                 '--host', this.config.config.HOST,
                 '--port', this.config.config.PORT,
@@ -71,6 +73,7 @@ class Engine{
             const child = spawn(this.binary[binary as keyof BinaryType], [...this.arguments, ...args]);
 
             let stdoutBuffer = '';
+            let stderrBuffer = '';
             let isResolved = false;
 
             const timeoutId = setTimeout(() => {
@@ -91,7 +94,7 @@ class Engine{
 
             child.stdout.on('data', (data) => {
                 stdoutBuffer += data.toString();
-                //console.log(stdoutBuffer)
+                console.log(stdoutBuffer)
                 
                 // Buscar respuesta JSON completa
                 const match = stdoutBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
@@ -114,10 +117,11 @@ class Engine{
             });
 
             child.stderr.on('data', (data) => {
-                stdoutBuffer += data.toString();
+                stderrBuffer += data.toString();
+                console.log(stderrBuffer)
                 
                 // Buscar respuesta JSON completa
-                const match = stdoutBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
+                const match = stderrBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
                 if (match) {
                     try {
                         const response: ProcessResponse = JSON.parse(match[1]);

@@ -62,5 +62,8 @@
     "rollup": "^4.36.0",
     "tsup": "^8.4.0",
     "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "sqlite3": "^5.1.7"
   }
 }
