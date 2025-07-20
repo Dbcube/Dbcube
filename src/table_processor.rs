@@ -1,0 +1,887 @@
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DMLAction {
+    pub operation: String,
+    pub target: String,
+    pub data: Value,
+    pub conditions: Option<Value>,
+}
+
+impl fmt::Display for DMLAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} on {} with data: {}",
+            self.operation, self.target, self.data
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldProperties {
+    pub field_type: Option<String>,
+    pub length: Option<String>,
+    pub required: Option<String>,
+    pub primary: Option<String>,
+    pub auto_increment: Option<String>,
+    pub unique: Option<String>,
+    pub index: Option<String>,
+    pub unsigned: Option<String>,
+    pub zerofill: Option<String>,
+    pub options: Option<Vec<String>>,
+    pub enum_values: Option<Vec<String>>,
+    pub default_value: Option<String>,
+    pub foreign: Option<HashMap<String, String>>,
+    pub value: Option<String>,
+    pub comment: Option<String>,
+    pub nullable: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedSchema {
+    pub database: String,
+    pub table: String,
+    pub column: HashMap<String, FieldProperties>,
+    pub table_description: String,
+}
+
+pub struct ColumnProcessor {
+    type_mapper: TypeMapper,
+    compute_manager: ComputeManager,
+}
+
+impl ColumnProcessor {
+    pub fn new() -> Self {
+        ColumnProcessor {
+            type_mapper: TypeMapper::new(),
+            compute_manager: ComputeManager::new(),
+        }
+    }
+
+    pub fn process(
+        &self,
+        file_path: &str,
+        db_type: &str,
+        database_ref: &str,
+        mode: &str,
+    ) -> Result<Vec<DMLAction>, String> {
+        let parsed_schema = self.parse_column_from_file(file_path)?;
+
+        match mode {
+            "fresh" => self.generate_fresh_queries_dml(&parsed_schema, db_type, database_ref),
+            "refresh" => self.generate_refresh_queries_dml(&parsed_schema, db_type, database_ref),
+            _ => Err(format!("Modo no soportado: {}", mode)),
+        }
+    }
+
+    pub fn parse_column_from_file(&self, file_path: &str) -> Result<ParsedSchema, String> {
+        let content = fs::read_to_string(file_path)
+            .map_err(|e| format!("Error leyendo archivo {}: {}", file_path, e))?;
+
+        self.parse_column(&content)
+    }
+
+    pub fn parse_column(&self, content: &str) -> Result<ParsedSchema, String> {
+        let mut database = String::new();
+        let mut table = String::new();
+        let mut table_description = String::new();
+
+        // Extraer nombre de la base de datos
+        let db_regex = Regex::new(r#"@database\("([^"]+)"\);"#).unwrap();
+        if let Some(captures) = db_regex.captures(content) {
+            database = captures[1].to_string();
+        }
+
+        // Extraer nombre de la tabla y descripción
+        let table_regex = Regex::new(
+            r#"@meta\s*\(\s*\{\s*name:\s*"([^"]+)"\s*;\s*description:\s*"([^"]+)"\s*;\s*\}\s*\);"#,
+        )
+        .unwrap();
+        if let Some(captures) = table_regex.captures(content) {
+            table = captures[1].to_string();
+            table_description = captures[2].to_string();
+        }
+
+        // Extraer columnas
+        let column = self.extract_columns(content)?;
+
+        Ok(ParsedSchema {
+            database,
+            table,
+            column,
+            table_description,
+        })
+    }
+
+    fn extract_columns(&self, content: &str) -> Result<HashMap<String, FieldProperties>, String> {
+        let mut column = HashMap::new();
+
+        // Buscar el inicio de @columns({
+        let column_start = content
+            .find("@columns({")
+            .ok_or("No se encontró @columns({ en el contenido")?;
+
+        let mut open_braces = 0;
+        let mut column_content = String::new();
+        let mut i = column_start + 10; // Posición después de '@columns({'
+
+        let chars: Vec<char> = content.chars().collect();
+        while i < chars.len() {
+            match chars[i] {
+                '{' => open_braces += 1,
+                '}' => {
+                    if open_braces == 0 {
+                        if i + 1 < chars.len() && chars[i + 1] == ')' {
+                            // Terminamos aquí
+                        }
+                        break;
+                    }
+                    open_braces -= 1;
+                }
+                _ => {}
+            }
+            column_content.push(chars[i]);
+            i += 1;
+        }
+
+        // Procesar el contenido del esquema
+        let fields = self.extract_fields(&column_content)?;
+
+        for field in fields {
+            let field_props = self.extract_field_properties(&field.content)?;
+            column.insert(field.name, field_props);
+        }
+
+        Ok(column)
+    }
+
+    fn extract_fields(&self, column_definition: &str) -> Result<Vec<FieldMatch>, String> {
+        let mut fields = Vec::new();
+        let mut i = 0;
+        let chars: Vec<char> = column_definition.chars().collect();
+
+        while i < chars.len() {
+            // Buscar el siguiente nombre de campo
+            let remaining: String = chars[i..].iter().collect();
+            let field_regex = Regex::new(r"^\s*(\w+)\s*:\s*\{").unwrap();
+
+            if let Some(captures) = field_regex.captures(&remaining) {
+                let field_name = captures[1].to_string();
+                let field_start = i + captures.get(0).unwrap().end();
+
+                // Encontrar el contenido del campo balanceando llaves
+                let mut brace_count = 1;
+                let mut j = field_start;
+                let mut field_content = String::new();
+
+                while j < chars.len() && brace_count > 0 {
+                    match chars[j] {
+                        '{' => brace_count += 1,
+                        '}' => brace_count -= 1,
+                        _ => {}
+                    }
+
+                    if brace_count > 0 {
+                        field_content.push(chars[j]);
+                    }
+                    j += 1;
+                }
+
+                fields.push(FieldMatch {
+                    name: field_name,
+                    content: field_content,
+                });
+
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+
+        Ok(fields)
+    }
+
+    // FUNCIÓN CORREGIDA: Ahora maneja correctamente los valores complejos como @compute
+    fn extract_field_properties(&self, field_content: &str) -> Result<FieldProperties, String> {
+        let mut props = FieldProperties {
+            field_type: None,
+            length: None,
+            required: None,
+            primary: None,
+            auto_increment: None,
+            unique: None,
+            index: None,
+            unsigned: None,
+            zerofill: None,
+            options: None,
+            enum_values: None,
+            default_value: None,
+            foreign: None,
+            value: None,
+            comment: None,
+            nullable: None,
+        };
+
+        // Procesar el contenido caracter por caracter para manejar correctamente
+        // los valores complejos que pueden contener puntos y comas internos
+        let chars: Vec<char> = field_content.chars().collect();
+        let mut i = 0;
+
+        while i < chars.len() {
+            // Saltear espacios en blanco
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+
+            if i >= chars.len() {
+                break;
+            }
+
+            // Buscar el nombre de la propiedad
+            let mut prop_name = String::new();
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                prop_name.push(chars[i]);
+                i += 1;
+            }
+
+            if prop_name.is_empty() {
+                i += 1;
+                continue;
+            }
+
+            // Saltear espacios y buscar ':'
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+
+            if i >= chars.len() || chars[i] != ':' {
+                i += 1;
+                continue;
+            }
+
+            i += 1; // Saltar el ':'
+
+            // Saltear espacios después del ':'
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+
+            if i >= chars.len() {
+                break;
+            }
+
+            // Extraer el valor de la propiedad
+            let prop_value = self.extract_property_value(&chars, &mut i)?;
+
+            // Asignar el valor a la propiedad correspondiente
+            match prop_name.as_str() {
+                "type" => props.field_type = Some(self.clean_string_value(&prop_value)),
+                "length" => {
+                    let length_val = self.clean_string_value(&prop_value);
+                    props.length = Some(length_val);
+                }
+                "required" => props.required = Some(self.clean_string_value(&prop_value)),
+                "primary" => props.primary = Some(self.clean_string_value(&prop_value)),
+                "autoIncrement" => {
+                    props.auto_increment = Some(self.clean_string_value(&prop_value))
+                }
+                "unique" => props.unique = Some(self.clean_string_value(&prop_value)),
+                "index" => props.index = Some(self.clean_string_value(&prop_value)),
+                "unsigned" => props.unsigned = Some(self.clean_string_value(&prop_value)),
+                "zerofill" => props.zerofill = Some(self.clean_string_value(&prop_value)),
+                "options" => {
+                    let options_arr = self.parse_array_value(&prop_value);
+                    props.options = Some(options_arr.clone());
+                    self.process_options(&options_arr, &mut props);
+                }
+                "enumValues" => props.enum_values = Some(self.parse_array_value(&prop_value)),
+                "defaultValue" => props.default_value = Some(self.clean_string_value(&prop_value)),
+                "value" => props.value = Some(prop_value), // Mantener valor original para @compute
+                "comment" => props.comment = Some(self.clean_string_value(&prop_value)),
+                "nullable" => props.nullable = Some(self.clean_string_value(&prop_value)),
+                "foreign" => props.foreign = Some(self.parse_object_value(&prop_value)),
+                _ => {}
+            }
+        }
+
+        Ok(props)
+    }
+
+    // NUEVA FUNCIÓN: Extrae correctamente el valor de una propiedad manejando estructuras complejas
+    fn extract_property_value(&self, chars: &[char], i: &mut usize) -> Result<String, String> {
+        let mut value = String::new();
+        let mut paren_count = 0;
+        let mut brace_count = 0;
+        let mut bracket_count = 0;
+        let mut in_string = false;
+        let mut string_char = '\0';
+        let mut escape_next = false;
+
+        while *i < chars.len() {
+            let ch = chars[*i];
+
+            if escape_next {
+                value.push(ch);
+                escape_next = false;
+                *i += 1;
+                continue;
+            }
+
+            if ch == '\\' && in_string {
+                value.push(ch);
+                escape_next = true;
+                *i += 1;
+                continue;
+            }
+
+            if !in_string && (ch == '"' || ch == '\'') {
+                in_string = true;
+                string_char = ch;
+                value.push(ch);
+                *i += 1;
+                continue;
+            }
+
+            if in_string && ch == string_char {
+                in_string = false;
+                value.push(ch);
+                *i += 1;
+                continue;
+            }
+
+            if !in_string {
+                match ch {
+                    '(' => paren_count += 1,
+                    ')' => {
+                        if paren_count > 0 {
+                            paren_count -= 1;
+                        }
+                    }
+                    '{' => brace_count += 1,
+                    '}' => {
+                        if brace_count > 0 {
+                            brace_count -= 1;
+                        }
+                    }
+                    '[' => bracket_count += 1,
+                    ']' => {
+                        if bracket_count > 0 {
+                            bracket_count -= 1;
+                        }
+                    }
+                    ';' => {
+                        // Solo terminar en ';' si no estamos dentro de estructuras anidadas
+                        if paren_count == 0 && brace_count == 0 && bracket_count == 0 {
+                            *i += 1; // Saltar el ';'
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            value.push(ch);
+            *i += 1;
+        }
+
+        Ok(value.trim().to_string())
+    }
+
+    // Nueva función para procesar opciones
+    fn process_options(&self, options: &[String], props: &mut FieldProperties) {
+        for option in options {
+            match option.to_lowercase().as_str() {
+                "primary" => props.primary = Some("true".to_string()),
+                "autoincrement" | "auto_increment" => {
+                    props.auto_increment = Some("true".to_string())
+                }
+                "unique" => props.unique = Some("true".to_string()),
+                "index" => props.index = Some("true".to_string()),
+                "not null" => props.nullable = Some("false".to_string()),
+                "null" => props.nullable = Some("true".to_string()),
+                "unsigned" => props.unsigned = Some("true".to_string()),
+                "zerofill" => props.zerofill = Some("true".to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    fn clean_string_value(&self, value: &str) -> String {
+        let trimmed = value.trim();
+        if (trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+        {
+            trimmed[1..trimmed.len() - 1].to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    fn parse_array_value(&self, value: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        let trimmed = value.trim();
+
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let inner = &trimmed[1..trimmed.len() - 1];
+            for item in inner.split(',') {
+                let clean_item = self.clean_string_value(item.trim());
+                if !clean_item.is_empty() {
+                    result.push(clean_item);
+                }
+            }
+        }
+
+        result
+    }
+
+    fn parse_object_value(&self, value: &str) -> HashMap<String, String> {
+        let mut result = HashMap::new();
+        let trimmed = value.trim();
+
+        if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            let inner = &trimmed[1..trimmed.len() - 1];
+            let prop_regex = Regex::new(r"(\w+)\s*:\s*([^;,}]+)[;,}]?").unwrap();
+
+            for captures in prop_regex.captures_iter(inner) {
+                let key = captures[1].to_string();
+                let val = self.clean_string_value(&captures[2]);
+                result.insert(key, val);
+            }
+        }
+
+        result
+    }
+
+    fn generate_refresh_queries_dml(
+        &self,
+        schema: &ParsedSchema,
+        db_type: &str,
+        database_ref: &str,
+    ) -> Result<Vec<DMLAction>, String> {
+        let mut dml_actions = Vec::new();
+
+        // 1. Eliminar tabla si existe
+        dml_actions.push(DMLAction {
+            operation: "drop_table".to_string(),
+            target: schema.table.clone(),
+            data: json!({
+                "if_exists": true
+            }),
+            conditions: None,
+        });
+
+        // 2. Crear tabla
+        let table_definition = self.build_table_definition(&schema.column, db_type)?;
+        dml_actions.push(DMLAction {
+            operation: "create_table".to_string(),
+            target: schema.table.clone(),
+            data: json!({
+                "definition": table_definition,
+                "database": schema.database,
+                "description": schema.table_description
+            }),
+            conditions: None,
+        });
+
+        // 3. Limpiar metadata
+        dml_actions.push(DMLAction {
+            operation: "delete".to_string(),
+            target: "dbcube_metadata_config".to_string(),
+            data: json!({}),
+            conditions: Some(json!({
+                "name": schema.table
+            })),
+        });
+
+        // 4. Registrar en metadata
+        dml_actions.push(DMLAction {
+            operation: "insert".to_string(),
+            target: "dbcube_metadata_config".to_string(),
+            data: json!({
+                "name": schema.table,
+                "description": schema.table_description,
+                "database_ref": database_ref,
+                "type": "table"
+            }),
+            conditions: None,
+        });
+
+        // 5. Manejar computes
+        let compute_actions =
+            self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
+        dml_actions.extend(compute_actions);
+
+        Ok(dml_actions)
+    }
+
+    fn generate_fresh_queries_dml(
+        &self,
+        schema: &ParsedSchema,
+        db_type: &str,
+        database_ref: &str,
+    ) -> Result<Vec<DMLAction>, String> {
+        let mut dml_actions = Vec::new();
+
+        // 1. Crear tabla si no existe
+        let table_definition = self.build_table_definition(&schema.column, db_type)?;
+        dml_actions.push(DMLAction {
+            operation: "create_table_if_not_exists".to_string(),
+            target: schema.table.clone(),
+            data: json!({
+                "definition": table_definition,
+                "database": schema.database,
+                "description": schema.table_description
+            }),
+            conditions: None,
+        });
+
+        // 2. Alterar tabla (agregar nuevas columnas)
+        for (field_name, field_props) in &schema.column {
+            // Solo agregar columnas que no sean computes
+            if field_props.field_type.is_some() && field_props.value.is_none() {
+                let column_def = self.build_column_definition(field_name, field_props, db_type)?;
+                dml_actions.push(DMLAction {
+                    operation: "alter_table_add_column".to_string(),
+                    target: schema.table.clone(),
+                    data: json!({
+                        "column": column_def,
+                        "if_not_exists": true
+                    }),
+                    conditions: None,
+                });
+            }
+        }
+
+        // 3. Actualizar computes
+        let compute_actions =
+            self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
+        dml_actions.extend(compute_actions);
+
+        Ok(dml_actions)
+    }
+
+    fn build_table_definition(
+        &self,
+        columns: &HashMap<String, FieldProperties>,
+        db_type: &str,
+    ) -> Result<Value, String> {
+        let mut table_columns = json!({});
+        let mut primary_keys = Vec::new();
+        let mut foreign_keys = Vec::new();
+        let mut unique_constraints = Vec::new();
+        let mut indexes = Vec::new();
+
+        for (field_name, field_props) in columns {
+            // Solo procesar columnas que no sean computes
+            if field_props.field_type.is_some() && field_props.value.is_none() {
+                let column_def = self.build_column_definition(field_name, field_props, db_type)?;
+                table_columns[field_name] = column_def;
+
+                // Recopilar constraints
+                if field_props.primary == Some("true".to_string()) {
+                    primary_keys.push(field_name.clone());
+                }
+
+                if field_props.unique == Some("true".to_string()) {
+                    unique_constraints.push(field_name.clone());
+                }
+
+                if field_props.index == Some("true".to_string()) {
+                    indexes.push(json!({
+                        "name": format!("idx_{}", field_name),
+                        "columns": [field_name],
+                        "type": "BTREE"
+                    }));
+                }
+
+                if let Some(foreign) = &field_props.foreign {
+                    foreign_keys.push(json!({
+                        "column": field_name,
+                        "references": foreign
+                    }));
+                }
+            }
+        }
+
+        Ok(json!({
+            "columns": table_columns,
+            "constraints": {
+                "primary_keys": primary_keys,
+                "foreign_keys": foreign_keys,
+                "unique_constraints": unique_constraints,
+                "indexes": indexes
+            }
+        }))
+    }
+
+    fn build_column_definition(
+        &self,
+        field_name: &str,
+        field_props: &FieldProperties,
+        db_type: &str,
+    ) -> Result<Value, String> {
+        let mut column_def = json!({
+            "name": field_name,
+            "type": field_props.field_type.as_ref().unwrap_or(&"TEXT".to_string()),
+            "nullable": true,
+            "default": null
+        });
+
+        // Mapear tipo
+        if let Some(field_type) = &field_props.field_type {
+            let mapped_type =
+                self.type_mapper
+                    .map_type(field_type, db_type, field_props.length.as_deref());
+            column_def["type"] = json!(mapped_type);
+        }
+
+        // Longitud
+        if let Some(length) = &field_props.length {
+            column_def["length"] = json!(length);
+        }
+
+        // Nullable - determinar basado en opciones o propiedades
+        let is_nullable = match &field_props.nullable {
+            Some(nullable) => nullable == "true",
+            None => {
+                // Verificar en opciones
+                if let Some(options) = &field_props.options {
+                    !options.iter().any(|opt| opt.to_lowercase() == "not null")
+                } else {
+                    true
+                }
+            }
+        };
+        column_def["nullable"] = json!(is_nullable);
+
+        // Valor por defecto
+        if let Some(default_value) = &field_props.default_value {
+            // Manejar valores especiales
+            match default_value.as_str() {
+                "CURRENT_TIMESTAMP" => column_def["default"] = json!("CURRENT_TIMESTAMP"),
+                val if val.parse::<i64>().is_ok() => {
+                    column_def["default"] = json!(val.parse::<i64>().unwrap())
+                }
+                val if val.parse::<f64>().is_ok() => {
+                    column_def["default"] = json!(val.parse::<f64>().unwrap())
+                }
+                _ => column_def["default"] = json!(default_value),
+            }
+        }
+
+        // Propiedades especiales
+        if field_props.primary == Some("true".to_string()) {
+            column_def["primary"] = json!(true);
+        }
+
+        if field_props.auto_increment == Some("true".to_string()) {
+            column_def["auto_increment"] = json!(true);
+        }
+
+        if field_props.unique == Some("true".to_string()) {
+            column_def["unique"] = json!(true);
+        }
+
+        if field_props.unsigned == Some("true".to_string()) {
+            column_def["unsigned"] = json!(true);
+        }
+
+        // Enum values
+        if let Some(enum_values) = &field_props.enum_values {
+            column_def["enum_values"] = json!(enum_values);
+        }
+
+        // Foreign key
+        if let Some(foreign) = &field_props.foreign {
+            column_def["foreign"] = json!(foreign);
+        }
+
+        // Comentario
+        if let Some(comment) = &field_props.comment {
+            column_def["comment"] = json!(comment);
+        }
+
+        Ok(column_def)
+    }
+
+    fn generate_compute_dml(
+        &self,
+        table: &str,
+        columns: &HashMap<String, FieldProperties>,
+        database_ref: &str,
+    ) -> Result<Vec<DMLAction>, String> {
+        let mut dml_actions = Vec::new();
+
+        // Crear tabla de computes si no existe
+        dml_actions.push(DMLAction {
+            operation: "create_table_if_not_exists".to_string(),
+            target: "dbcube_computes_config".to_string(),
+            data: json!({
+                "definition": {
+                    "columns": {
+                        "id": {"type": "INTEGER", "primary": true, "auto_increment": true, "nullable": false},
+                        "table_ref": {"type": "TEXT", "nullable": false},
+                        "column": {"type": "TEXT", "nullable": false},
+                        "type": {"type": "TEXT", "nullable": false},
+                        "instruction": {"type": "TEXT", "nullable": false}
+                    },
+                    "constraints": {
+                        "primary_keys": ["id"],
+                        "foreign_keys": [],
+                        "unique_constraints": [],
+                        "indexes": []
+                    }
+                }
+            }),
+            conditions: None,
+        });
+
+        // Limpiar computes existentes para esta tabla
+        dml_actions.push(DMLAction {
+            operation: "delete".to_string(),
+            target: "dbcube_computes_config".to_string(),
+            data: json!({}),
+            conditions: Some(json!({
+                "table_ref": table
+            })),
+        });
+
+        // Insertar nuevos computes
+        for (field_name, field_props) in columns {
+            if let Some(value) = &field_props.value {
+                if value.contains("@compute") {
+                    dml_actions.push(DMLAction {
+                        operation: "insert".to_string(),
+                        target: "dbcube_computes_config".to_string(),
+                        data: json!({
+                            "table_ref": table,
+                            "column": field_name,
+                            "database_ref": database_ref,
+                            "type": field_props.field_type.as_ref().unwrap_or(&"string".to_string()),
+                            "instruction": value
+                        }),
+                        conditions: None,
+                    });
+                }
+            }
+        }
+
+        Ok(dml_actions)
+    }
+}
+
+#[derive(Debug)]
+struct FieldMatch {
+    name: String,
+    content: String,
+}
+
+struct TypeMapper;
+
+impl TypeMapper {
+    fn new() -> Self {
+        TypeMapper
+    }
+
+    fn map_type(&self, type_name: &str, db_type: &str, length: Option<&str>) -> String {
+        match db_type.to_lowercase().as_str() {
+            "mysql" => self.map_mysql_type(type_name, length),
+            "postgresql" => self.map_postgresql_type(type_name, length),
+            "sqlite" => self.map_sqlite_type(type_name, length),
+            "mongodb" => self.map_mongodb_type(type_name, length),
+            _ => type_name.to_string(),
+        }
+    }
+
+    fn map_mysql_type(&self, type_name: &str, length: Option<&str>) -> String {
+        match type_name.to_lowercase().as_str() {
+            "string" | "varchar" => format!("VARCHAR({})", length.unwrap_or("255")),
+            "text" => "TEXT".to_string(),
+            "int" | "integer" => "INT".to_string(),
+            "bigint" => "BIGINT".to_string(),
+            "float" => "FLOAT".to_string(),
+            "double" => "DOUBLE".to_string(),
+            "decimal" => {
+                if let Some(len) = length {
+                    format!("DECIMAL({})", len)
+                } else {
+                    "DECIMAL(10,2)".to_string()
+                }
+            }
+            "boolean" | "bool" => "TINYINT(1)".to_string(),
+            "date" => "DATE".to_string(),
+            "datetime" => "DATETIME".to_string(),
+            "timestamp" => "TIMESTAMP".to_string(),
+            "json" => "JSON".to_string(),
+            "enum" => "ENUM".to_string(),
+            _ => type_name.to_uppercase(),
+        }
+    }
+
+    fn map_postgresql_type(&self, type_name: &str, length: Option<&str>) -> String {
+        match type_name.to_lowercase().as_str() {
+            "string" | "varchar" => format!("VARCHAR({})", length.unwrap_or("255")),
+            "text" => "TEXT".to_string(),
+            "int" | "integer" => "INTEGER".to_string(),
+            "bigint" => "BIGINT".to_string(),
+            "float" => "REAL".to_string(),
+            "double" => "DOUBLE PRECISION".to_string(),
+            "decimal" => {
+                if let Some(len) = length {
+                    format!("DECIMAL({})", len)
+                } else {
+                    "DECIMAL(10,2)".to_string()
+                }
+            }
+            "boolean" | "bool" => "BOOLEAN".to_string(),
+            "date" => "DATE".to_string(),
+            "datetime" => "TIMESTAMP".to_string(),
+            "timestamp" => "TIMESTAMP".to_string(),
+            "json" => "JSONB".to_string(),
+            "enum" => "TEXT".to_string(), // PostgreSQL maneja enums de forma diferente
+            _ => type_name.to_uppercase(),
+        }
+    }
+
+    fn map_sqlite_type(&self, type_name: &str, _length: Option<&str>) -> String {
+        match type_name.to_lowercase().as_str() {
+            "string" | "varchar" | "text" => "TEXT".to_string(),
+            "int" | "integer" | "bigint" => "INTEGER".to_string(),
+            "float" | "double" | "decimal" => "REAL".to_string(),
+            "boolean" | "bool" => "INTEGER".to_string(),
+            "date" | "datetime" | "timestamp" => "TEXT".to_string(),
+            "json" => "TEXT".to_string(),
+            "enum" => "TEXT".to_string(),
+            _ => "TEXT".to_string(),
+        }
+    }
+
+    fn map_mongodb_type(&self, type_name: &str, _length: Option<&str>) -> String {
+        match type_name.to_lowercase().as_str() {
+            "string" | "varchar" | "text" => "String".to_string(),
+            "int" | "integer" => "Int32".to_string(),
+            "bigint" => "Int64".to_string(),
+            "float" | "double" => "Double".to_string(),
+            "decimal" => "Decimal128".to_string(),
+            "boolean" | "bool" => "Boolean".to_string(),
+            "date" | "datetime" | "timestamp" => "Date".to_string(),
+            "json" => "Object".to_string(),
+            "enum" => "String".to_string(),
+            _ => "Mixed".to_string(),
+        }
+    }
+}
+
+struct ComputeManager;
+
+impl ComputeManager {
+    fn new() -> Self {
+        ComputeManager
+    }
+}

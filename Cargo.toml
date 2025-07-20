@@ -1,0 +1,31 @@
+[package]
+name = "schema-engine"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "schema-engine"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+rusqlite = "0.29"
+clap = { version = "4.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+sqlx = { version = "0.7", features = [
+    "runtime-tokio-rustls",
+    "mysql",
+    "postgres",
+    "sqlite",
+    "chrono",
+    "uuid",
+] }
+mongodb = "3.1"
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1.10"
+
+
+[target.'cfg(unix)'.dependencies]
+nix = "0.27"

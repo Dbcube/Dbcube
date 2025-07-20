@@ -1,0 +1,476 @@
+use anyhow::Result;
+use clap::Parser;
+use std::io::{self, Write};
+use std::path::Path;
+use serde::{Deserialize, Serialize};
+use chrono::Utc;
+mod database;
+use database::DatabaseManager;
+mod table_processor;
+use table_processor::ColumnProcessor;
+mod query;
+use query::QueryGenerator;
+
+#[derive(Parser, Debug)]
+#[command(name = "create-database")]
+#[command(about = "Create Database - Creates database if it doesn't exist")]
+pub struct Args {
+    #[arg(long)]
+    action: String,
+    
+    #[arg(long)]
+    database_ref: String,
+    
+    #[arg(long)]
+    database: String,
+    
+    /// Unique identifier for the process
+    #[arg(long)]
+    id: String,
+    
+    /// Database type (mysql, postgresql, sqlite, mongodb)
+    #[arg(long)]
+    motor: String,
+    
+    /// Path for database directory (for SQLite) or schema file (for parse_table)
+    #[arg(long)]
+    path: Option<String>,
+    
+    /// Database host (not required for SQLite)
+    #[arg(long)]
+    host: Option<String>,
+    
+    /// Database port (not required for SQLite)
+    #[arg(long)]
+    port: Option<u16>,
+    
+    /// Database user (not required for SQLite)
+    #[arg(long)]
+    user: Option<String>,
+    
+    /// Database password (not required for SQLite)
+    #[arg(long)]
+    password: Option<String>,
+    
+    /// DML JSON string for generate action
+    #[arg(long)]
+    dml: Option<String>,
+    
+    /// Mode for execute action (create or fresh)
+    #[arg(long)]
+    mode: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct ExecuteDML {
+    config_queries: Vec<String>,
+    regular_queries: Vec<String>,
+}
+
+impl Args {
+    fn validate(&self) -> Result<()> {
+        match self.motor.as_str() {
+            "mysql" | "postgresql" | "sqlite" | "mongodb" => {}
+            _ => return Err(anyhow::anyhow!("Unsupported database motor: {}", self.motor)),
+        }
+        
+        match self.action.as_str() {
+            "create_database" => {
+                if self.motor != "sqlite" {
+                    if self.host.is_none() {
+                        return Err(anyhow::anyhow!("--host is required for database type: {}", self.motor));
+                    }
+                    if self.port.is_none() {
+                        return Err(anyhow::anyhow!("--port is required for database type: {}", self.motor));
+                    }
+                    if self.user.is_none() {
+                        return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
+                    }
+                    if self.password.is_none() {
+                        return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+                    }
+                } else {
+                    if self.database.is_empty() {
+                        return Err(anyhow::anyhow!("--database is required for SQLite"));
+                    }
+                }
+            }
+            "parse_table" => {
+                if self.path.is_none() {
+                    return Err(anyhow::anyhow!("--path is required for parse_table action"));
+                }
+                // Verificar que el archivo existe
+                if let Some(path) = &self.path {
+                    let path_obj = Path::new(path);
+                    if !path_obj.exists() {
+                        return Err(anyhow::anyhow!("Schema file not found: {}", path));
+                    }
+                }
+            }
+            "generate" => {
+                if self.dml.is_none() {
+                    return Err(anyhow::anyhow!("--dml is required for generate action"));
+                }
+            }
+            "execute" => {
+                if self.dml.is_none() {
+                    return Err(anyhow::anyhow!("--dml is required for execute action"));
+                }
+                if self.mode.is_none() {
+                    return Err(anyhow::anyhow!("--mode is required for execute action"));
+                }
+                match self.mode.as_ref().unwrap().as_str() {
+                    "refresh" | "fresh" => {}
+                    _ => return Err(anyhow::anyhow!("--mode must be 'refresh' or 'fresh'"))
+                }
+            }
+            _ => {
+                return Err(anyhow::anyhow!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', or 'execute'", self.action));
+            }
+        }
+        
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct ProcessResponse {
+    status: u16,
+    message: String,
+    data: Option<serde_json::Value>,
+    timestamp: String,
+}
+
+impl ProcessResponse {
+    fn new(status: u16, message: &str, data: Option<serde_json::Value>) -> Self {
+        Self {
+            status,
+            message: message.to_string(),
+            data,
+            timestamp: Utc::now().to_rfc3339(),
+        }
+    }
+    
+    fn print(&self) {
+        eprintln!("⚡ {}", self.message);
+        println!("PROCESS_RESPONSE:{}", serde_json::to_string(self).unwrap());
+        io::stdout().flush().unwrap();
+        io::stderr().flush().unwrap();
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = Args::parse();
+    
+    if let Err(e) = args.validate() {
+        let response = ProcessResponse::new(
+            400,
+            &format!("[error] Validation failed: {}", e),
+            None
+        );
+        response.print();
+        return Err(e);
+    }
+    
+    println!("🚀 Database Creation Tool starting...");
+    println!("🗄️  Database name: {}", args.database);
+    println!("🔧 Database type: {}", args.motor);
+    
+    match args.action.as_str() {
+        "create_database" => {
+            if args.motor != "sqlite" {
+                println!("🌐 Host: {}", args.host.as_ref().unwrap());
+                println!("🔌 Port: {}", args.port.unwrap());
+                println!("👤 User: {}", args.user.as_ref().unwrap());
+            } else {
+                let database_path = if let Some(path) = &args.path {
+                    let path_obj = Path::new(path);
+                    let full_path = path_obj.join(&args.database);
+                    
+                    if path_obj.is_absolute() {
+                        full_path
+                    } else {
+                        std::env::current_dir()?.join(full_path)
+                    }
+                } else {
+                    std::env::current_dir()?.join(&args.database)
+                };
+                
+                println!("📁 Full path: {}", database_path.display());
+            }
+            
+            let db_manager = DatabaseManager::new();
+            println!("🔨 Creating database if it doesn't exist...");
+            match db_manager.create_database_if_not_exists(&args).await {
+                Ok(()) => {
+                    println!("✅ Database creation completed successfully");
+                }
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Failed to create database: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(e);
+                }
+            }
+        }
+        "parse_table" => {
+            let schema_path = args.path.as_ref().unwrap();
+            println!("📄 Schema file: {}", schema_path);
+            
+            println!("🔍 Parsing table schema...");
+            let processor = ColumnProcessor::new();
+            let mode = args.mode.as_deref().unwrap_or("fresh");
+            match processor.process(schema_path, &args.motor, &args.database_ref, mode) {
+                Ok(dml_actions) => {
+                    println!("✅ Schema parsing completed successfully");
+                    println!("📊 Generated {} DML actions", dml_actions.len());
+                    
+                    // Opcional: mostrar las acciones generadas
+                    for (i, action) in dml_actions.iter().enumerate() {
+                        println!("📝 Action {}: {}", i + 1, action);
+                    }
+                    
+                    let response = ProcessResponse::new(
+                        200,
+                        "[success] Schema parsed successfully",
+                        Some(serde_json::json!({
+                            "actions_count": dml_actions.len(),
+                            "actions": dml_actions
+                        }))
+                    );
+                    response.print();
+                }
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Failed to parse schema: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(anyhow::anyhow!("Failed to parse schema: {}", e));
+                }
+            }
+        }
+        "generate" => {
+            let dml_json = args.dml.as_ref().unwrap();
+            println!("🔄 Generating SQL queries from DML...");
+            
+            let mut query_generator = QueryGenerator::new();
+            
+            // Separar operaciones entre config y regulares
+            match query_generator.separate_operations(dml_json) {
+                Ok((config_operations, regular_operations)) => {
+                    println!("📋 Found {} config operations and {} regular operations", 
+                        config_operations.len(), regular_operations.len());
+                    
+                    // Generar queries para operaciones de config (config.db)
+                    let config_queries = if !config_operations.is_empty() {
+                        match serde_json::to_string(&config_operations) {
+                            Ok(config_json) => {
+                                match query_generator.generate_queries(&config_json, "sqlite") {
+                                    Ok(queries) => queries,
+                                    Err(e) => {
+                                        let response = ProcessResponse::new(
+                                            500,
+                                            &format!("[error] Failed to generate config queries: {}", e),
+                                            None
+                                        );
+                                        response.print();
+                                        return Err(anyhow::anyhow!("Failed to generate config queries: {}", e));
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                let response = ProcessResponse::new(
+                                    500,
+                                    &format!("[error] Failed to serialize config operations: {}", e),
+                                    None
+                                );
+                                response.print();
+                                return Err(anyhow::anyhow!("Failed to serialize config operations: {}", e));
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    
+                    // Generar queries para operaciones regulares
+                    let regular_queries = if !regular_operations.is_empty() {
+                        match serde_json::to_string(&regular_operations) {
+                            Ok(regular_json) => {
+                                match query_generator.generate_queries(&regular_json, &args.motor) {
+                                    Ok(queries) => queries,
+                                    Err(e) => {
+                                        let response = ProcessResponse::new(
+                                            500,
+                                            &format!("[error] Failed to generate regular queries: {}", e),
+                                            None
+                                        );
+                                        response.print();
+                                        return Err(anyhow::anyhow!("Failed to generate regular queries: {}", e));
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                let response = ProcessResponse::new(
+                                    500,
+                                    &format!("[error] Failed to serialize regular operations: {}", e),
+                                    None
+                                );
+                                response.print();
+                                return Err(anyhow::anyhow!("Failed to serialize regular operations: {}", e));
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    
+                    println!("✅ Query generation completed successfully");
+                    println!("🗃️  Generated {} config queries", config_queries.len());
+                    println!("🗄️  Generated {} regular queries", regular_queries.len());
+                    
+                    // Mostrar las queries generadas
+                    if !config_queries.is_empty() {
+                        println!("\n📝 Config Database Queries (SQLite):");
+                        for (i, query) in config_queries.iter().enumerate() {
+                            println!("  {}. {}", i + 1, query);
+                        }
+                    }
+                    
+                    if !regular_queries.is_empty() {
+                        println!("\n📝 Regular Database Queries ({}):", args.motor.to_uppercase());
+                        for (i, query) in regular_queries.iter().enumerate() {
+                            println!("  {}. {}", i + 1, query);
+                        }
+                    }
+                    
+                    let response = ProcessResponse::new(
+                        200,
+                        "[success] Queries generated successfully",
+                        Some(serde_json::json!({
+                            "config_queries": config_queries,
+                            "regular_queries": regular_queries,
+                            "database_type": args.motor
+                        }))
+                    );
+                    response.print();
+                }
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Failed to separate operations: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(anyhow::anyhow!("Failed to separate operations: {}", e));
+                }
+            }
+        }
+        "execute" => {
+            let dml_json = args.dml.as_ref().unwrap();
+            let mode = args.mode.as_ref().unwrap();
+            
+            println!("🔄 Executing DML queries...");
+            println!("📋 Mode: {}", mode);
+            
+            // Parsear el JSON del DML
+            let execute_dml: ExecuteDML = match serde_json::from_str(dml_json) {
+                Ok(dml) => dml,
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        400,
+                        &format!("[error] Failed to parse DML JSON: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(anyhow::anyhow!("Failed to parse DML JSON: {}", e));
+                }
+            };
+            
+            let db_manager = DatabaseManager::new();
+            
+            // Filtrar queries regular si el modo es 'create' - excluir DROP TABLE
+            let filtered_regular_queries = if mode == "create" {
+                execute_dml.regular_queries.into_iter()
+                    .filter(|query| !query.trim().to_uppercase().starts_with("DROP TABLE"))
+                    .collect::<Vec<_>>()
+            } else {
+                execute_dml.regular_queries
+            };
+            
+            println!("🗃️  Executing {} config queries", execute_dml.config_queries.len());
+            println!("🗄️  Executing {} regular queries", filtered_regular_queries.len());
+            
+            // Ejecutar config queries
+            if !execute_dml.config_queries.is_empty() {
+                println!("\n📝 Executing Config Database Queries (SQLite):");
+                match db_manager.execute_config_queries(&args, &execute_dml.config_queries).await {
+                    Ok(results) => {
+                        println!("✅ Config queries executed successfully");
+                        for (i, result) in results.iter().enumerate() {
+                            println!("  {}. Query result: {}", i + 1, result);
+                        }
+                    }
+                    Err(e) => {
+                        let response = ProcessResponse::new(
+                            500,
+                            &format!("[error] Failed to execute config queries: {}", e),
+                            None
+                        );
+                        response.print();
+                        return Err(anyhow::anyhow!("Failed to execute config queries: {}", e));
+                    }
+                }
+            }
+            
+            // Ejecutar regular queries
+            if !filtered_regular_queries.is_empty() {
+                println!("\n📝 Executing Regular Database Queries ({}):", args.motor.to_uppercase());
+                match db_manager.execute_regular_queries(&args, &filtered_regular_queries).await {
+                    Ok(results) => {
+                        println!("✅ Regular queries executed successfully");
+                        for (i, result) in results.iter().enumerate() {
+                            println!("  {}. Query result: {}", i + 1, result);
+                        }
+                    }
+                    Err(e) => {
+                        let response = ProcessResponse::new(
+                            500,
+                            &format!("[error] Failed to execute regular queries: {}", e),
+                            None
+                        );
+                        response.print();
+                        return Err(anyhow::anyhow!("Failed to execute regular queries: {}", e));
+                    }
+                }
+            }
+            
+            let response = ProcessResponse::new(
+                200,
+                "[success] DML queries executed successfully",
+                Some(serde_json::json!({
+                    "config_queries_count": execute_dml.config_queries.len(),
+                    "regular_queries_count": filtered_regular_queries.len(),
+                    "mode": mode,
+                    "database_type": args.motor
+                }))
+            );
+            response.print();
+        }
+        _ => {
+            let response = ProcessResponse::new(
+                400,
+                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', or 'execute'", args.action),
+                None
+            );
+            response.print();
+            return Err(anyhow::anyhow!("Unknown action: {}", args.action));
+        }
+    }
+    
+    Ok(())
+}
