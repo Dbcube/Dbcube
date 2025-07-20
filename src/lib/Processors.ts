@@ -515,6 +515,35 @@ export class TableProcessor {
     }
 }
 
+export class TriggerProcessor {
+
+  static async getTriggers(name: string): Promise<any[]> {
+      let triggers = [];
+      if(DbConfig.ifExist()){
+          await DbConfig.connect()
+          try {
+              // Verificar si la tabla computes existe antes de intentar acceder a ella
+              const tableExistsQuery = `SELECT name FROM sqlite_master WHERE type='table' AND name='dbcube_triggers_config'`;
+              const tableExistsResult = await DbConfig.query(tableExistsQuery);
+              
+              if (tableExistsResult.status === 'success' && tableExistsResult.data && tableExistsResult.data.length > 0) {
+                  const queryComputes = await DbConfig.query(`SELECT * FROM dbcube_triggers_config WHERE database_ref='${name}'`);
+                  triggers = queryComputes.data;
+              } else {
+                  // La tabla no existe, inicializar como array vacío
+                  triggers = [];
+              }
+          } catch (error) {
+              console.error('Error fetching computed fields:', error);
+              triggers = [];
+          }
+          await DbConfig.disconnect()
+      }
+      
+      return triggers;
+  }
+}
+
 // Utils
 function convertToType(value: any, type: DataType): any {
     switch (type) {
