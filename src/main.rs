@@ -233,13 +233,20 @@ async fn main() -> Result<()> {
                     for (i, action) in dml_actions.iter().enumerate() {
                         println!("📝 Action {}: {}", i + 1, action);
                     }
-                    
+                    let table_name = dml_actions.iter()
+                        .find(|action| action.operation == "create_table" || action.operation == "create_table_if_not_exists")
+                        .map(|action| action.target.clone())
+                        .unwrap_or_else(|| "unknown_table".to_string());
+
                     let response = ProcessResponse::new(
                         200,
                         "[success] Schema parsed successfully",
                         Some(serde_json::json!({
                             "actions_count": dml_actions.len(),
-                            "actions": dml_actions
+                            "actions": dml_actions,
+                            "database": args.database_ref,
+                            "motor": args.motor,
+                            "table": table_name
                         }))
                     );
                     response.print();

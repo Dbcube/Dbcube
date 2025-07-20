@@ -541,22 +541,28 @@ impl ColumnProcessor {
             conditions: None,
         });
 
-        // 2. Alterar tabla (agregar nuevas columnas)
-        for (field_name, field_props) in &schema.column {
-            // Solo agregar columnas que no sean computes
-            if field_props.field_type.is_some() && field_props.value.is_none() {
-                let column_def = self.build_column_definition(field_name, field_props, db_type)?;
-                dml_actions.push(DMLAction {
-                    operation: "alter_table_add_column".to_string(),
-                    target: schema.table.clone(),
-                    data: json!({
-                        "column": column_def,
-                        "if_not_exists": true
-                    }),
-                    conditions: None,
-                });
-            }
-        }
+        // 3. Limpiar metadata
+        dml_actions.push(DMLAction {
+            operation: "delete".to_string(),
+            target: "dbcube_metadata_config".to_string(),
+            data: json!({}),
+            conditions: Some(json!({
+                "name": schema.table
+            })),
+        });
+
+        // 4. Registrar en metadata
+        dml_actions.push(DMLAction {
+            operation: "insert".to_string(),
+            target: "dbcube_metadata_config".to_string(),
+            data: json!({
+                "name": schema.table,
+                "description": schema.table_description,
+                "database_ref": database_ref,
+                "type": "table"
+            }),
+            conditions: None,
+        });
 
         // 3. Actualizar computes
         let compute_actions =

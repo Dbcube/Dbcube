@@ -845,7 +845,7 @@ impl QueryGenerator {
 
         for operation in operations {
             match operation.target.as_str() {
-                "dbcube_metadata_config" | "dbcube_computes_config" => {
+                "dbcube_metadata_config" | "dbcube_computes_config" | "dbcube_schemas_config" => {
                     config_operations.push(operation);
                 }
                 _ => {

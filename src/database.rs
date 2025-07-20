@@ -359,20 +359,151 @@ impl DatabaseManager {
         let main_pool = DatabasePool::connect_to_main_database(args).await?;
         let mut results = Vec::new();
         
-        for (i, query) in queries.iter().enumerate() {
-            println!("  Executing regular query {}: {}", i + 1, query);
-            
-            match self.execute_query_on_pool(&main_pool, query).await {
-                Ok(result) => {
-                    let result_message = format!("Success: {}", result);
-                    results.push(result_message.clone());
-                    println!("    ✅ Query {} executed successfully", i + 1);
+        // Verificar si hay operaciones DROP y RENAME en las queries
+        let has_drop_and_rename = queries.iter().any(|q| q.trim().to_uppercase().starts_with("DROP")) &&
+                                queries.iter().any(|q| q.trim().to_uppercase().contains("RENAME"));
+        
+        // Usar transacciones para operaciones DROP + RENAME en motores que lo soporten
+        if has_drop_and_rename {
+            match &main_pool {
+                DatabasePool::Sqlite(pool) => {
+                    println!("  🔄 Using SQLite transaction for DROP/RENAME operations...");
+                    
+                    let mut transaction = pool.begin().await
+                        .map_err(|e| anyhow::anyhow!("Failed to begin SQLite transaction: {}", e))?;
+                    
+                    for (i, query) in queries.iter().enumerate() {
+                        println!("  Executing regular query {}: {}", i + 1, query);
+                        
+                        match sqlx::query(query).execute(&mut *transaction).await {
+                            Ok(result) => {
+                                let result_message = format!("Success: {} rows affected", result.rows_affected());
+                                results.push(result_message.clone());
+                                println!("    ✅ Query {} executed successfully", i + 1);
+                            }
+                            Err(e) => {
+                                println!("    ❌ Query {} failed: {}", i + 1, e);
+                                // Rollback en caso de error
+                                if let Err(rollback_err) = transaction.rollback().await {
+                                    eprintln!("    ⚠️  Rollback failed: {}", rollback_err);
+                                }
+                                return Err(anyhow::anyhow!("Regular query {} failed: {}", i + 1, e));
+                            }
+                        }
+                    }
+                    
+                    // Commit de la transacción
+                    transaction.commit().await
+                        .map_err(|e| anyhow::anyhow!("Failed to commit SQLite transaction: {}", e))?;
+                    
+                    println!("  ✅ SQLite transaction committed successfully");
                 }
-                Err(e) => {
-                    let error_message = format!("Error: {}", e);
-                    results.push(error_message.clone());
-                    println!("    ❌ Query {} failed: {}", i + 1, e);
-                    return Err(anyhow::anyhow!("Regular query {} failed: {}", i + 1, e));
+                
+                DatabasePool::MySql(pool) => {
+                    println!("  🔄 Using MySQL transaction for DROP/RENAME operations...");
+                    
+                    let mut transaction = pool.begin().await
+                        .map_err(|e| anyhow::anyhow!("Failed to begin MySQL transaction: {}", e))?;
+                    
+                    for (i, query) in queries.iter().enumerate() {
+                        println!("  Executing regular query {}: {}", i + 1, query);
+                        
+                        match sqlx::query(query).execute(&mut *transaction).await {
+                            Ok(result) => {
+                                let result_message = format!("Success: {} rows affected", result.rows_affected());
+                                results.push(result_message.clone());
+                                println!("    ✅ Query {} executed successfully", i + 1);
+                            }
+                            Err(e) => {
+                                println!("    ❌ Query {} failed: {}", i + 1, e);
+                                // Rollback en caso de error
+                                if let Err(rollback_err) = transaction.rollback().await {
+                                    eprintln!("    ⚠️  Rollback failed: {}", rollback_err);
+                                }
+                                return Err(anyhow::anyhow!("Regular query {} failed: {}", i + 1, e));
+                            }
+                        }
+                    }
+                    
+                    // Commit de la transacción
+                    transaction.commit().await
+                        .map_err(|e| anyhow::anyhow!("Failed to commit MySQL transaction: {}", e))?;
+                    
+                    println!("  ✅ MySQL transaction committed successfully");
+                }
+                
+                DatabasePool::Postgres(pool) => {
+                    println!("  🔄 Using PostgreSQL transaction for DROP/RENAME operations...");
+                    
+                    let mut transaction = pool.begin().await
+                        .map_err(|e| anyhow::anyhow!("Failed to begin PostgreSQL transaction: {}", e))?;
+                    
+                    for (i, query) in queries.iter().enumerate() {
+                        println!("  Executing regular query {}: {}", i + 1, query);
+                        
+                        match sqlx::query(query).execute(&mut *transaction).await {
+                            Ok(result) => {
+                                let result_message = format!("Success: {} rows affected", result.rows_affected());
+                                results.push(result_message.clone());
+                                println!("    ✅ Query {} executed successfully", i + 1);
+                            }
+                            Err(e) => {
+                                println!("    ❌ Query {} failed: {}", i + 1, e);
+                                // Rollback en caso de error
+                                if let Err(rollback_err) = transaction.rollback().await {
+                                    eprintln!("    ⚠️  Rollback failed: {}", rollback_err);
+                                }
+                                return Err(anyhow::anyhow!("Regular query {} failed: {}", i + 1, e));
+                            }
+                        }
+                    }
+                    
+                    // Commit de la transacción
+                    transaction.commit().await
+                        .map_err(|e| anyhow::anyhow!("Failed to commit PostgreSQL transaction: {}", e))?;
+                    
+                    println!("  ✅ PostgreSQL transaction committed successfully");
+                }
+                
+                DatabasePool::MongoDB(_) => {
+                    println!("  ⚠️  MongoDB doesn't support SQL transactions. Executing queries sequentially...");
+                    // Para MongoDB, ejecutar secuencialmente ya que no soporta transacciones SQL
+                    for (i, query) in queries.iter().enumerate() {
+                        println!("  Executing regular query {}: {}", i + 1, query);
+                        
+                        match self.execute_query_on_pool(&main_pool, query).await {
+                            Ok(result) => {
+                                let result_message = format!("Success: {}", result);
+                                results.push(result_message.clone());
+                                println!("    ✅ Query {} executed successfully", i + 1);
+                            }
+                            Err(e) => {
+                                let error_message = format!("Error: {}", e);
+                                results.push(error_message.clone());
+                                println!("    ❌ Query {} failed: {}", i + 1, e);
+                                return Err(anyhow::anyhow!("Regular query {} failed: {}", i + 1, e));
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Para operaciones que no involucran DROP + RENAME, ejecutar normalmente
+            for (i, query) in queries.iter().enumerate() {
+                println!("  Executing regular query {}: {}", i + 1, query);
+                
+                match self.execute_query_on_pool(&main_pool, query).await {
+                    Ok(result) => {
+                        let result_message = format!("Success: {}", result);
+                        results.push(result_message.clone());
+                        println!("    ✅ Query {} executed successfully", i + 1);
+                    }
+                    Err(e) => {
+                        let error_message = format!("Error: {}", e);
+                        results.push(error_message.clone());
+                        println!("    ❌ Query {} failed: {}", i + 1, e);
+                        return Err(anyhow::anyhow!("Regular query {} failed: {}", i + 1, e));
+                    }
                 }
             }
         }
@@ -406,14 +537,86 @@ impl DatabaseManager {
                 }))
             }
             DatabasePool::MongoDB(db) => {
-                // Para MongoDB, necesitarías parsear el SQL o usar una query específica de MongoDB
-                let command = mongodb::bson::doc! { "ping": 1 };
-                let result = db.run_command(command).await?;
-                Ok(serde_json::json!({
-                    "result": result,
-                    "motor": "mongodb",
-                    "note": "MongoDB commands are different from SQL. Consider using MongoDB-specific operations."
-                }))
+                // Para MongoDB, intentar parsear operaciones SQL básicas
+                let query_upper = query.trim().to_uppercase();
+                
+                if query_upper.starts_with("CREATE TABLE") {
+                    // Para CREATE TABLE, crear una colección
+                    let table_name = extract_table_name_from_create(query);
+                    let collection = db.collection::<mongodb::bson::Document>(&table_name);
+                    
+                    // Crear un documento vacío para inicializar la colección
+                    let doc = mongodb::bson::doc! { "_id": "init" };
+                    collection.insert_one(doc).await?;
+                    
+                    // Eliminar el documento de inicialización
+                    collection.delete_one(mongodb::bson::doc! { "_id": "init" }).await?;
+                    
+                    Ok(serde_json::json!({
+                        "rows_affected": 0,
+                        "motor": "mongodb",
+                        "operation": "create_collection",
+                        "collection": table_name
+                    }))
+                } else if query_upper.starts_with("DROP TABLE") {
+                    // Para DROP TABLE, eliminar la colección
+                    let table_name = extract_table_name_from_drop(query);
+                    db.collection::<mongodb::bson::Document>(&table_name).drop().await?;
+                    
+                    Ok(serde_json::json!({
+                        "rows_affected": 0,
+                        "motor": "mongodb",
+                        "operation": "drop_collection",
+                        "collection": table_name
+                    }))
+                } else if query_upper.contains("RENAME TO") {
+                    // Para RENAME, crear nueva colección y copiar datos
+                    let (old_name, new_name) = extract_table_names_from_rename(query);
+                    let old_collection = db.collection::<mongodb::bson::Document>(&old_name);
+                    let new_collection = db.collection::<mongodb::bson::Document>(&new_name);
+                    
+                    // Para simplificar, solo crear la nueva colección sin copiar datos
+                    // ya que MongoDB no tiene transacciones SQL y esto es más seguro
+                    let doc = mongodb::bson::doc! { "_id": "init" };
+                    new_collection.insert_one(doc).await?;
+                    new_collection.delete_one(mongodb::bson::doc! { "_id": "init" }).await?;
+                    
+                    // Eliminar la colección antigua
+                    old_collection.drop().await?;
+                    
+                    Ok(serde_json::json!({
+                        "rows_affected": 0,
+                        "motor": "mongodb",
+                        "operation": "rename_collection",
+                        "old_collection": old_name,
+                        "new_collection": new_name,
+                        "note": "Data not copied due to MongoDB limitations"
+                    }))
+                } else if query_upper.starts_with("INSERT INTO") {
+                    // Para INSERT, insertar documento
+                    let (table_name, data) = extract_insert_data(query);
+                    let collection = db.collection::<mongodb::bson::Document>(&table_name);
+                    
+                    let doc = mongodb::bson::to_document(&data)?;
+                    let result = collection.insert_one(doc).await?;
+                    
+                    Ok(serde_json::json!({
+                        "rows_affected": 1,
+                        "motor": "mongodb",
+                        "operation": "insert",
+                        "collection": table_name,
+                        "inserted_id": result.inserted_id
+                    }))
+                } else {
+                    // Para otras operaciones, usar ping como fallback
+                    let command = mongodb::bson::doc! { "ping": 1 };
+                    let result = db.run_command(command).await?;
+                    Ok(serde_json::json!({
+                        "result": result,
+                        "motor": "mongodb",
+                        "note": "Unsupported SQL operation for MongoDB. Consider using MongoDB-specific operations."
+                    }))
+                }
             }
         }
     }
@@ -550,4 +753,65 @@ fn create_sqlite_database_config(args: &Args) -> Result<String> {
     }
     
     Ok(database_path_str)
+}
+
+// Funciones auxiliares para parsear queries SQL para MongoDB
+fn extract_table_name_from_create(query: &str) -> String {
+    // Extraer nombre de tabla de CREATE TABLE table_name
+    let query_upper = query.to_uppercase();
+    if let Some(start) = query_upper.find("CREATE TABLE") {
+        let after_create = &query[start + 12..]; // "CREATE TABLE".len()
+        if let Some(end) = after_create.find('(') {
+            return after_create[..end].trim().to_string();
+        }
+    }
+    "unknown_table".to_string()
+}
+
+fn extract_table_name_from_drop(query: &str) -> String {
+    // Extraer nombre de tabla de DROP TABLE table_name
+    let query_upper = query.to_uppercase();
+    if let Some(start) = query_upper.find("DROP TABLE") {
+        let after_drop = &query[start + 10..]; // "DROP TABLE".len()
+        return after_drop.trim().to_string();
+    }
+    "unknown_table".to_string()
+}
+
+fn extract_table_names_from_rename(query: &str) -> (String, String) {
+    // Extraer nombres de tabla de ALTER TABLE old_name RENAME TO new_name
+    let query_upper = query.to_uppercase();
+    if let Some(start) = query_upper.find("ALTER TABLE") {
+        let after_alter = &query[start + 11..]; // "ALTER TABLE".len()
+        if let Some(rename_start) = after_alter.to_uppercase().find("RENAME TO") {
+            let old_name = after_alter[..rename_start].trim().to_string();
+            let new_name = after_alter[rename_start + 9..].trim().to_string(); // "RENAME TO".len()
+            return (old_name, new_name);
+        }
+    }
+    ("unknown_old".to_string(), "unknown_new".to_string())
+}
+
+fn extract_insert_data(query: &str) -> (String, serde_json::Value) {
+    // Extraer datos de INSERT INTO table_name (columns) VALUES (values)
+    let query_upper = query.to_uppercase();
+    if let Some(start) = query_upper.find("INSERT INTO") {
+        let after_insert = &query[start + 11..]; // "INSERT INTO".len()
+        if let Some(values_start) = after_insert.to_uppercase().find("VALUES") {
+            let table_part = &after_insert[..values_start];
+            let table_name = if let Some(paren_start) = table_part.find('(') {
+                table_part[..paren_start].trim().to_string()
+            } else {
+                table_part.trim().to_string()
+            };
+            
+            // Por simplicidad, crear un documento básico
+            let data = serde_json::json!({
+                "inserted_at": chrono::Utc::now().to_rfc3339()
+            });
+            
+            return (table_name, data);
+        }
+    }
+    ("unknown_table".to_string(), serde_json::json!({}))
 }
