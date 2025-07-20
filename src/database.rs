@@ -171,7 +171,8 @@ impl DatabaseManager {
                 type TEXT NOT NULL,
                 database_ref TEXT NOT NULL,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(name, database_ref)
             )
         "#;
         
@@ -186,7 +187,18 @@ impl DatabaseManager {
                 instruction TEXT NOT NULL,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(table_ref, column)
+                UNIQUE(table_ref, database_ref)
+            )
+        "#;
+        
+        // Crear tabla dbcube_schemas_config
+        let create_schemas_table = r#"
+            CREATE TABLE IF NOT EXISTS dbcube_schemas_config (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                table_ref TEXT NOT NULL,
+                database_ref TEXT NOT NULL,
+                struct TEXT NOT NULL,
+                UNIQUE(table_ref, database_ref)
             )
         "#;
         
@@ -199,6 +211,9 @@ impl DatabaseManager {
         sqlx::query(create_computes_table).execute(&config_pool).await
             .map_err(|e| anyhow::anyhow!("Failed to create dbcube_computes_config table: {}", e))?;
         
+        println!("Creating dbcube_schemas_config table...");
+            sqlx::query(create_schemas_table).execute(&config_pool).await
+                .map_err(|e| anyhow::anyhow!("Failed to create dbcube_schemas_config table: {}", e))?;
         Ok(())
     }
 
