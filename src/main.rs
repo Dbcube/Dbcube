@@ -10,6 +10,8 @@ mod table_processor;
 use table_processor::ColumnProcessor;
 mod query;
 use query::QueryGenerator;
+mod seeder_processor;
+use seeder_processor::SeederProcessor;
 
 #[derive(Parser, Debug)]
 #[command(name = "create-database")]
@@ -35,6 +37,10 @@ pub struct Args {
     /// Path for database directory (for SQLite) or schema file (for parse_table)
     #[arg(long)]
     path: Option<String>,
+    
+    /// Path for database directory (for SQLite) or schema file (for parse_table)
+    #[arg(long)]
+    schema_path: Option<String>,
     
     /// Database host (not required for SQLite)
     #[arg(long)]
@@ -96,11 +102,11 @@ impl Args {
                 }
             }
             "parse_table" => {
-                if self.path.is_none() {
-                    return Err(anyhow::anyhow!("--path is required for parse_table action"));
+                if self.schema_path.is_none() {
+                    return Err(anyhow::anyhow!("--schema-path is required for parse_table action"));
                 }
                 // Verificar que el archivo existe
-                if let Some(path) = &self.path {
+                if let Some(path) = &self.schema_path {
                     let path_obj = Path::new(path);
                     if !path_obj.exists() {
                         return Err(anyhow::anyhow!("Schema file not found: {}", path));
@@ -122,6 +128,11 @@ impl Args {
                 match self.mode.as_ref().unwrap().as_str() {
                     "refresh" | "fresh" => {}
                     _ => return Err(anyhow::anyhow!("--mode must be 'refresh' or 'fresh'"))
+                }
+            }
+            "seeder" => {
+                if self.schema_path.is_none() {
+                    return Err(anyhow::anyhow!("--schema-path is required for parse_table action"));
                 }
             }
             _ => {
@@ -218,7 +229,7 @@ async fn main() -> Result<()> {
             }
         }
         "parse_table" => {
-            let schema_path = args.path.as_ref().unwrap();
+            let schema_path = args.schema_path.as_ref().unwrap();
             println!("📄 Schema file: {}", schema_path);
             
             println!("🔍 Parsing table schema...");
@@ -468,10 +479,47 @@ async fn main() -> Result<()> {
             );
             response.print();
         }
+        "seeder" => {
+            let seeder_path = args.schema_path.as_ref().unwrap();
+            let motor = args.motor.clone();
+            let seeder = SeederProcessor::new(motor);
+            
+            
+            println!("🔄 Executing seeder...");
+            seeder.validate_cube_file(seeder_path)?;
+            let queries = seeder.execute_seeder(seeder_path)?;
+            
+            let db_manager = DatabaseManager::new();
+            println!("🔨 Creating seeders in database...");
+            match db_manager.execute_regular_queries(&args, &queries).await {
+                Ok(results) => {
+                    println!("✅ Regular queries executed successfully");
+                    for (i, result) in results.iter().enumerate() {
+                        println!("  {}. Query result: {}", i + 1, result);
+                    }
+                }
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Failed to create database: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(e);
+                }
+            }
+            
+            let response = ProcessResponse::new(
+                200,
+                "[success] Seeders executed successfully",
+                None
+            );
+            response.print();
+        }
         _ => {
             let response = ProcessResponse::new(
                 400,
-                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', or 'execute'", args.action),
+                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', 'seeder', or 'execute'", args.action),
                 None
             );
             response.print();

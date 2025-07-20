@@ -1,0 +1,453 @@
+use anyhow::Result;
+use chrono::Utc;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
+
+pub struct SeederProcessor {
+    database_type: String,
+}
+
+#[derive(Debug)]
+struct CubeData {
+    database: Option<String>,
+    table: String,
+    fields: Vec<String>,
+    dataset: Vec<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct ProcessResponse {
+    status: u16,
+    message: String,
+    data: Option<serde_json::Value>,
+    timestamp: String,
+}
+
+impl ProcessResponse {
+    fn new(status: u16, message: &str, data: Option<serde_json::Value>) -> Self {
+        Self {
+            status,
+            message: message.to_string(),
+            data,
+            timestamp: Utc::now().to_rfc3339(),
+        }
+    }
+
+    fn print(&self) {
+        eprintln!("⚡ {}", self.message);
+        println!("PROCESS_RESPONSE:{}", serde_json::to_string(self).unwrap());
+        io::stdout().flush().unwrap();
+        io::stderr().flush().unwrap();
+    }
+}
+
+impl SeederProcessor {
+    pub fn new(database_type: String) -> Self {
+        SeederProcessor { database_type }
+    }
+
+    pub fn execute_seeder(&self, cube_file_path: &str) -> Result<Vec<String>> {
+        let cube_data = self.parse_cube_file(cube_file_path)?;
+        self.generate_seeder_queries(&cube_data)
+    }
+
+    fn parse_cube_file(&self, file_path: &str) -> Result<CubeData> {
+        let content = fs::read_to_string(file_path)
+            .map_err(|e| anyhow::anyhow!("Failed to read cube file '{}': {}", file_path, e))?;
+
+        let database = self.extract_database(&content);
+        let table = self.extract_table(&content)?;
+        let fields = self.extract_fields(&content)?;
+        let dataset = self.extract_dataset(&content)?;
+
+        Ok(CubeData {
+            database,
+            table,
+            fields,
+            dataset,
+        })
+    }
+
+    fn extract_database(&self, content: &str) -> Option<String> {
+        let re = Regex::new(r#"@database\s*\(\s*"([^"]+)"\s*\)"#).unwrap();
+        if let Some(caps) = re.captures(content) {
+            Some(caps[1].to_string())
+        } else {
+            None
+        }
+    }
+
+    fn extract_table(&self, content: &str) -> Result<String> {
+        let re = Regex::new(r#"@table\s*\(\s*"([^"]+)"\s*\)"#).unwrap();
+        if let Some(caps) = re.captures(content) {
+            Ok(caps[1].to_string())
+        } else {
+            Err(anyhow::anyhow!("No @table directive found in cube file"))
+        }
+    }
+
+    fn extract_fields(&self, content: &str) -> Result<Vec<String>> {
+        let re = Regex::new(r#"@fields\s*\(\s*([^)]+)\s*\)"#).unwrap();
+        if let Some(caps) = re.captures(content) {
+            let fields_str = &caps[1];
+            let fields: Vec<String> = fields_str
+                .split(',')
+                .map(|field| {
+                    field
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'')
+                        .to_string()
+                })
+                .collect();
+
+            if fields.is_empty() {
+                return Err(anyhow::anyhow!("No fields found in @fields directive"));
+            }
+
+            Ok(fields)
+        } else {
+            Err(anyhow::anyhow!("No @fields directive found in cube file"))
+        }
+    }
+
+    fn extract_dataset(&self, content: &str) -> Result<Vec<Vec<String>>> {
+        // Buscar el bloque @dataset
+        let re = Regex::new(r#"(?s)@dataset\s*\(\s*(.*?)\s*\);"#).unwrap();
+        if let Some(caps) = re.captures(content) {
+            let dataset_str = &caps[1];
+
+            // Regex más flexible para capturar tuplas completas
+            let tuple_re = Regex::new(r#"\(\s*([^)]+)\s*\)"#).unwrap();
+            let mut dataset = Vec::new();
+
+            for tuple_match in tuple_re.captures_iter(dataset_str) {
+                let tuple_content = &tuple_match[1];
+
+                // Regex para extraer valores individuales entre comillas
+                let value_re = Regex::new(r#"["']([^"']+)["']"#).unwrap();
+                let values: Vec<String> = value_re
+                    .captures_iter(tuple_content)
+                    .map(|cap| cap[1].to_string())
+                    .collect();
+
+                if !values.is_empty() {
+                    dataset.push(values);
+                }
+            }
+
+            if dataset.is_empty() {
+                let response =
+                    ProcessResponse::new(400, "[error] No data found in @dataset directive", None);
+                response.print();
+                return Err(anyhow::anyhow!("No data found in @dataset directive"));
+            }
+
+            Ok(dataset)
+        } else {
+            let response = ProcessResponse::new(
+                404,
+                "[error] No @dataset directive found in cube file",
+                None,
+            );
+            response.print();
+            Err(anyhow::anyhow!("No @dataset directive found in cube file"))
+        }
+    }
+
+    fn generate_seeder_queries(&self, cube_data: &CubeData) -> Result<Vec<String>> {
+        let mut queries = Vec::new();
+
+        // Agregar query de uso de base de datos si está especificada
+        if let Some(database) = &cube_data.database {
+            queries.push(self.generate_use_database_query(database)?);
+        }
+
+        // Generar queries de inserción
+        for row in &cube_data.dataset {
+            if row.len() != cube_data.fields.len() {
+                return Err(anyhow::anyhow!(
+                    "Mismatch between fields count ({}) and row values count ({})",
+                    cube_data.fields.len(),
+                    row.len()
+                ));
+            }
+
+            let query = self.generate_insert_query(&cube_data.table, &cube_data.fields, row)?;
+            queries.push(query);
+        }
+
+        Ok(queries)
+    }
+
+    fn generate_use_database_query(&self, database: &str) -> Result<String> {
+        match self.database_type.as_str() {
+            "sqlite" => {
+                // SQLite no tiene USE DATABASE, pero podemos incluir un comentario
+                Ok(format!("-- Using database: {}", database))
+            }
+            "mysql" => Ok(format!("USE {};", database)),
+            "postgresql" => Ok(format!("\\c {};", database)),
+            "mongodb" => Ok(format!("use {};", database)),
+            _ => Err(anyhow::anyhow!(
+                "Unsupported database type: {}",
+                self.database_type
+            )),
+        }
+    }
+
+    fn generate_insert_query(
+        &self,
+        table: &str,
+        fields: &[String],
+        values: &[String],
+    ) -> Result<String> {
+        match self.database_type.as_str() {
+            "sqlite" | "mysql" | "postgresql" => {
+                let formatted_values: Vec<String> = values
+                    .iter()
+                    .map(|v| self.format_value_for_sql(v))
+                    .collect();
+
+                Ok(format!(
+                    "INSERT INTO {} ({}) VALUES ({});",
+                    table,
+                    fields.join(", "),
+                    formatted_values.join(", ")
+                ))
+            }
+            "mongodb" => {
+                // Para MongoDB, crear un documento JSON
+                let mut document_fields = Vec::new();
+                for (field, value) in fields.iter().zip(values.iter()) {
+                    document_fields.push(format!(
+                        "\"{}\": \"{}\"",
+                        field,
+                        value.replace("\"", "\\\"")
+                    ));
+                }
+
+                Ok(format!(
+                    "db.{}.insertOne({{{}}});",
+                    table,
+                    document_fields.join(", ")
+                ))
+            }
+            _ => Err(anyhow::anyhow!(
+                "Unsupported database type: {}",
+                self.database_type
+            )),
+        }
+    }
+
+    fn format_value_for_sql(&self, value: &str) -> String {
+        // Escapar comillas simples y envolver en comillas
+        format!("'{}'", value.replace("'", "''"))
+    }
+
+    // Método para ejecutar múltiples archivos .cube
+    pub fn execute_multiple_seeders(&self, cube_files: &[&str]) -> Result<Vec<String>> {
+        let mut all_queries = Vec::new();
+
+        for file_path in cube_files {
+            let mut queries = self.execute_seeder(file_path)?;
+            all_queries.append(&mut queries);
+        }
+
+        Ok(all_queries)
+    }
+
+    // Método para generar queries en batch (útil para mejor rendimiento)
+    pub fn generate_batch_insert_queries(
+        &self,
+        cube_file_path: &str,
+        batch_size: usize,
+    ) -> Result<Vec<String>> {
+        let cube_data = self.parse_cube_file(cube_file_path)?;
+        let mut queries = Vec::new();
+
+        // Agregar query de uso de base de datos si está especificada
+        if let Some(database) = &cube_data.database {
+            queries.push(self.generate_use_database_query(database)?);
+        }
+
+        match self.database_type.as_str() {
+            "sqlite" | "mysql" | "postgresql" => {
+                // Procesar en lotes
+                for chunk in cube_data.dataset.chunks(batch_size) {
+                    let mut values_list = Vec::new();
+
+                    for row in chunk {
+                        if row.len() != cube_data.fields.len() {
+                            return Err(anyhow::anyhow!(
+                                "Mismatch between fields count ({}) and row values count ({})",
+                                cube_data.fields.len(),
+                                row.len()
+                            ));
+                        }
+
+                        let formatted_values: Vec<String> =
+                            row.iter().map(|v| self.format_value_for_sql(v)).collect();
+
+                        values_list.push(format!("({})", formatted_values.join(", ")));
+                    }
+
+                    let batch_query = format!(
+                        "INSERT INTO {} ({}) VALUES {};",
+                        cube_data.table,
+                        cube_data.fields.join(", "),
+                        values_list.join(", ")
+                    );
+
+                    queries.push(batch_query);
+                }
+            }
+            "mongodb" => {
+                // Para MongoDB, crear inserciones múltiples
+                for chunk in cube_data.dataset.chunks(batch_size) {
+                    let mut documents = Vec::new();
+
+                    for row in chunk {
+                        if row.len() != cube_data.fields.len() {
+                            return Err(anyhow::anyhow!(
+                                "Mismatch between fields count ({}) and row values count ({})",
+                                cube_data.fields.len(),
+                                row.len()
+                            ));
+                        }
+
+                        let mut document_fields = Vec::new();
+                        for (field, value) in cube_data.fields.iter().zip(row.iter()) {
+                            document_fields.push(format!(
+                                "\"{}\": \"{}\"",
+                                field,
+                                value.replace("\"", "\\\"")
+                            ));
+                        }
+
+                        documents.push(format!("{{{}}}", document_fields.join(", ")));
+                    }
+
+                    queries.push(format!(
+                        "db.{}.insertMany([{}]);",
+                        cube_data.table,
+                        documents.join(", ")
+                    ));
+                }
+            }
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Unsupported database type: {}",
+                    self.database_type
+                ));
+            }
+        }
+
+        Ok(queries)
+    }
+
+    // Método de utilidad para validar archivo .cube
+    pub fn validate_cube_file(&self, cube_file_path: &str) -> Result<()> {
+        if !Path::new(cube_file_path).exists() {
+            return Err(anyhow::anyhow!(
+                "Cube file does not exist: {}",
+                cube_file_path
+            ));
+        }
+
+        let cube_data = self.parse_cube_file(cube_file_path)?;
+
+        // Validar que todos los rows tengan el mismo número de campos
+        for (i, row) in cube_data.dataset.iter().enumerate() {
+            if row.len() != cube_data.fields.len() {
+                return Err(anyhow::anyhow!(
+                    "Row {} has {} values but {} fields are defined",
+                    i + 1,
+                    row.len(),
+                    cube_data.fields.len()
+                ));
+            }
+        }
+
+        println!("Cube file validation successful:");
+        println!("  Database: {:?}", cube_data.database);
+        println!("  Table: {}", cube_data.table);
+        println!("  Fields: {:?}", cube_data.fields);
+        println!("  Rows: {}", cube_data.dataset.len());
+
+        Ok(())
+    }
+}
+
+// Función de utilidad para usar el SeederProcessor
+pub fn create_seeder_queries(database_type: &str, cube_file_path: &str) -> Result<Vec<String>> {
+    let seeder = SeederProcessor::new(database_type.to_string());
+    seeder.execute_seeder(cube_file_path)
+}
+
+pub fn create_batch_seeder_queries(
+    database_type: &str,
+    cube_file_path: &str,
+    batch_size: usize,
+) -> Result<Vec<String>> {
+    let seeder = SeederProcessor::new(database_type.to_string());
+    seeder.generate_batch_insert_queries(cube_file_path, batch_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::io::Write;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_parse_cube_file() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("test.cube");
+        let mut file = File::create(&file_path).unwrap();
+
+        writeln!(file, r#"@database("test");"#).unwrap();
+        writeln!(file, r#"@table("users");"#).unwrap();
+        writeln!(file, r#"@fields("name","last_name");"#).unwrap();
+        writeln!(file, r#"@dataset("#).unwrap();
+        writeln!(file, r#"    ("Albert", "Araya Cory"),"#).unwrap();
+        writeln!(file, r#"    ("Omar", "Araya Villareal")"#).unwrap();
+        writeln!(file, r#");"#).unwrap();
+
+        let seeder = SeederProcessor::new("mysql".to_string());
+        let result = seeder.parse_cube_file(file_path.to_str().unwrap());
+
+        assert!(result.is_ok());
+        let cube_data = result.unwrap();
+        assert_eq!(cube_data.database, Some("test".to_string()));
+        assert_eq!(cube_data.table, "users");
+        assert_eq!(cube_data.fields, vec!["name", "last_name"]);
+        assert_eq!(cube_data.dataset.len(), 2);
+    }
+
+    #[test]
+    fn test_generate_mysql_queries() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("test.cube");
+        let mut file = File::create(&file_path).unwrap();
+
+        writeln!(file, r#"@table("users");"#).unwrap();
+        writeln!(file, r#"@fields("name","age");"#).unwrap();
+        writeln!(file, r#"@dataset("#).unwrap();
+        writeln!(file, r#"    ("John", "25")"#).unwrap();
+        writeln!(file, r#");"#).unwrap();
+
+        let seeder = SeederProcessor::new("mysql".to_string());
+        let queries = seeder.execute_seeder(file_path.to_str().unwrap()).unwrap();
+
+        assert_eq!(queries.len(), 1);
+        assert_eq!(
+            queries[0],
+            "INSERT INTO users (name, age) VALUES ('John', '25');"
+        );
+    }
+}
