@@ -94,7 +94,7 @@ class Engine{
 
             child.stdout.on('data', (data) => {
                 stdoutBuffer += data.toString();
-                console.log(stdoutBuffer)
+                // console.log(stdoutBuffer)
                 
                 // Buscar respuesta JSON completa
                 const match = stdoutBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
@@ -118,7 +118,7 @@ class Engine{
 
             child.stderr.on('data', (data) => {
                 stderrBuffer += data.toString();
-                console.log(stderrBuffer)
+                // console.log(stderrBuffer)
                 
                 // Buscar respuesta JSON completa
                 const match = stderrBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
