@@ -12,6 +12,8 @@ mod query;
 use query::QueryGenerator;
 mod seeder_processor;
 use seeder_processor::SeederProcessor;
+mod trigger_processor;
+use trigger_processor::TriggerProcessor;
 
 #[derive(Parser, Debug)]
 #[command(name = "create-database")]
@@ -65,6 +67,10 @@ pub struct Args {
     /// Mode for execute action (create or fresh)
     #[arg(long)]
     mode: Option<String>,
+    
+    /// Ruta de salida para los archivos de triggers
+    #[arg(long)]
+    path_exit: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -133,6 +139,11 @@ impl Args {
             "seeder" => {
                 if self.schema_path.is_none() {
                     return Err(anyhow::anyhow!("--schema-path is required for parse_table action"));
+                }
+            }
+            "trigger" => {
+                if self.schema_path.is_none() {
+                    return Err(anyhow::anyhow!("--schema-path is required for trigger action"));
                 }
             }
             _ => {
@@ -516,10 +527,68 @@ async fn main() -> Result<()> {
             );
             response.print();
         }
+        "trigger" => {
+            let trigger_path = args.schema_path.as_ref().unwrap();
+            let motor = "sqlite"; // Forzar a sqlite para config.db
+            let mode = args.mode.as_deref().unwrap_or("fresh");
+            let path_exit = args.path_exit.as_deref().unwrap_or("dbcube/assets/triggers");
+            let processor = TriggerProcessor::new();
+
+            // Construir la ruta absoluta a config.db
+            let config_db_path = if let Some(base_path) = &args.path {
+                let mut p = std::path::PathBuf::from(base_path);
+                p.push("dbcube/config.db");
+                p.to_string_lossy().to_string()
+            } else {
+                "dbcube/config.db".to_string()
+            };
+
+            println!("🔄 Ejecutando trigger...");
+            let queries = match processor.process_with_output(trigger_path, motor, mode, path_exit) {
+                Ok(q) => q,
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Falló el procesamiento del trigger: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(e);
+                }
+            };
+
+            let db_manager = DatabaseManager::new();
+            println!("🔨 Ejecutando queries de trigger en config.db...");
+            // Aquí debes ejecutar las queries en config.db, no en la base de datos principal
+            match db_manager.execute_config_queries_path(&config_db_path, &vec![queries.clone()]).await {
+                Ok(results) => {
+                    println!("✅ Queries de trigger ejecutadas correctamente en config.db");
+                    for (i, result) in results.iter().enumerate() {
+                        println!("  {}. Resultado de la query: {}", i + 1, result);
+                    }
+                }
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Falló la ejecución de queries de trigger en config.db: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(e);
+                }
+            }
+
+            let response = ProcessResponse::new(
+                200,
+                "[success] Triggers ejecutados correctamente en config.db",
+                None
+            );
+            response.print();
+        }
         _ => {
             let response = ProcessResponse::new(
                 400,
-                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', 'seeder', or 'execute'", args.action),
+                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', 'trigger', 'seeder', or 'execute'", args.action),
                 None
             );
             response.print();

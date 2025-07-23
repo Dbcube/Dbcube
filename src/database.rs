@@ -355,6 +355,31 @@ impl DatabaseManager {
         Ok(results)
     }
 
+    /// Ejecuta queries en una base de datos SQLite específica (por ruta absoluta)
+    pub async fn execute_config_queries_path(&self, db_path: &str, queries: &[String]) -> Result<Vec<String>> {
+        let database_url = format!("sqlite:{}", db_path);
+        let pool = sqlx::SqlitePool::connect(&database_url).await
+            .map_err(|e| anyhow::anyhow!("SQLx connection failed for config database (ruta personalizada): {}", e))?;
+        let mut results = Vec::new();
+        for (i, query) in queries.iter().enumerate() {
+            println!("  Ejecutando config query {}: {}", i + 1, query);
+            match sqlx::query(query).execute(&pool).await {
+                Ok(result) => {
+                    let result_message = format!("Success: {} rows affected", result.rows_affected());
+                    results.push(result_message.clone());
+                    println!("    ✅ {}", result_message);
+                }
+                Err(e) => {
+                    let error_message = format!("Error: {}", e);
+                    results.push(error_message.clone());
+                    println!("    ❌ {}", error_message);
+                    return Err(anyhow::anyhow!("Config query {} failed: {}", i + 1, e));
+                }
+            }
+        }
+        Ok(results)
+    }
+
     pub async fn execute_regular_queries(&self, args: &Args, queries: &[String]) -> Result<Vec<String>> {
         let main_pool = DatabasePool::connect_to_main_database(args).await?;
         let mut results = Vec::new();
