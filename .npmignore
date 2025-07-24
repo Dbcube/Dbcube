@@ -1,5 +1,6 @@
 # Directories
 examples
+bin
 
 # Ignorar dependencias y configuraciones de desarrollo
 node_modules/

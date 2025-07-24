@@ -10,7 +10,8 @@
     "require": "./dist/index.cjs"
   },
   "scripts": {
-    "build": "tsup"
+    "build": "tsup",
+    "postinstall": "node dist/install.cjs"
   },
   "keywords": [
     "dbcube",
@@ -58,12 +59,16 @@
     "url": "https://github.com/Dbcube/query-builder"
   },
   "devDependencies": {
+    "@types/follow-redirects": "^1.14.4",
     "@types/node": "^22.16.2",
+    "@types/unzipper": "^0.10.11",
     "rollup": "^4.36.0",
     "tsup": "^8.4.0",
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "sqlite3": "^5.1.7"
+    "follow-redirects": "^1.15.9",
+    "sqlite3": "^5.1.7",
+    "unzipper": "^0.12.3"
   }
 }

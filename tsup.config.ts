@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'], // Punto de entrada
+  entry: ['src/index.ts', 'src/install.ts'], // Punto de entrada
   format: ['cjs', 'esm'], // Genera CommonJS y ES Modules
   dts: true, // Genera archivos de tipos
   clean: true, // Limpia el directorio de salida
