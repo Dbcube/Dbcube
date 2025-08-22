@@ -97,4 +97,4 @@ async function executeCommand(command, commandArgs) {
 executeCommand(mainCommand, commandArgs).catch(err => {
   console.error('Error inesperado:', err);
   process.exit(1);
-}); 
+});

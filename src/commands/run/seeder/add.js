@@ -3,14 +3,25 @@ const ConfigFileUtils = require('./../../../utils/ConfigFileUtils');
 const fs = require('fs');
 const path = require('path');
 const FileUtils = require('./../../../utils/FileUtils');
+const { default: chalk } = require('chalk');
+const { default: ora } = require('ora');
+const { default: alwait } = require('alwait');
 
 async function main() {
+    // Suprimir logs de dotenv
+    process.env.DOTENV_SILENT = 'true';
+    
+    console.clear();
+    console.log(`\n🌱 ${chalk.green("Ejecutando seeders...")}`);    
     try {        
         // Verificar y leer archivos de la carpeta cubes
+        const spinner = ora('Preparando ejecución de seeders...').start();
+        await alwait(500);
         const cubesDir = path.join(process.cwd(), 'dbcube', 'cubes');
         
         // Verificar si la carpeta existe
         if (!fs.existsSync(cubesDir)) {
+            spinner.fail('Carpeta de cubes no encontrada');
             throw new Error('❌ The cubes folder does not exist');
         }
         
@@ -18,19 +29,30 @@ async function main() {
         const cubeFiles = FileUtils.getCubeFilesRecursively('dbcube', 'table.cube')
         
         if (cubeFiles.length === 0) {
+            spinner.fail('No hay cubes para ejecutar');
             throw new Error('❌ There are no cubes to execute');
         } else {            
+            spinner.succeed('Cubes encontrados correctamente');
+            
+            const loadingSpinner = ora('Cargando configuraciones de base de datos...').start();
             let countTableCreated = 0;
             const configuredDatabases = await ConfigFileUtils.getConfiguredDatabases();
+            loadingSpinner.succeed(`Configuraciones cargadas (${configuredDatabases.length} bases de datos)`);
             
             // Recorrer cada archivo y mostrar su contenido
             for (const config of configuredDatabases) {
+              const seederSpinner = ora(`Ejecutando seeders para: ${config.name} (${config.type})...`).start();
               const schema = new Schema(config.name);
               await schema.executeSeeders();
+              seederSpinner.succeed(`Seeders ejecutados para: ${config.name}`);
               countTableCreated++;
             }
 
-            if(countTableCreated==0) console.log(`✅ No ha tablas para crear.`);
+            if(countTableCreated==0) {
+                console.log(`\n⚠️  ${chalk.yellow('No hay seeders para ejecutar.')}`);  
+            } else {
+                console.log(`\n🎉 ${chalk.green(`Seeders ejecutados exitosamente en ${countTableCreated} base(s) de datos!`)}`);
+            }
             
         }
     } catch (error) {

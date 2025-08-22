@@ -270,7 +270,7 @@ class ConfigFileUtils {
      * @param {string} rutaDestino - Ruta completa donde se debe crear el archivo.
      */
     static crearArchivoConfig(rutaDestino) {
-        const contenido = `require('dotenv').config();
+        const contenido = `require('dotenv').config({ quiet: true });
 
     module.exports = function (config) {
         config.set({
