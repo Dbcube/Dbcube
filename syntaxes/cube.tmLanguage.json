@@ -6,13 +6,13 @@
       "include": "#comments"
     },
     {
+      "include": "#javascript"
+    },
+    {
       "include": "#annotations"
     },
     {
       "include": "#properties"
-    },
-    {
-      "include": "#javascript"
     },
     {
       "include": "#strings"
@@ -86,54 +86,86 @@
     "javascript": {
       "patterns": [
         {
-          "name": "meta.embedded.block.javascript",
-          "begin": "(function:\\s*\\([^)]*\\)\\s*=>\\s*\\{|@compute\\s*\\(\\s*\\(\\)\\s*=>\\s*\\{)",
-          "end": "\\}\\s*;?\\s*\\}",
+          "name": "meta.compute.cube",
+          "begin": "(@compute)\\s*\\(\\s*\\(\\)\\s*=>\\s*\\{",
+          "end": "\\}\\s*\\)",
           "beginCaptures": {
             "1": {
-              "patterns": [
-                {
-                  "name": "entity.other.attribute-name.cube",
-                  "match": "function(?=:)"
-                },
-                {
-                  "name": "keyword.other.annotation.cube", 
-                  "match": "@compute"
-                }
-              ]
+              "name": "keyword.other.annotation.cube"
             }
           },
+          "contentName": "meta.embedded.block.javascript",
           "patterns": [
             {
+              "name": "storage.type.var.js",
+              "match": "\\b(const|let|var)\\b"
+            },
+            {
               "name": "keyword.control.js",
-              "match": "\\b(const|let|var|return|if|else|for|while|function)\\b"
+              "match": "\\b(return|if|else|for|while|function)\\b"
             },
             {
-              "name": "support.function.js",
-              "match": "\\b(console)\\b"
-            },
-            {
-              "name": "support.function.builtin.js", 
-              "match": "\\.(log|error|warn|info)\\b"
+              "name": "variable.other.readwrite.js",
+              "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*=)",
+              "captures": {
+                "1": {
+                  "name": "variable.other.readwrite.js"
+                }
+              }
             },
             {
               "name": "keyword.other.annotation.cube",
-              "match": "@column\\b"
+              "match": "(@column)\\b",
+              "captures": {
+                "1": {
+                  "name": "keyword.other.annotation.cube"
+                }
+              }
             },
             {
               "name": "string.quoted.double.js",
-              "match": "\"[^\"]*\""
+              "begin": "\"",
+              "end": "\"",
+              "patterns": [
+                {
+                  "name": "constant.character.escape.js",
+                  "match": "\\\\."
+                }
+              ]
             },
             {
               "name": "string.quoted.single.js",
-              "match": "'[^']*'"
+              "begin": "'",
+              "end": "'",
+              "patterns": [
+                {
+                  "name": "constant.character.escape.js",
+                  "match": "\\\\."
+                }
+              ]
             },
             {
-              "name": "constant.numeric.js",
-              "match": "\\b\\d+\\b"
+              "name": "keyword.operator.arithmetic.js",
+              "match": "\\+|\\-|\\*|\\/|%"
             },
             {
-              "name": "variable.other.js",
+              "name": "keyword.operator.assignment.js",
+              "match": "="
+            },
+            {
+              "name": "punctuation.terminator.statement.js",
+              "match": ";"
+            },
+            {
+              "name": "meta.brace.curly.js",
+              "match": "[{}]"
+            },
+            {
+              "name": "meta.brace.round.js",
+              "match": "[()]"
+            },
+            {
+              "name": "variable.other.object.js",
               "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
             }
           ]
