@@ -1,0 +1,348 @@
+{
+  "Table Definition": {
+    "prefix": "table-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@meta({",
+      "    name: \"${2:table_name}\";",
+      "    description: \"${3:table_description}\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    ${4:column_name}: {",
+      "        type: \"${5:varchar}\";",
+      "        ${6:length: \"255\";}",
+      "        options: [\"${7:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Create a complete table definition"
+  },
+  "Seeder Definition": {
+    "prefix": "seeder-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"${2:table_name}\");",
+      "",
+      "@fields(${3:\"field1\", \"field2\"});",
+      "",
+      "@dataset(",
+      "    (${4:\"value1\", \"value2\"}),",
+      "    (${5:\"value3\", \"value4\"}),",
+      ");"
+    ],
+    "description": "Create a complete seeder definition"
+  },
+  "Trigger Definition": {
+    "prefix": "trigger-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"${2:table_name}\");",
+      "",
+      "@${3|beforeAdd,afterAdd,beforeUpdate,afterUpdate,beforeDelete,afterDelete|}({",
+      "    name: \"${4:trigger_name}\";",
+      "    description: \"${5:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb})=>{",
+      "        ${6:// Trigger logic here}",
+      "        console.log(${7:newData});",
+      "    };",
+      "});"
+    ],
+    "description": "Create a complete trigger definition"
+  },
+  "Database Annotation": {
+    "prefix": "database",
+    "body": [
+      "@database(\"${1:database_name}\");"
+    ],
+    "description": "Database connection annotation"
+  },
+  "Table Annotation": {
+    "prefix": "table",
+    "body": [
+      "@table(\"${1:table_name}\");"
+    ],
+    "description": "Table reference annotation"
+  },
+  "Meta Block": {
+    "prefix": "meta",
+    "body": [
+      "@meta({",
+      "    name: \"${1:table_name}\";",
+      "    description: \"${2:table_description}\";",
+      "});"
+    ],
+    "description": "Table metadata block"
+  },
+  "Columns Block": {
+    "prefix": "columns",
+    "body": [
+      "@columns({",
+      "    ${1:column_name}: {",
+      "        type: \"${2:varchar}\";",
+      "        ${3:length: \"255\";}",
+      "        options: [\"${4:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Table columns definition block"
+  },
+  "Fields Annotation": {
+    "prefix": "fields",
+    "body": [
+      "@fields(${1:\"field1\", \"field2\"});"
+    ],
+    "description": "Seeder fields definition"
+  },
+  "Dataset Block": {
+    "prefix": "dataset",
+    "body": [
+      "@dataset(",
+      "    (${1:\"value1\", \"value2\"}),",
+      "    (${2:\"value3\", \"value4\"}),",
+      ");"
+    ],
+    "description": "Seeder data block"
+  },
+  "Primary Key Column": {
+    "prefix": "column-id",
+    "body": [
+      "id: {",
+      "    type: \"int\";",
+      "    options: [\"primary\", \"autoincrement\"];",
+      "};"
+    ],
+    "description": "Standard ID primary key column"
+  },
+  "Varchar Column": {
+    "prefix": "column-varchar",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"varchar\";",
+      "    length: \"${2:255}\";",
+      "    options: [\"${3:not null}\"];",
+      "};"
+    ],
+    "description": "VARCHAR column definition"
+  },
+  "Text Column": {
+    "prefix": "column-text",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"text\";",
+      "    options: [\"${2:not null}\"];",
+      "};"
+    ],
+    "description": "TEXT column definition"
+  },
+  "Integer Column": {
+    "prefix": "column-int",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"int\";",
+      "    options: [\"${2:not null}\"];",
+      "};"
+    ],
+    "description": "INTEGER column definition"
+  },
+  "Boolean Column": {
+    "prefix": "column-boolean",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"boolean\";",
+      "    default: \"${2:false}\";",
+      "    options: [\"${3:not null}\"];",
+      "};"
+    ],
+    "description": "BOOLEAN column definition"
+  },
+  "Timestamp Column": {
+    "prefix": "column-timestamp",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"timestamp\";",
+      "    options: [\"${2:not null}\"];",
+      "};"
+    ],
+    "description": "TIMESTAMP column definition"
+  },
+  "Computed Column": {
+    "prefix": "column-computed",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"string\";",
+      "    value: @compute(() => {",
+      "        ${2:// Computation logic}",
+      "        const result = @column(${3:source_column}) + \"${4: suffix}\";",
+      "        return result;",
+      "    });",
+      "};"
+    ],
+    "description": "Computed column with @compute function"
+  },
+  "Before Add Trigger": {
+    "prefix": "before-add",
+    "body": [
+      "@beforeAdd({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        ${3:// Validation or preprocessing logic}",
+      "        console.log('Before adding:', newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Before insert trigger"
+  },
+  "After Add Trigger": {
+    "prefix": "after-add",
+    "body": [
+      "@afterAdd({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        ${3:// Post-processing logic}",
+      "        console.log('After adding:', newData);",
+      "    };",
+      "});"
+    ],
+    "description": "After insert trigger"
+  },
+  "Before Update Trigger": {
+    "prefix": "before-update",
+    "body": [
+      "@beforeUpdate({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        ${3:// Validation or preprocessing logic}",
+      "        console.log('Before updating:', oldData, '->', newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Before update trigger"
+  },
+  "After Update Trigger": {
+    "prefix": "after-update",
+    "body": [
+      "@afterUpdate({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        ${3:// Post-processing logic}",
+      "        console.log('After updating:', oldData, '->', newData);",
+      "    };",
+      "});"
+    ],
+    "description": "After update trigger"
+  },
+  "Before Delete Trigger": {
+    "prefix": "before-delete",
+    "body": [
+      "@beforeDelete({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        ${3:// Validation or cleanup logic}",
+      "        console.log('Before deleting:', oldData);",
+      "    };",
+      "});"
+    ],
+    "description": "Before delete trigger"
+  },
+  "After Delete Trigger": {
+    "prefix": "after-delete",
+    "body": [
+      "@afterDelete({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        ${3:// Cleanup or logging logic}",
+      "        console.log('After deleting:', oldData);",
+      "    };",
+      "});"
+    ],
+    "description": "After delete trigger"
+  },
+  "Compute Function": {
+    "prefix": "compute",
+    "body": [
+      "@compute(() => {",
+      "    ${1:// Computation logic}",
+      "    const result = @column(${2:column_name});",
+      "    return ${3:result};",
+      "});"
+    ],
+    "description": "Computed value function"
+  },
+  "Column Reference": {
+    "prefix": "column-ref",
+    "body": [
+      "@column(${1:column_name})"
+    ],
+    "description": "Reference to another column"
+  },
+  "User Table Template": {
+    "prefix": "users-table",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@meta({",
+      "    name: \"users\";",
+      "    description: \"User accounts table\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    name: {",
+      "        type: \"varchar\";",
+      "        length: \"255\";",
+      "        options: [\"not null\"];",
+      "    };",
+      "    email: {",
+      "        type: \"varchar\";",
+      "        length: \"255\";",
+      "        options: [\"not null\", \"unique\"];",
+      "    };",
+      "    password: {",
+      "        type: \"varchar\";",
+      "        length: \"255\";",
+      "        options: [\"not null\"];",
+      "    };",
+      "    created_at: {",
+      "        type: \"timestamp\";",
+      "        options: [\"not null\"];",
+      "    };",
+      "    updated_at: {",
+      "        type: \"timestamp\";",
+      "        options: [\"not null\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Complete users table template"
+  },
+  "User Seeder Template": {
+    "prefix": "users-seeder",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"users\");",
+      "",
+      "@fields(\"name\", \"email\", \"password\");",
+      "",
+      "@dataset(",
+      "    (\"John Doe\", \"john@example.com\", \"hashed_password_1\"),",
+      "    (\"Jane Smith\", \"jane@example.com\", \"hashed_password_2\"),",
+      "    (\"Bob Johnson\", \"bob@example.com\", \"hashed_password_3\"),",
+      ");"
+    ],
+    "description": "Complete users seeder template"
+  }
+}
