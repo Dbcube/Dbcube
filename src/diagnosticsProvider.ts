@@ -59,6 +59,9 @@ export class CubeDiagnosticsProvider {
             
             // Validate required properties in column definitions
             this.validateRequiredColumnProperties(text, lineIndex, diagnostics);
+            
+            // Validate property line endings
+            this.validatePropertyLineEndings(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -484,22 +487,31 @@ export class CubeDiagnosticsProvider {
         const line = lines[lineIndex];
         
         // Check if current line is the closing of a column definition
-        const columnEndRegex = /^\s*\}\s*[;,]?\s*$/;
+        const columnEndRegex = /^\s*\}\s*;?\s*$/;
         if (columnEndRegex.test(line)) {
             // Find the start of this column definition by going backwards
             let columnStartLine = -1;
             let columnName = '';
-            let braceCount = 0;
             
-            for (let i = lineIndex; i >= 0; i--) {
+            // Go backwards to find the matching opening brace
+            for (let i = lineIndex - 1; i >= 0; i--) {
                 const currentLine = lines[i];
-                braceCount += (currentLine.match(/\}/g) || []).length;
-                braceCount -= (currentLine.match(/\{/g) || []).length;
-                
-                // If we've balanced all braces, we found the start
-                if (braceCount === 1) {
-                    const columnDefMatch = currentLine.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{/);
-                    if (columnDefMatch) {
+                // Look for column definition pattern
+                const columnDefMatch = currentLine.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{/);
+                if (columnDefMatch) {
+                    // Check if this opening brace matches our closing brace
+                    // by counting braces between them
+                    let openBraces = 0;
+                    let closeBraces = 0;
+                    
+                    for (let j = i; j <= lineIndex; j++) {
+                        const checkLine = lines[j];
+                        openBraces += (checkLine.match(/\{/g) || []).length;
+                        closeBraces += (checkLine.match(/\}/g) || []).length;
+                    }
+                    
+                    // If braces are balanced, this is our column start
+                    if (openBraces === closeBraces) {
                         columnStartLine = i;
                         columnName = columnDefMatch[1];
                         break;
@@ -508,17 +520,51 @@ export class CubeDiagnosticsProvider {
             }
             
             if (columnStartLine !== -1 && columnName) {
-                // Check if 'type' property exists in this column definition
+                console.log(`Found column '${columnName}' from line ${columnStartLine} to ${lineIndex}`);
+                
+                // Check for duplicate properties and missing 'type'
+                const propertyNames = new Map<string, number[]>(); // property name -> array of line numbers
                 let hasType = false;
                 
                 for (let i = columnStartLine + 1; i < lineIndex; i++) {
                     const propLine = lines[i];
-                    if (/^\s*type\s*:/.test(propLine)) {
-                        hasType = true;
-                        break;
+                    const propMatch = propLine.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:/);
+                    
+                    if (propMatch) {
+                        const propName = propMatch[1];
+                        console.log(`Found property '${propName}' at line ${i}`);
+                        
+                        if (propName === 'type') {
+                            hasType = true;
+                        }
+                        
+                        // Track property names and their line numbers
+                        if (!propertyNames.has(propName)) {
+                            propertyNames.set(propName, []);
+                        }
+                        propertyNames.get(propName)!.push(i);
                     }
                 }
                 
+                // Check for duplicate properties
+                for (const [propName, lineNumbers] of propertyNames) {
+                    if (lineNumbers.length > 1) {
+                        // Mark all occurrences after the first as duplicates
+                        for (let i = 1; i < lineNumbers.length; i++) {
+                            const duplicateLineIndex = lineNumbers[i];
+                            const diagnostic = new vscode.Diagnostic(
+                                new vscode.Range(duplicateLineIndex, 0, duplicateLineIndex, lines[duplicateLineIndex].length),
+                                `Duplicate property '${propName}' in column '${columnName}'. First defined at line ${lineNumbers[0] + 1}`,
+                                vscode.DiagnosticSeverity.Error
+                            );
+                            diagnostic.source = 'cube';
+                            diagnostic.code = 'duplicate-property';
+                            diagnostics.push(diagnostic);
+                        }
+                    }
+                }
+                
+                // Check for missing 'type' property
                 if (!hasType) {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(columnStartLine, 0, lineIndex, line.length),
@@ -529,6 +575,66 @@ export class CubeDiagnosticsProvider {
                     diagnostic.code = 'missing-required-type';
                     diagnostics.push(diagnostic);
                 }
+                
+                // Check for comma ending instead of semicolon
+                const commaEndMatch = line.match(/^\s*\}\s*,\s*$/);
+                if (commaEndMatch) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Column definition must end with semicolon (;), not comma (,)`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'invalid-ending-comma';
+                    diagnostics.push(diagnostic);
+                }
+            }
+        }
+    }
+
+    private validatePropertyLineEndings(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Find if we're inside @columns block
+        let insideColumns = false;
+        let columnsStartLine = -1;
+        let columnsEndLine = -1;
+        
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].includes('@columns')) {
+                columnsStartLine = i;
+                // Find the end of the @columns block
+                let braceCount = 0;
+                for (let j = i; j < lines.length; j++) {
+                    const currentLine = lines[j];
+                    braceCount += (currentLine.match(/\{/g) || []).length;
+                    braceCount -= (currentLine.match(/\}/g) || []).length;
+                    if (braceCount === 0 && j > i) {
+                        columnsEndLine = j;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        
+        if (columnsStartLine !== -1 && columnsEndLine !== -1 && lineIndex > columnsStartLine && lineIndex < columnsEndLine) {
+            insideColumns = true;
+        }
+        
+        if (insideColumns) {
+            // Check for properties ending with comma instead of semicolon
+            const propertyCommaRegex = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*[^;]+,\s*$/;
+            if (propertyCommaRegex.test(line)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Properties must end with semicolon (;), not comma (,)`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'property-comma-ending';
+                diagnostics.push(diagnostic);
             }
         }
     }
