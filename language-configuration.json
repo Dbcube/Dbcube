@@ -25,7 +25,7 @@
   "wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\-\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
   "indentationRules": {
     "increaseIndentPattern": "^.*[({]\\s*$",
-    "decreaseIndentPattern": "^\\s*[}\\])].*$"
+    "decreaseIndentPattern": "^\\s*[}\\])](?!\\s*;\\s*})"
   },
   "folding": {
     "markers": {
@@ -47,7 +47,7 @@
       }
     },
     {
-      "beforeText": "^\\s*[})]",
+      "beforeText": "^\\s*[})](?!\\s*;\\s*})",
       "action": {
         "indent": "outdent"
       }
@@ -57,6 +57,13 @@
       "afterText": "^\\s*[})]",
       "action": {
         "indent": "indent"
+      }
+    },
+    {
+      "beforeText": ".*return\\s+.*$",
+      "afterText": "^\\s*}\\s*;\\s*}",
+      "action": {
+        "indent": "none"
       }
     }
   ]

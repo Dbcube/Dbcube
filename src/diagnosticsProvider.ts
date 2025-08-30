@@ -50,6 +50,9 @@ export class CubeDiagnosticsProvider {
             
             // Validate data types
             this.validateDataTypes(line, lineIndex, diagnostics, document);
+            
+            // Validate column properties
+            this.validateColumnProperties(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -219,6 +222,64 @@ export class CubeDiagnosticsProvider {
                         diagnostic.source = 'cube';
                         diagnostics.push(diagnostic);
                     }
+                }
+            }
+        }
+    }
+
+    private validateColumnProperties(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check if we're inside a @columns block
+        let insideColumns = false;
+        let columnsStartLine = -1;
+        let columnsEndLine = -1;
+        
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].includes('@columns')) {
+                columnsStartLine = i;
+                // Find the end of the @columns block
+                let braceCount = 0;
+                for (let j = i; j < lines.length; j++) {
+                    const currentLine = lines[j];
+                    braceCount += (currentLine.match(/\{/g) || []).length;
+                    braceCount -= (currentLine.match(/\}/g) || []).length;
+                    if (braceCount === 0 && j > i) {
+                        columnsEndLine = j;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        
+        // If current line is within @columns block
+        if (columnsStartLine !== -1 && columnsEndLine !== -1 && lineIndex > columnsStartLine && lineIndex < columnsEndLine) {
+            insideColumns = true;
+        }
+        
+        if (insideColumns) {
+            // Only validate property keys within column definitions (not column names themselves)
+            const propertyKeyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:/;
+            const propMatch = propertyKeyRegex.exec(line);
+            
+            // Skip validation if it's a column definition line (ends with opening brace)
+            const isColumnDefinition = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(line);
+            
+            if (propMatch && !isColumnDefinition) {
+                const propertyName = propMatch[1];
+                const validProperties = ['type', 'length', 'options', 'value', 'default'];
+                
+                if (!validProperties.includes(propertyName)) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, propMatch.index + propMatch[0].indexOf(propertyName), lineIndex, propMatch.index + propMatch[0].indexOf(propertyName) + propertyName.length),
+                        `Invalid property '${propertyName}' in column definition. Valid properties are: ${validProperties.join(', ')}`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'invalid-column-property';
+                    diagnostics.push(diagnostic);
                 }
             }
         }

@@ -9,6 +9,9 @@
       "include": "#javascript"
     },
     {
+      "include": "#column_names"
+    },
+    {
       "include": "#annotations"
     },
     {
@@ -79,7 +82,47 @@
       "patterns": [
         {
           "name": "entity.other.attribute-name.cube",
-          "match": "\\b(name|description|type|length|options|value|default|function|id|last_name|first_name|full_name|email|password|created_at|updated_at|phone|address|age|status)\\s*(?=:)"
+          "match": "\\b(name|description|type|length|options|value|default|function)\\s*(?=:)"
+        }
+      ]
+    },
+    "column_names": {
+      "patterns": [
+        {
+          "name": "meta.columns.block.cube",
+          "begin": "(@columns)\\s*\\(\\s*\\{",
+          "end": "\\}\\s*\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.annotation.cube"
+            }
+          },
+          "patterns": [
+            {
+              "name": "variable.other.property.column.cube",
+              "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\\s*:\\s*\\{)",
+              "captures": {
+                "1": {
+                  "name": "variable.other.property.column.cube"
+                }
+              }
+            },
+            {
+              "include": "#properties"
+            },
+            {
+              "include": "#javascript"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
         }
       ]
     },

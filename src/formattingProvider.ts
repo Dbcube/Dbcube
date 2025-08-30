@@ -43,8 +43,16 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
     }
     
     private calculateIndentLevel(line: string, currentLevel: number): number {
+        const trimmed = line.trim();
+        
+        // Special handling for compute block closing
+        if (trimmed === '});' && currentLevel >= 2) {
+            // This is likely the closing of a compute block, maintain proper indentation
+            return currentLevel - 1;
+        }
+        
         // Decrease indent for closing brackets at start of line
-        if (line.trim().startsWith('}') || line.trim().startsWith(')') || line.trim().startsWith(']);')) {
+        if (trimmed.startsWith('}') || trimmed.startsWith(')') || trimmed.startsWith(']);')) {
             return Math.max(0, currentLevel - 1);
         }
         
@@ -64,8 +72,18 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
             return currentLevel + 1;
         }
         
-        // Decrease indent after closing brackets
-        if (trimmed.endsWith('});') || (trimmed.endsWith('}') && !trimmed.includes('{'))) {
+        // Special handling for compute block closing - maintain indentation
+        if (trimmed === '});' && currentLevel >= 1) {
+            // Don't change level immediately after closing compute block
+            return currentLevel - 1;
+        }
+        
+        // Decrease indent after closing brackets (except compute blocks)
+        if (trimmed.endsWith('});') && !trimmed.includes('@compute')) {
+            return Math.max(0, currentLevel - 1);
+        }
+        
+        if (trimmed.endsWith('}') && !trimmed.includes('{')) {
             return Math.max(0, currentLevel - 1);
         }
         
