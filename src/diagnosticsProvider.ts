@@ -645,8 +645,16 @@ export class CubeDiagnosticsProvider {
             const braceIndex = line.lastIndexOf('}');
             const afterBrace = line.substring(braceIndex + 1).trim();
             
-            // Allow only ; or empty (and special case for }); )
-            if (afterBrace !== '' && afterBrace !== ';' && !line.endsWith('});')) {
+            // Check if this might be inside a @compute block by looking for });
+            const isComputeEnding = line.includes('});') || afterBrace === ');';
+            
+            if (isComputeEnding) {
+                // This is likely @compute block ending, allow it
+                return;
+            }
+            
+            // Allow only ; or empty for regular column definitions
+            if (afterBrace !== '' && afterBrace !== ';') {
                 const diagnostic = new vscode.Diagnostic(
                     new vscode.Range(lineIndex, 0, lineIndex, line.length),
                     `Invalid character '${afterBrace}' after closing brace. Must end with semicolon (;)`,
@@ -655,8 +663,8 @@ export class CubeDiagnosticsProvider {
                 diagnostic.source = 'cube';
                 diagnostic.code = 'invalid-after-brace';
                 diagnostics.push(diagnostic);
-            } else if (afterBrace === '' && !line.endsWith('});')) {
-                // Missing semicolon (but allow }); for @compute blocks)
+            } else if (afterBrace === '') {
+                // Missing semicolon for regular column definitions
                 const diagnostic = new vscode.Diagnostic(
                     new vscode.Range(lineIndex, 0, lineIndex, line.length),
                     `Missing semicolon after closing brace`,
