@@ -53,6 +53,9 @@ export class CubeDiagnosticsProvider {
             
             // Validate column properties
             this.validateColumnProperties(text, lineIndex, diagnostics);
+            
+            // Validate @column() references
+            this.validateColumnReferences(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -269,7 +272,7 @@ export class CubeDiagnosticsProvider {
             
             if (propMatch && !isColumnDefinition) {
                 const propertyName = propMatch[1];
-                const validProperties = ['type', 'length', 'options', 'value', 'default'];
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues'];
                 
                 if (!validProperties.includes(propertyName)) {
                     const diagnostic = new vscode.Diagnostic(
@@ -283,5 +286,67 @@ export class CubeDiagnosticsProvider {
                 }
             }
         }
+    }
+
+    private validateColumnReferences(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Find all @column() references in the current line
+        const columnReferenceRegex = /@column\(([a-zA-Z_][a-zA-Z0-9_]*)\)/g;
+        let match;
+        
+        while ((match = columnReferenceRegex.exec(line)) !== null) {
+            const referencedColumn = match[1];
+            
+            // Extract defined columns from @columns block
+            const definedColumns = this.extractDefinedColumns(text);
+            
+            if (!definedColumns.includes(referencedColumn)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, match.index, lineIndex, match.index + match[0].length),
+                    `Column '${referencedColumn}' is not defined in @columns. Available columns: ${definedColumns.join(', ')}`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'undefined-column-reference';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private extractDefinedColumns(text: string): string[] {
+        const columns: string[] = [];
+        const lines = text.split('\n');
+        
+        // Find @columns block
+        let insideColumns = false;
+        let braceCount = 0;
+        
+        for (const line of lines) {
+            if (line.includes('@columns')) {
+                insideColumns = true;
+                braceCount = 0;
+            }
+            
+            if (insideColumns) {
+                braceCount += (line.match(/\{/g) || []).length;
+                braceCount -= (line.match(/\}/g) || []).length;
+                
+                // Look for column definitions (columnName: {)
+                const columnDefMatch = line.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{/);
+                if (columnDefMatch) {
+                    columns.push(columnDefMatch[1]);
+                }
+                
+                // End of @columns block
+                if (braceCount === 0 && line.includes('}')) {
+                    insideColumns = false;
+                    break;
+                }
+            }
+        }
+        
+        return columns;
     }
 }
