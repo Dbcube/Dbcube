@@ -56,6 +56,9 @@ export class CubeDiagnosticsProvider {
             
             // Validate @column() references
             this.validateColumnReferences(text, lineIndex, diagnostics);
+            
+            // Validate required properties in column definitions
+            this.validateRequiredColumnProperties(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -328,6 +331,42 @@ export class CubeDiagnosticsProvider {
             // Skip validation if it's a column definition line (ends with opening brace)
             const isColumnDefinition = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(line);
             
+            // Check for incomplete property declarations (property name without colon or value)
+            if (isInsideColumnDef && !isColumnDefinition) {
+                const incompletePropertyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*$/;
+                const incompleteMatch = incompletePropertyRegex.exec(line);
+                
+                if (incompleteMatch) {
+                    const propertyName = incompleteMatch[1];
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Incomplete property declaration '${propertyName}'. Expected format: ${propertyName}: value`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'incomplete-property';
+                    diagnostics.push(diagnostic);
+                    return;
+                }
+                
+                // Check for property with colon but no value
+                const incompleteValueRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*$/;
+                const incompleteValueMatch = incompleteValueRegex.exec(line);
+                
+                if (incompleteValueMatch) {
+                    const propertyName = incompleteValueMatch[1];
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Property '${propertyName}' is missing a value`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'missing-property-value';
+                    diagnostics.push(diagnostic);
+                    return;
+                }
+            }
+            
             if (propMatch && !isColumnDefinition && isInsideColumnDef) {
                 const propertyName = propMatch[1];
                 const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'default'];
@@ -438,5 +477,59 @@ export class CubeDiagnosticsProvider {
         }
         
         return columns;
+    }
+
+    private validateRequiredColumnProperties(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check if current line is the closing of a column definition
+        const columnEndRegex = /^\s*\}\s*[;,]?\s*$/;
+        if (columnEndRegex.test(line)) {
+            // Find the start of this column definition by going backwards
+            let columnStartLine = -1;
+            let columnName = '';
+            let braceCount = 0;
+            
+            for (let i = lineIndex; i >= 0; i--) {
+                const currentLine = lines[i];
+                braceCount += (currentLine.match(/\}/g) || []).length;
+                braceCount -= (currentLine.match(/\{/g) || []).length;
+                
+                // If we've balanced all braces, we found the start
+                if (braceCount === 1) {
+                    const columnDefMatch = currentLine.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{/);
+                    if (columnDefMatch) {
+                        columnStartLine = i;
+                        columnName = columnDefMatch[1];
+                        break;
+                    }
+                }
+            }
+            
+            if (columnStartLine !== -1 && columnName) {
+                // Check if 'type' property exists in this column definition
+                let hasType = false;
+                
+                for (let i = columnStartLine + 1; i < lineIndex; i++) {
+                    const propLine = lines[i];
+                    if (/^\s*type\s*:/.test(propLine)) {
+                        hasType = true;
+                        break;
+                    }
+                }
+                
+                if (!hasType) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(columnStartLine, 0, lineIndex, line.length),
+                        `Column '${columnName}' is missing required 'type' property`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'missing-required-type';
+                    diagnostics.push(diagnostic);
+                }
+            }
+        }
     }
 }
