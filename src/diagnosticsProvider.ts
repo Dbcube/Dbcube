@@ -62,6 +62,9 @@ export class CubeDiagnosticsProvider {
             
             // Validate property line endings
             this.validatePropertyLineEndings(text, lineIndex, diagnostics);
+            
+            // Simple brace ending validation
+            this.validateBraceEndings(line, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -520,8 +523,6 @@ export class CubeDiagnosticsProvider {
             }
             
             if (columnStartLine !== -1 && columnName) {
-                console.log(`Found column '${columnName}' from line ${columnStartLine} to ${lineIndex}`);
-                
                 // Check for duplicate properties and missing 'type'
                 const propertyNames = new Map<string, number[]>(); // property name -> array of line numbers
                 let hasType = false;
@@ -532,7 +533,6 @@ export class CubeDiagnosticsProvider {
                     
                     if (propMatch) {
                         const propName = propMatch[1];
-                        console.log(`Found property '${propName}' at line ${i}`);
                         
                         if (propName === 'type') {
                             hasType = true;
@@ -634,6 +634,36 @@ export class CubeDiagnosticsProvider {
                 );
                 diagnostic.source = 'cube';
                 diagnostic.code = 'property-comma-ending';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private validateBraceEndings(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Very simple: if line contains } followed by anything that's not ;
+        if (line.includes('}')) {
+            const braceIndex = line.lastIndexOf('}');
+            const afterBrace = line.substring(braceIndex + 1).trim();
+            
+            // Allow only ; or empty (and special case for }); )
+            if (afterBrace !== '' && afterBrace !== ';' && !line.endsWith('});')) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Invalid character '${afterBrace}' after closing brace. Must end with semicolon (;)`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'invalid-after-brace';
+                diagnostics.push(diagnostic);
+            } else if (afterBrace === '' && !line.endsWith('});')) {
+                // Missing semicolon (but allow }); for @compute blocks)
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Missing semicolon after closing brace`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'missing-semicolon-after-brace';
                 diagnostics.push(diagnostic);
             }
         }
