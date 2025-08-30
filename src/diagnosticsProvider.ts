@@ -65,6 +65,9 @@ export class CubeDiagnosticsProvider {
             
             // Simple brace ending validation
             this.validateBraceEndings(line, lineIndex, diagnostics);
+            
+            // Validate options array
+            this.validateOptionsArray(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -675,5 +678,101 @@ export class CubeDiagnosticsProvider {
                 diagnostics.push(diagnostic);
             }
         }
+    }
+
+    private validateOptionsArray(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check if current line contains options array
+        const optionsMatch = line.match(/^\s*options\s*:\s*\[(.*)\]\s*;?\s*$/);
+        if (optionsMatch) {
+            const optionsContent = optionsMatch[1];
+            
+            // Extract individual options from the array (including empty strings)
+            const optionMatches = optionsContent.match(/"([^"]*)"/g);
+            if (optionMatches) {
+                // Define valid options
+                const validOptions = [
+                    "not null", "primary", "autoincrement", "unique", "zerofill", 
+                    "index", "required", "unsigned"
+                ];
+                
+                // Get the column type to validate compatibility
+                const columnType = this.getColumnTypeForOptions(lines, lineIndex);
+                
+                // Validate each option
+                optionMatches.forEach(optionMatch => {
+                    const option = optionMatch.replace(/"/g, ''); // Remove quotes
+                    
+                    if (option.trim() === '') {
+                        // Empty option
+                        const diagnostic = new vscode.Diagnostic(
+                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                            `Empty option found in options array. All options must have a value`,
+                            vscode.DiagnosticSeverity.Error
+                        );
+                        diagnostic.source = 'cube';
+                        diagnostic.code = 'empty-option';
+                        diagnostics.push(diagnostic);
+                    } else if (!validOptions.includes(option)) {
+                        const diagnostic = new vscode.Diagnostic(
+                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                            `Invalid option '${option}'. Valid options are: ${validOptions.join(', ')}`,
+                            vscode.DiagnosticSeverity.Error
+                        );
+                        diagnostic.source = 'cube';
+                        diagnostic.code = 'invalid-option';
+                        diagnostics.push(diagnostic);
+                    } else if (!this.isOptionCompatibleWithType(option, columnType)) {
+                        const diagnostic = new vscode.Diagnostic(
+                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                            `Option '${option}' is not compatible with type '${columnType}'`,
+                            vscode.DiagnosticSeverity.Error
+                        );
+                        diagnostic.source = 'cube';
+                        diagnostic.code = 'incompatible-option';
+                        diagnostics.push(diagnostic);
+                    }
+                });
+            }
+        }
+    }
+
+    private getColumnTypeForOptions(lines: string[], optionsLineIndex: number): string {
+        // Look backwards from options line to find the type
+        for (let i = optionsLineIndex - 1; i >= 0; i--) {
+            const line = lines[i];
+            const typeMatch = line.match(/^\s*type\s*:\s*"([^"]+)"/);
+            if (typeMatch) {
+                return typeMatch[1];
+            }
+            // Stop if we hit another column definition
+            if (/^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(line)) {
+                break;
+            }
+        }
+        return 'unknown';
+    }
+
+    private isOptionCompatibleWithType(option: string, type: string): boolean {
+        // Define compatibility rules
+        const compatibilityRules: { [key: string]: string[] } = {
+            "zerofill": ["int", "decimal", "float", "double"],
+            "unsigned": ["int", "decimal", "float", "double"],
+            "autoincrement": ["int"],
+            "primary": ["int", "varchar", "string"],
+            "not null": ["int", "varchar", "string", "text", "boolean", "date", "datetime", "timestamp", "decimal", "float", "double"],
+            "unique": ["int", "varchar", "string", "text"],
+            "index": ["int", "varchar", "string", "text", "date", "datetime", "timestamp"],
+            "required": ["int", "varchar", "string", "text", "boolean", "date", "datetime", "timestamp", "decimal", "float", "double"]
+        };
+        
+        const compatibleTypes = compatibilityRules[option];
+        if (!compatibleTypes) {
+            return true; // If not in rules, allow it
+        }
+        
+        return compatibleTypes.includes(type);
     }
 }
