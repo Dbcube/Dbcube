@@ -263,6 +263,40 @@ export class CubeDiagnosticsProvider {
         }
         
         if (insideColumns) {
+            // Determine if we're inside a column definition (check indentation and context)
+            let isInsideColumnDef = false;
+            for (let i = lineIndex - 1; i >= columnsStartLine; i--) {
+                const prevLine = lines[i];
+                // Found start of column definition
+                if (/^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(prevLine)) {
+                    isInsideColumnDef = true;
+                    break;
+                } 
+                // Found end of previous column definition or start of @columns
+                else if (/^\s*\}[,;]?\s*$/.test(prevLine) || prevLine.includes('@columns')) {
+                    break;
+                }
+            }
+            
+            // Check for incorrect column format ONLY at top level (not inside column definitions)
+            if (!isInsideColumnDef) {
+                const incorrectColumnFormatRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*["'][^"']*["']\s*[;,]?\s*$/;
+                const incorrectFormatMatch = incorrectColumnFormatRegex.exec(line);
+                
+                if (incorrectFormatMatch) {
+                    const columnName = incorrectFormatMatch[1];
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Invalid format. The correct format is ${columnName}: { ... }`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'invalid-column-format';
+                    diagnostics.push(diagnostic);
+                    return; // Don't continue with other validations for this line
+                }
+            }
+            
             // Only validate property keys within column definitions (not column names themselves)
             const propertyKeyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:/;
             const propMatch = propertyKeyRegex.exec(line);
@@ -270,7 +304,7 @@ export class CubeDiagnosticsProvider {
             // Skip validation if it's a column definition line (ends with opening brace)
             const isColumnDefinition = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(line);
             
-            if (propMatch && !isColumnDefinition) {
+            if (propMatch && !isColumnDefinition && isInsideColumnDef) {
                 const propertyName = propMatch[1];
                 const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues'];
                 
