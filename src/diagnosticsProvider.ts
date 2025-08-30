@@ -68,6 +68,9 @@ export class CubeDiagnosticsProvider {
             
             // Validate options array
             this.validateOptionsArray(text, lineIndex, diagnostics);
+            
+            // Validate general syntax
+            this.validateGeneralSyntax(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -651,8 +654,14 @@ export class CubeDiagnosticsProvider {
             // Check if this might be inside a @compute block by looking for });
             const isComputeEnding = line.includes('});') || afterBrace === ');';
             
-            if (isComputeEnding) {
-                // This is likely @compute block ending, allow it
+            // Check if this is JavaScript arrow function syntax (for triggers)
+            const isArrowFunction = afterBrace.startsWith(')=>') || line.includes(')=>{');
+            
+            // Check if this is inside function definition (for triggers)
+            const isFunctionContext = line.includes('function:') && (afterBrace.includes('=>') || afterBrace.includes(')=>'));
+            
+            if (isComputeEnding || isArrowFunction || isFunctionContext) {
+                // This is likely @compute block ending or JavaScript function, allow it
                 return;
             }
             
@@ -687,7 +696,21 @@ export class CubeDiagnosticsProvider {
         // Check if current line contains options array
         const optionsMatch = line.match(/^\s*options\s*:\s*\[(.*)\]\s*;?\s*$/);
         if (optionsMatch) {
-            const optionsContent = optionsMatch[1];
+            const optionsContent = optionsMatch[1].trim();
+            
+            // First check for invalid syntax (values without quotes)
+            const invalidSyntaxMatch = optionsContent.match(/[^",\s]+(?![^"]*")/);
+            if (invalidSyntaxMatch) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Invalid syntax '${invalidSyntaxMatch[0]}' in options array. All values must be quoted strings`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'invalid-options-syntax';
+                diagnostics.push(diagnostic);
+                return;
+            }
             
             // Extract individual options from the array (including empty strings)
             const optionMatches = optionsContent.match(/"([^"]*)"/g);
@@ -774,5 +797,151 @@ export class CubeDiagnosticsProvider {
         }
         
         return compatibleTypes.includes(type);
+    }
+
+    private validateGeneralSyntax(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Skip empty lines and comments
+        if (line.trim() === '' || line.trim().startsWith('//')) {
+            return;
+        }
+        
+        // Check for file type annotations
+        this.validateFileTypeAnnotations(line, lineIndex, diagnostics);
+        
+        // Check for stray words or invalid syntax
+        this.validateStrayWords(line, lineIndex, diagnostics, text);
+        
+        // Validate array syntax
+        this.validateArraySyntax(line, lineIndex, diagnostics);
+        
+        // Validate string values
+        this.validateStringValues(line, lineIndex, diagnostics);
+    }
+
+    private validateFileTypeAnnotations(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Validate @database and @table annotations (string format)
+        if (line.includes('@database') || line.includes('@table')) {
+            const stringAnnotationRegex = /@(database|table)\s*\(\s*"([^"]*)"\s*\)/;
+            if (!stringAnnotationRegex.test(line)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Invalid annotation syntax. Expected format: @annotation("value")`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'invalid-annotation-syntax';
+                diagnostics.push(diagnostic);
+            }
+        }
+        
+        // Validate @meta annotation (object format)
+        if (line.includes('@meta')) {
+            const metaObjectRegex = /@meta\s*\(\s*\{/;
+            if (!metaObjectRegex.test(line)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Invalid @meta syntax. Expected format: @meta({ ... })`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'invalid-meta-syntax';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private validateStrayWords(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], text: string): void {
+        // Check if we're inside @columns block
+        const lines = text.split('\n');
+        let insideColumns = false;
+        let insideCompute = false;
+        
+        // Simple check for @columns context
+        for (let i = Math.max(0, lineIndex - 10); i <= lineIndex; i++) {
+            if (lines[i] && lines[i].includes('@columns')) {
+                insideColumns = true;
+            }
+            if (lines[i] && lines[i].includes('@compute')) {
+                insideCompute = true;
+            }
+        }
+        
+        // Skip validation inside @compute blocks (JavaScript code)
+        if (insideCompute) {
+            return;
+        }
+        
+        if (insideColumns) {
+            // Look for words that don't fit the expected patterns
+            const validPatterns = [
+                /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/, // column definition
+                /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*[^;]*;/, // property with value
+                /^\s*\}/, // closing brace
+                /^\s*$/, // empty line
+                /^\s*\/\//, // comment
+            ];
+            
+            const isValidPattern = validPatterns.some(pattern => pattern.test(line));
+            
+            if (!isValidPattern && line.trim() !== '') {
+                // Check for common invalid patterns
+                const strayWordMatch = line.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*$/);
+                if (strayWordMatch) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Unexpected identifier '${strayWordMatch[1]}'. Expected property definition like 'property: value;'`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'stray-identifier';
+                    diagnostics.push(diagnostic);
+                }
+            }
+        }
+    }
+
+    private validateArraySyntax(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Check for array syntax issues
+        const arrayPattern = /\[([^\]]*)\]/;
+        const arrayMatch = arrayPattern.exec(line);
+        
+        if (arrayMatch && !line.includes('@compute')) {
+            const arrayContent = arrayMatch[1];
+            
+            // Check for invalid array elements (not quoted strings)
+            const invalidElements = arrayContent.match(/[^",\s][^",]*(?![^"]*")/g);
+            if (invalidElements) {
+                invalidElements.forEach(element => {
+                    if (element.trim() !== '') {
+                        const diagnostic = new vscode.Diagnostic(
+                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                            `Invalid array element '${element.trim()}'. Array elements must be quoted strings`,
+                            vscode.DiagnosticSeverity.Error
+                        );
+                        diagnostic.source = 'cube';
+                        diagnostic.code = 'invalid-array-element';
+                        diagnostics.push(diagnostic);
+                    }
+                });
+            }
+        }
+    }
+
+    private validateStringValues(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Check for mismatched quotes
+        const quotes = line.match(/["']/g);
+        if (quotes && quotes.length % 2 !== 0) {
+            const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                `Mismatched quotes detected`,
+                vscode.DiagnosticSeverity.Error
+            );
+            diagnostic.source = 'cube';
+            diagnostic.code = 'mismatched-quotes';
+            diagnostics.push(diagnostic);
+        }
     }
 }
