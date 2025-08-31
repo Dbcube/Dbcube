@@ -58,18 +58,18 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/core": "file:../core",
-    "@dbcube/query-builder": "file:../query-builder"
+    "@dbcube/core": "^0.0.1",
+    "@dbcube/query-builder": "^0.0.1"
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/Dbcube/query-builder"
   },
   "devDependencies": {
+    "@types/node": "^22.16.2",
     "alwait": "^1.0.0",
     "chalk": "^5.4.1",
     "dotenv": "^17.0.1",
-    "@types/node": "^22.16.2",
     "rollup": "^4.36.0",
     "tsup": "^8.4.0",
     "typescript": "^5.7.2"
