@@ -24,9 +24,9 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
                 continue;
             }
             
-            // Calculate indent level
-            const newIndentLevel = this.calculateIndentLevel(trimmedLine, indentLevel);
-            const expectedIndent = indentString.repeat(newIndentLevel);
+            // Calculate indent level for current line
+            const currentIndent = this.calculateCurrentIndentLevel(trimmedLine, indentLevel);
+            const expectedIndent = indentString.repeat(currentIndent);
             
             // Check if line needs reformatting
             if (line !== expectedIndent + trimmedLine) {
@@ -36,57 +36,79 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
             }
             
             // Update indent level for next line
-            indentLevel = this.getNextIndentLevel(trimmedLine, newIndentLevel);
+            indentLevel = this.calculateNextIndentLevel(trimmedLine, currentIndent);
         }
         
         return edits;
     }
     
-    private calculateIndentLevel(line: string, currentLevel: number): number {
+    private calculateCurrentIndentLevel(line: string, previousLevel: number): number {
         const trimmed = line.trim();
         
-        // Special handling for compute block closing
-        if (trimmed === '});' && currentLevel >= 2) {
-            // This is likely the closing of a compute block, maintain proper indentation
-            return currentLevel - 1;
+        // Closing brackets should be at reduced indent
+        if (this.isClosingBracket(trimmed)) {
+            return Math.max(0, previousLevel - 1);
         }
         
-        // Decrease indent for closing brackets at start of line
-        if (trimmed.startsWith('}') || trimmed.startsWith(')') || trimmed.startsWith(']);')) {
-            return Math.max(0, currentLevel - 1);
+        return previousLevel;
+    }
+    
+    private calculateNextIndentLevel(line: string, currentLevel: number): number {
+        const trimmed = line.trim();
+        
+        // Increase indent after opening brackets
+        if (this.shouldIncreaseIndent(trimmed)) {
+            return currentLevel + 1;
+        }
+        
+        // Decrease indent after closing brackets
+        if (this.isClosingBracket(trimmed)) {
+            return currentLevel; // Already decreased for current line, maintain for next
         }
         
         return currentLevel;
     }
     
-    private getNextIndentLevel(line: string, currentLevel: number): number {
+    private shouldIncreaseIndent(line: string): boolean {
         const trimmed = line.trim();
         
-        // Increase indent after opening brackets
+        // Standard opening brackets
         if (trimmed.endsWith('{') && !trimmed.endsWith('});')) {
-            return currentLevel + 1;
+            return true;
         }
         
-        // Special case for @compute(() => { - needs extra indent
+        // @compute blocks - both formats
         if (trimmed.includes('@compute(()=>{') || trimmed.includes('@compute(() => {')) {
-            return currentLevel + 1;
+            return true;
         }
         
-        // Special handling for compute block closing - maintain indentation
-        if (trimmed === '});' && currentLevel >= 1) {
-            // Don't change level immediately after closing compute block
-            return currentLevel - 1;
+        // Other decorator blocks
+        if (trimmed.match(/@(meta|columns|dataset)\s*\(\s*\{\s*$/)) {
+            return true;
         }
         
-        // Decrease indent after closing brackets (except compute blocks)
-        if (trimmed.endsWith('});') && !trimmed.includes('@compute')) {
-            return Math.max(0, currentLevel - 1);
+        // Arrow functions
+        if (trimmed.endsWith('=> {')) {
+            return true;
         }
         
-        if (trimmed.endsWith('}') && !trimmed.includes('{')) {
-            return Math.max(0, currentLevel - 1);
+        // Object/array definitions that end with opening bracket
+        if (trimmed.match(/.*:\s*\{\s*$/)) {
+            return true;
         }
         
-        return currentLevel;
+        return false;
+    }
+    
+    private isClosingBracket(line: string): boolean {
+        const trimmed = line.trim();
+        
+        // Various closing bracket patterns
+        return trimmed === '}' || 
+               trimmed === '};' || 
+               trimmed === '});' || 
+               trimmed.startsWith('}') ||
+               trimmed.startsWith('});') ||
+               trimmed.match(/^\s*\}\s*;?\s*$/) !== null;
     }
 }
