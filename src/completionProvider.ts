@@ -17,468 +17,614 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
         // Análisis del contexto actual
         const contextInfo = this.analyzeContext(document, position);
         
-        // Completado de anotaciones (@)
-        if (linePrefix.endsWith('@') || /^@\w*$/.test(linePrefix.trim())) {
-            return this.getAnnotationCompletions(contextInfo);
-        }
-
-        // Completado dentro de bloques de anotaciones
-        if (contextInfo.isInsideAnnotation) {
-            return this.getAnnotationBlockCompletions(contextInfo, document, position);
-        }
-
-        // Completado de tipos de datos
-        if (this.isTypeContext(linePrefix, contextInfo)) {
-            return this.getDataTypeCompletions();
-        }
-
-        // Completado de opciones de columnas
-        if (this.isOptionsContext(linePrefix, contextInfo)) {
-            return this.getOptionsCompletions();
-        }
-
-        // Completado de propiedades
-        if (this.isPropertyContext(linePrefix, contextInfo)) {
-            return this.getPropertyCompletions(contextInfo);
-        }
-
-        // Completado de nombres de columnas
-        if (this.isColumnNameContext(contextInfo)) {
-            return this.getColumnNameCompletions();
-        }
-
-        // Completado de funciones JavaScript
-        if (contextInfo.isInsideJavaScript) {
-            return this.getJavaScriptCompletions();
-        }
-
-        // Completado de valores por defecto
-        if (this.isDefaultValueContext(linePrefix, contextInfo)) {
-            return this.getDefaultValueCompletions();
-        }
-
-        // Completado de templates completos
-        if (this.isTemplateContext(linePrefix)) {
-            return this.getTemplateCompletions();
-        }
-
-        return [];
+        // Retornar sugerencias basadas en el contexto
+        return this.getContextualSuggestions(contextInfo, currentWord, linePrefix, position);
     }
 
     private analyzeContext(document: vscode.TextDocument, position: vscode.Position): ContextInfo {
+        const text = document.getText();
+        const lines = text.split('\n');
+        const currentLine = position.line;
+        const currentChar = position.character;
+        const lineText = lines[currentLine];
+        
         const context: ContextInfo = {
-            isInsideAnnotation: false,
-            annotationType: null,
-            isInsideColumns: false,
-            isInsideMeta: false,
-            isInsideTrigger: false,
-            isInsideJavaScript: false,
-            isInsideDataset: false,
-            isInsideFields: false,
-            currentLine: document.lineAt(position).text,
-            previousLines: [],
-            nextLines: []
+            isAtRootLevel: this.isAtRootLevel(lines, currentLine),
+            isInsideAnnotation: this.isInsideAnnotation(lines, currentLine, currentChar),
+            isInsideColumnsBlock: this.isInsideColumnsBlock(lines, currentLine),
+            isInsideColumnDefinition: this.isInsideColumnDefinition(lines, currentLine, currentChar),
+            isInsidePropertyDefinition: this.isInsidePropertyDefinition(lines, currentLine, currentChar),
+            isInsideOptionsArray: this.isInsideOptionsArray(lines, currentLine, currentChar),
+            isInsideJavaScriptBlock: this.isInsideJavaScriptBlock(lines, currentLine),
+            isInsideMetaBlock: this.isInsideMetaBlock(lines, currentLine),
+            isInsideTriggerBlock: this.isInsideTriggerBlock(lines, currentLine),
+            isInsideComputeBlock: this.isInsideComputeBlock(lines, currentLine),
+            currentAnnotation: this.getCurrentAnnotation(lines, currentLine),
+            currentProperty: this.getCurrentProperty(lineText, currentChar),
+            currentColumn: this.getCurrentColumn(lines, currentLine),
+            definedColumns: this.extractDefinedColumns(text),
+            isAfterColon: this.isAfterColon(lineText, currentChar),
+            isAfterEquals: this.isAfterEquals(lineText, currentChar),
+            isInStringValue: this.isInStringValue(lineText, currentChar),
+            isInArrayValue: this.isInArrayValue(lineText, currentChar),
+            indentationLevel: this.getIndentationLevel(lineText),
+            previousLine: currentLine > 0 ? lines[currentLine - 1] : '',
+            nextLine: currentLine < lines.length - 1 ? lines[currentLine + 1] : ''
         };
-
-        // Analizar líneas anteriores
-        for (let i = Math.max(0, position.line - 5); i < position.line; i++) {
-            context.previousLines.push(document.lineAt(i).text);
-        }
-
-        // Analizar líneas siguientes
-        for (let i = position.line + 1; i < Math.min(document.lineCount, position.line + 5); i++) {
-            context.nextLines.push(document.lineAt(i).text);
-        }
-
-        // Detectar tipo de anotación
-        for (let i = position.line; i >= 0; i--) {
-            const line = document.lineAt(i).text;
-            
-            // Buscar cierre de anotación
-            if (line.includes('});') && i < position.line) {
-                break;
-            }
-            
-            // Buscar apertura de anotación
-            const annotationMatch = line.match(/@(\w+)\s*\(/);
-            if (annotationMatch) {
-                context.isInsideAnnotation = true;
-                context.annotationType = annotationMatch[1];
-                
-                switch (annotationMatch[1]) {
-                    case 'columns':
-                        context.isInsideColumns = true;
-                        break;
-                    case 'meta':
-                        context.isInsideMeta = true;
-                        break;
-                    case 'dataset':
-                        context.isInsideDataset = true;
-                        break;
-                    case 'fields':
-                        context.isInsideFields = true;
-                        break;
-                    default:
-                        if (annotationMatch[1].includes('Add') || 
-                            annotationMatch[1].includes('Update') || 
-                            annotationMatch[1].includes('Delete')) {
-                            context.isInsideTrigger = true;
-                        }
-                        break;
-                }
-                break;
-            }
-        }
-
-        // Detectar si estamos dentro de JavaScript
-        context.isInsideJavaScript = this.isInsideJavaScriptBlock(document, position);
-
+        
         return context;
     }
 
-    private isInsideJavaScriptBlock(document: vscode.TextDocument, position: vscode.Position): boolean {
-        for (let i = position.line; i >= 0; i--) {
-            const line = document.lineAt(i).text;
-            
-            if (line.includes('});') && i < position.line) {
-                return false;
+    private getContextualSuggestions(context: ContextInfo, currentWord: string, linePrefix: string, position: vscode.Position): vscode.CompletionItem[] {
+        const suggestions: vscode.CompletionItem[] = [];
+
+        // 1. SUGERENCIAS A NIVEL RAÍZ (fuera de cualquier bloque)
+        if (context.isAtRootLevel && !context.isInsideAnnotation) {
+            suggestions.push(...this.getRootLevelSuggestions());
+        }
+
+        // 2. SUGERENCIAS PARA ANOTACIONES
+        if (context.isInsideAnnotation || linePrefix.trim().startsWith('@')) {
+            suggestions.push(...this.getAnnotationSuggestions(context));
+        }
+
+        // 3. SUGERENCIAS DENTRO DE @columns
+        if (context.isInsideColumnsBlock) {
+            if (context.isInsideColumnDefinition) {
+                // Dentro de una definición de columna específica
+                suggestions.push(...this.getColumnDefinitionSuggestions(context));
+            } else if (context.isInsidePropertyDefinition) {
+                // Dentro de una propiedad específica
+                suggestions.push(...this.getPropertyValueSuggestions(context));
+            } else {
+                // Nombres de columnas
+                suggestions.push(...this.getColumnNameSuggestions(context));
+            }
+        }
+
+        // 4. SUGERENCIAS DENTRO DE @meta
+        if (context.isInsideMetaBlock) {
+            suggestions.push(...this.getMetaPropertySuggestions());
+        }
+
+        // 5. SUGERENCIAS DENTRO DE TRIGGERS
+        if (context.isInsideTriggerBlock) {
+            suggestions.push(...this.getTriggerPropertySuggestions());
+        }
+
+        // 6. SUGERENCIAS DENTRO DE @compute (JavaScript)
+        if (context.isInsideComputeBlock || context.isInsideJavaScriptBlock) {
+            suggestions.push(...this.getJavaScriptSuggestions(context));
+        }
+
+        // 7. SUGERENCIAS PARA VALORES DE PROPIEDADES
+        if (context.isAfterColon || context.isAfterEquals || context.isInStringValue) {
+            suggestions.push(...this.getPropertyValueSuggestions(context));
+        }
+
+        // 8. SUGERENCIAS PARA ARRAYS (options, etc.)
+        if (context.isInArrayValue || context.isInsideOptionsArray) {
+            suggestions.push(...this.getArrayValueSuggestions(context));
+        }
+
+        // Filtrar sugerencias basadas en la palabra actual
+        if (currentWord) {
+            return suggestions.filter(item => 
+                item.label.toString().toLowerCase().includes(currentWord.toLowerCase())
+            );
+        }
+
+        return suggestions;
+    }
+
+    // === SUGERENCIAS POR CONTEXTO ===
+
+    private getRootLevelSuggestions(): vscode.CompletionItem[] {
+        return [
+            this.createSuggestion('@database', 'database', 'Database annotation', 'database("${1:database_name}");'),
+            this.createSuggestion('@table', 'table', 'Table annotation', 'table("${1:table_name}");'),
+            this.createSuggestion('@meta', 'meta', 'Meta information block', 'meta({\n    ${1:name}: "${2:value}";\n});'),
+            this.createSuggestion('@columns', 'columns', 'Columns definition block', 'columns({\n    ${1:column_name}: {\n        type: "${2:varchar}";\n        ${3:length: "255";}\n    };\n});'),
+            this.createSuggestion('@beforeAdd', 'beforeAdd', 'Before add trigger', 'beforeAdd({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
+            this.createSuggestion('@afterAdd', 'afterAdd', 'After add trigger', 'afterAdd({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
+            this.createSuggestion('@beforeUpdate', 'beforeUpdate', 'Before update trigger', 'beforeUpdate({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
+            this.createSuggestion('@afterUpdate', 'afterUpdate', 'After update trigger', 'afterUpdate({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
+            this.createSuggestion('@beforeDelete', 'beforeDelete', 'Before delete trigger', 'beforeDelete({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
+            this.createSuggestion('@afterDelete', 'afterDelete', 'After delete trigger', 'afterDelete({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
+            this.createSuggestion('@compute', 'compute', 'Computed value', 'compute: @compute(()=>{\n    ${1:// computation logic}\n    return ${2:value};\n});')
+        ];
+    }
+
+    private getAnnotationSuggestions(context: ContextInfo): vscode.CompletionItem[] {
+        const suggestions: vscode.CompletionItem[] = [];
+        
+        // Si ya hay una anotación, no sugerir más anotaciones
+        if (context.currentAnnotation) {
+            return suggestions;
+        }
+
+        return [
+            this.createSuggestion('database', 'database', 'Database name', 'database("${1:database_name}")'),
+            this.createSuggestion('table', 'table', 'Table name', 'table("${1:table_name}")'),
+            this.createSuggestion('meta', 'meta', 'Meta information', 'meta({${1:properties}})'),
+            this.createSuggestion('columns', 'columns', 'Columns definition', 'columns({${1:column_definitions}})'),
+            this.createSuggestion('beforeAdd', 'beforeAdd', 'Before add trigger', 'beforeAdd({${1:trigger_config}})'),
+            this.createSuggestion('afterAdd', 'afterAdd', 'After add trigger', 'afterAdd({${1:trigger_config}})'),
+            this.createSuggestion('beforeUpdate', 'beforeUpdate', 'Before update trigger', 'beforeUpdate({${1:trigger_config}})'),
+            this.createSuggestion('afterUpdate', 'afterUpdate', 'After update trigger', 'afterUpdate({${1:trigger_config}})'),
+            this.createSuggestion('beforeDelete', 'beforeDelete', 'Before delete trigger', 'beforeDelete({${1:trigger_config}})'),
+            this.createSuggestion('afterDelete', 'afterDelete', 'After delete trigger', 'afterDelete({${1:trigger_config}})'),
+            this.createSuggestion('compute', 'compute', 'Computed value', 'compute: @compute(()=>{${1:logic}})')
+        ];
+    }
+
+    private getColumnNameSuggestions(context: ContextInfo): vscode.CompletionItem[] {
+        const commonColumns = [
+            { name: 'column_name', snippet: 'column_name: {\n    type: "int";\n};' },
+        ];
+
+        return commonColumns.map(col => 
+            this.createSuggestion(col.name, col.name, `Common column: ${col.name}`, col.snippet)
+        );
+    }
+
+    private getColumnDefinitionSuggestions(context: ContextInfo): vscode.CompletionItem[] {
+        return [
+            this.createSuggestion('type', 'type', 'Data type of the column', 'type: "${1:varchar}";'),
+            this.createSuggestion('length', 'length', 'Length specification', 'length: "${1:255}";'),
+            this.createSuggestion('options', 'options', 'Column options array', 'options: ["${1:not null}"];'),
+            this.createSuggestion('defaultValue', 'defaultValue', 'Default value', 'defaultValue: "${1:value}";'),
+            this.createSuggestion('foreign', 'foreign', 'Foreign key reference', 'foreign: "${1:table.column}";'),
+            this.createSuggestion('enumValues', 'enumValues', 'Enum values array', 'enumValues: ["${1:value1}", "${2:value2}"];'),
+            this.createSuggestion('description', 'description', 'Column description', 'description: "${1:column description}";'),
+            this.createSuggestion('value', 'value', 'Computed value', 'value: @compute(()=>{\n    ${1:// computation logic}\n    return ${2:value};\n});')
+        ];
+    }
+
+    private getPropertyValueSuggestions(context: ContextInfo): vscode.CompletionItem[] {
+        const suggestions: vscode.CompletionItem[] = [];
+
+        // Sugerencias específicas según la propiedad
+        switch (context.currentProperty) {
+            case 'type':
+                suggestions.push(
+                    this.createSuggestion('varchar', 'varchar', 'Variable length string', 'varchar'),
+                    this.createSuggestion('int', 'int', 'Integer number', 'int'),
+                    this.createSuggestion('string', 'string', 'String type', 'string'),
+                    this.createSuggestion('text', 'text', 'Long text', 'text'),
+                    this.createSuggestion('boolean', 'boolean', 'Boolean value', 'boolean'),
+                    this.createSuggestion('date', 'date', 'Date only', 'date'),
+                    this.createSuggestion('datetime', 'datetime', 'Date and time', 'datetime'),
+                    this.createSuggestion('timestamp', 'timestamp', 'Timestamp', 'timestamp'),
+                    this.createSuggestion('decimal', 'decimal', 'Decimal number', 'decimal'),
+                    this.createSuggestion('float', 'float', 'Floating point', 'float'),
+                    this.createSuggestion('double', 'double', 'Double precision', 'double')
+                );
+                break;
+
+            case 'length':
+                suggestions.push(
+                    this.createSuggestion('255', '255', 'Standard varchar length', '255'),
+                    this.createSuggestion('100', '100', 'Medium length', '100'),
+                    this.createSuggestion('50', '50', 'Short length', '50'),
+                    this.createSuggestion('500', '500', 'Long length', '500'),
+                    this.createSuggestion('1000', '1000', 'Very long length', '1000'),
+                    this.createSuggestion('10,2', '10,2', 'Decimal precision', '10,2'),
+                    this.createSuggestion('11', '11', 'Standard int length', '11')
+                );
+                break;
+
+            case 'defaultValue':
+                suggestions.push(
+                    this.createSuggestion('active', 'active', 'Active status', 'active'),
+                    this.createSuggestion('inactive', 'inactive', 'Inactive status', 'inactive'),
+                    this.createSuggestion('0', '0', 'Zero value', '0'),
+                    this.createSuggestion('1', '1', 'One value', '1'),
+                    this.createSuggestion('true', 'true', 'Boolean true', 'true'),
+                    this.createSuggestion('false', 'false', 'Boolean false', 'false'),
+                    this.createSuggestion('now()', 'now()', 'Current timestamp', 'now()'),
+                    this.createSuggestion('CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP', 'Current timestamp', 'CURRENT_TIMESTAMP')
+                );
+                break;
+
+            case 'foreign':
+                suggestions.push(
+                    this.createSuggestion('users.id', 'users.id', 'Reference to users table', 'users.id'),
+                    this.createSuggestion('categories.id', 'categories.id', 'Reference to categories table', 'categories.id'),
+                    this.createSuggestion('products.id', 'products.id', 'Reference to products table', 'products.id'),
+                    this.createSuggestion('orders.id', 'orders.id', 'Reference to orders table', 'orders.id')
+                );
+                break;
+
+            case 'name':
+                suggestions.push(
+                    this.createSuggestion('trigger_name', 'trigger_name', 'Trigger name', 'trigger_name'),
+                    this.createSuggestion('before_add_trigger', 'before_add_trigger', 'Before add trigger', 'before_add_trigger'),
+                    this.createSuggestion('after_add_trigger', 'after_add_trigger', 'After add trigger', 'after_add_trigger'),
+                    this.createSuggestion('before_update_trigger', 'before_update_trigger', 'Before update trigger', 'before_update_trigger'),
+                    this.createSuggestion('after_update_trigger', 'after_update_trigger', 'After update trigger', 'after_update_trigger'),
+                    this.createSuggestion('before_delete_trigger', 'before_delete_trigger', 'Before delete trigger', 'before_delete_trigger'),
+                    this.createSuggestion('after_delete_trigger', 'after_delete_trigger', 'After delete trigger', 'after_delete_trigger')
+                );
+                break;
+
+            case 'function':
+                suggestions.push(
+                    this.createSuggestion('(data)=>{', 'arrow function', 'Arrow function', '(data)=>{\n    ${1:// trigger logic}\n}'),
+                    this.createSuggestion('(data, context)=>{', 'arrow function with context', 'Arrow function with context', '(data, context)=>{\n    ${1:// trigger logic}\n}'),
+                    this.createSuggestion('function(data){', 'function declaration', 'Function declaration', 'function(data){\n    ${1:// trigger logic}\n}')
+                );
+                break;
+        }
+
+        return suggestions;
+    }
+
+    private getArrayValueSuggestions(context: ContextInfo): vscode.CompletionItem[] {
+        const commonOptions = [
+            'not null', 'primary', 'autoincrement', 'unique', 'zerofill', 
+            'index', 'required', 'unsigned', 'null'
+        ];
+
+        return commonOptions.map(option => 
+            this.createSuggestion(option, option, `Option: ${option}`, option)
+        );
+    }
+
+    private getMetaPropertySuggestions(): vscode.CompletionItem[] {
+        return [
+            this.createSuggestion('name', 'name', 'Table name', 'name: "${1:table_name}";'),
+            this.createSuggestion('description', 'description', 'Table description', 'description: "${1:table_description}";'),
+            this.createSuggestion('version', 'version', 'Table version', 'version: "${1:1.0}";'),
+            this.createSuggestion('author', 'author', 'Table author', 'author: "${1:author_name}";'),
+            this.createSuggestion('created', 'created', 'Creation date', 'created: "${1:2024-01-01}";'),
+            this.createSuggestion('updated', 'updated', 'Last update date', 'updated: "${1:2024-01-01}";')
+        ];
+    }
+
+    private getTriggerPropertySuggestions(): vscode.CompletionItem[] {
+        return [
+            this.createSuggestion('name', 'name', 'Trigger name', 'name: "${1:trigger_name}";'),
+            this.createSuggestion('function', 'function', 'Trigger function', 'function: (${1:params})=>{\n    ${2:// trigger logic}\n};'),
+            this.createSuggestion('description', 'description', 'Trigger description', 'description: "${1:trigger_description}";'),
+            this.createSuggestion('enabled', 'enabled', 'Trigger enabled', 'enabled: ${1:true};'),
+            this.createSuggestion('priority', 'priority', 'Trigger priority', 'priority: ${1:1};')
+        ];
+    }
+
+    private getJavaScriptSuggestions(context: ContextInfo): vscode.CompletionItem[] {
+        const suggestions: vscode.CompletionItem[] = [];
+
+        // Variables comunes en triggers
+        if (context.isInsideTriggerBlock) {
+            suggestions.push(
+                this.createSuggestion('data', 'data', 'Trigger data object', 'data'),
+                this.createSuggestion('context', 'context', 'Trigger context', 'context'),
+                this.createSuggestion('@column', '@column', 'Column reference decorator', '@column(${1:column_name})'),
+                this.createSuggestion('return', 'return', 'Return statement', 'return ${1:value};'),
+                this.createSuggestion('console.log', 'console.log', 'Console log', 'console.log(${1:message});'),
+                this.createSuggestion('if', 'if', 'If statement', 'if (${1:condition}) {\n    ${2:// code}\n}'),
+                this.createSuggestion('for', 'for', 'For loop', 'for (let ${1:i} = 0; ${1:i} < ${2:array}.length; ${1:i}++) {\n    ${3:// code}\n}'),
+                this.createSuggestion('const', 'const', 'Constant declaration', 'const ${1:variable} = ${2:value};'),
+                this.createSuggestion('let', 'let', 'Variable declaration', 'let ${1:variable} = ${2:value};'),
+                this.createSuggestion('function', 'function', 'Function declaration', 'function ${1:name}(${2:params}) {\n    ${3:// code}\n}')
+            );
+        }
+
+        // Referencias a columnas definidas
+        if (context.definedColumns.length > 0) {
+            context.definedColumns.forEach(col => {
+                suggestions.push(
+                    this.createSuggestion(`@column(${col})`, `@column(${col})`, `Reference to column: ${col}`, `@column(${col})`)
+                );
+            });
+        }
+
+        return suggestions;
+    }
+
+    // === MÉTODOS DE ANÁLISIS DE CONTEXTO ===
+
+    private isAtRootLevel(lines: string[], currentLine: number): boolean {
+        let braceCount = 0;
+        for (let i = 0; i <= currentLine; i++) {
+            const line = lines[i];
+            braceCount += (line.match(/\{/g) || []).length;
+            braceCount -= (line.match(/\}/g) || []).length;
+        }
+        return braceCount === 0;
+    }
+
+    private isInsideAnnotation(lines: string[], currentLine: number, currentChar: number): boolean {
+        for (let i = currentLine; i >= 0; i--) {
+            const line = lines[i];
+            if (line.includes('@')) {
+                return true;
+            }
+            if (line.trim() === '' || line.trim().startsWith('//')) {
+                continue;
+            }
+            break;
+        }
+        return false;
+    }
+
+    private isInsideColumnsBlock(lines: string[], currentLine: number): boolean {
+        let insideColumns = false;
+        let braceCount = 0;
+        
+        for (let i = 0; i <= currentLine; i++) {
+            const line = lines[i];
+            if (line.includes('@columns')) {
+                insideColumns = true;
+                braceCount = 0;
             }
             
-            if (line.includes('=>') && line.includes('{')) {
+            if (insideColumns) {
+                braceCount += (line.match(/\{/g) || []).length;
+                braceCount -= (line.match(/\}/g) || []).length;
+                
+                if (braceCount === 0 && i < currentLine) {
+                    insideColumns = false;
+                }
+            }
+        }
+        
+        return insideColumns && braceCount > 0;
+    }
+
+    private isInsideColumnDefinition(lines: string[], currentLine: number, currentChar: number): boolean {
+        if (!this.isInsideColumnsBlock(lines, currentLine)) {
+            return false;
+        }
+
+        // Buscar hacia atrás para encontrar el inicio de la definición de columna
+        for (let i = currentLine; i >= 0; i--) {
+            const line = lines[i];
+            if (/^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(line)) {
                 return true;
+            }
+            if (line.includes('@columns')) {
+                break;
             }
         }
         return false;
     }
 
-    private getAnnotationCompletions(contextInfo: ContextInfo): vscode.CompletionItem[] {
-        const completions: vscode.CompletionItem[] = [];
-
-        // Anotaciones básicas
-        const basicAnnotations = [
-            { name: 'database', description: 'Define database connection', snippet: '@database("${1:database_name}");' },
-            { name: 'table', description: 'Define target table', snippet: '@table("${1:table_name}");' },
-            { name: 'meta', description: 'Define table metadata', snippet: '@meta({\n\tname: "${1:table_name}";\n\tdescription: "${2:table_description}";\n});' },
-            { name: 'columns', description: 'Define table columns', snippet: '@columns({\n\t${1:id}: {\n\t\ttype: "int";\n\t\toptions: ["primary", "autoincrement"];\n\t};\n});' },
-            { name: 'fields', description: 'Define seeder fields', snippet: '@fields("${1:field1}", "${2:field2}");' },
-            { name: 'dataset', description: 'Define seeder data', snippet: '@dataset(\n\t("${1:value1}", "${2:value2}"),\n\t("${3:value3}", "${4:value4}")\n);' }
-        ];
-
-        // Anotaciones de triggers
-        const triggerAnnotations = [
-            { name: 'beforeAdd', description: 'Trigger before insert', snippet: '@beforeAdd({\n\tname: "${1:trigger_name}";\n\tdescription: "${2:trigger_description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${3:// Trigger logic}\n\t\tconsole.log(newData);\n\t};\n});' },
-            { name: 'afterAdd', description: 'Trigger after insert', snippet: '@afterAdd({\n\tname: "${1:trigger_name}";\n\tdescription: "${2:trigger_description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${3:// Trigger logic}\n\t\tconsole.log(newData);\n\t};\n});' },
-            { name: 'beforeUpdate', description: 'Trigger before update', snippet: '@beforeUpdate({\n\tname: "${1:trigger_name}";\n\tdescription: "${2:trigger_description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${3:// Trigger logic}\n\t\tconsole.log(oldData, newData);\n\t};\n});' },
-            { name: 'afterUpdate', description: 'Trigger after update', snippet: '@afterUpdate({\n\tname: "${1:trigger_name}";\n\tdescription: "${2:trigger_description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${3:// Trigger logic}\n\t\tconsole.log(oldData, newData);\n\t};\n});' },
-            { name: 'beforeDelete', description: 'Trigger before delete', snippet: '@beforeDelete({\n\tname: "${1:trigger_name}";\n\tdescription: "${2:trigger_description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${3:// Trigger logic}\n\t\tconsole.log(oldData);\n\t};\n});' },
-            { name: 'afterDelete', description: 'Trigger after delete', snippet: '@afterDelete({\n\tname: "${1:trigger_name}";\n\tdescription: "${2:trigger_description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${3:// Trigger logic}\n\t\tconsole.log(oldData);\n\t};\n});' }
-        ];
-
-        // Anotaciones especiales
-        const specialAnnotations = [
-            { name: 'compute', description: 'Computed field', snippet: '@compute(() => {\n\t${1:// Computation logic}\n\treturn ${2:value};\n});' },
-            { name: 'column', description: 'Reference column', snippet: '@column(${1:column_name})' }
-        ];
-
-        // Agregar todas las anotaciones
-        [...basicAnnotations, ...triggerAnnotations, ...specialAnnotations].forEach(annotation => {
-            const item = new vscode.CompletionItem(`@${annotation.name}`, vscode.CompletionItemKind.Keyword);
-            item.detail = 'Cube annotation';
-            item.documentation = new vscode.MarkdownString(annotation.description);
-            item.insertText = new vscode.SnippetString(annotation.snippet);
-            item.sortText = annotation.name;
-            completions.push(item);
-        });
-
-        return completions;
-    }
-
-    private getAnnotationBlockCompletions(contextInfo: ContextInfo, document: vscode.TextDocument, position: vscode.Position): vscode.CompletionItem[] {
-        const completions: vscode.CompletionItem[] = [];
-
-        if (contextInfo.isInsideColumns) {
-            // Completado de nombres de columnas comunes
-            const commonColumns = [
-                { name: 'column_name', snippet: 'column_name: {\n\ttype: "varchar";\n\tlength: "255";\n\toptions: ["not null"];\n};' },
-            ];
-
-            commonColumns.forEach(column => {
-                const item = new vscode.CompletionItem(column.name, vscode.CompletionItemKind.Field);
-                item.detail = 'Common column';
-                item.documentation = new vscode.MarkdownString(`Common column definition for ${column.name}`);
-                item.insertText = new vscode.SnippetString(column.snippet);
-                completions.push(item);
-            });
-
-            // Propiedades de columnas
-            const columnProperties = [
-                { name: 'type', snippet: 'type: "${1:varchar}";' },
-                { name: 'length', snippet: 'length: "${1:255}";' },
-                { name: 'options', snippet: 'options: ["${1:not null}"];' },
-                { name: 'default', snippet: 'default: "${1:value}";' },
-                { name: 'value', snippet: 'value: @compute(() => {\n\t${1:return value;}\n});' }
-            ];
-
-            columnProperties.forEach(prop => {
-                const item = new vscode.CompletionItem(prop.name, vscode.CompletionItemKind.Property);
-                item.detail = 'Column property';
-                item.documentation = new vscode.MarkdownString(`Property for column definition`);
-                item.insertText = new vscode.SnippetString(prop.snippet);
-                completions.push(item);
-            });
+    private isInsidePropertyDefinition(lines: string[], currentLine: number, currentChar: number): boolean {
+        if (!this.isInsideColumnDefinition(lines, currentLine, currentChar)) {
+            return false;
         }
 
-        if (contextInfo.isInsideMeta) {
-            const metaProperties = [
-                { name: 'name', snippet: 'name: "${1:table_name}";' },
-                { name: 'description', snippet: 'description: "${1:Table description}";' }
-            ];
-
-            metaProperties.forEach(prop => {
-                const item = new vscode.CompletionItem(prop.name, vscode.CompletionItemKind.Property);
-                item.detail = 'Meta property';
-                item.documentation = new vscode.MarkdownString(`Meta property for table definition`);
-                item.insertText = new vscode.SnippetString(prop.snippet);
-                completions.push(item);
-            });
-        }
-
-        if (contextInfo.isInsideTrigger) {
-            const triggerProperties = [
-                { name: 'name', snippet: 'name: "${1:trigger_name}";' },
-                { name: 'description', snippet: 'description: "${1:Trigger description}";' },
-                { name: 'function', snippet: 'function: ({db, oldData, newData, gdb}) => {\n\t${1:// Trigger logic}\n\tconsole.log(newData);\n};' }
-            ];
-
-            triggerProperties.forEach(prop => {
-                const item = new vscode.CompletionItem(prop.name, vscode.CompletionItemKind.Property);
-                item.detail = 'Trigger property';
-                item.documentation = new vscode.MarkdownString(`Property for trigger definition`);
-                item.insertText = new vscode.SnippetString(prop.snippet);
-                completions.push(item);
-            });
-        }
-
-        if (contextInfo.isInsideDataset) {
-            const datasetExamples = [
-                { name: 'user-data', snippet: '("John Doe", "john@example.com", "password123"),\n("Jane Smith", "jane@example.com", "password456"),' },
-                { name: 'product-data', snippet: '("Product 1", "Description 1", 29.99),\n("Product 2", "Description 2", 49.99),' }
-            ];
-
-            datasetExamples.forEach(example => {
-                const item = new vscode.CompletionItem(example.name, vscode.CompletionItemKind.Snippet);
-                item.detail = 'Dataset example';
-                item.documentation = new vscode.MarkdownString(`Example dataset for ${example.name}`);
-                item.insertText = new vscode.SnippetString(example.snippet);
-                completions.push(item);
-            });
-        }
-
-        return completions;
+        const lineText = lines[currentLine];
+        const beforeCursor = lineText.substring(0, currentChar);
+        
+        // Verificar si estamos después de un dos puntos en una propiedad
+        return /\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*$/.test(beforeCursor.trim());
     }
 
-    private getDataTypeCompletions(): vscode.CompletionItem[] {
-        const dataTypes = [
-            { name: 'varchar', description: 'Variable-length character string', usage: 'Requires length specification' },
-            { name: 'int', description: 'Integer number type', usage: 'Stores whole numbers' },
-            { name: 'string', description: 'String data type for text', usage: 'General text storage' },
-            { name: 'text', description: 'Large text data type', usage: 'For storing long text content' },
-            { name: 'boolean', description: 'Boolean true/false values', usage: 'Stores true or false' },
-            { name: 'date', description: 'Date without time information', usage: 'Stores YYYY-MM-DD format' },
-            { name: 'datetime', description: 'Date and time information', usage: 'Stores date and time' },
-            { name: 'timestamp', description: 'Timestamp with timezone', usage: 'Auto-updating timestamp' },
-            { name: 'decimal', description: 'Fixed-point decimal number', usage: 'For precise decimal calculations' },
-            { name: 'float', description: 'Single-precision floating point', usage: 'For approximate decimal values' },
-            { name: 'double', description: 'Double-precision floating point', usage: 'For high-precision decimal values' },
-            { name: 'json', description: 'JSON data type', usage: 'Stores JSON objects' },
-            { name: 'blob', description: 'Binary large object', usage: 'Stores binary data' }
-        ];
-
-        return dataTypes.map(type => {
-            const item = new vscode.CompletionItem(type.name, vscode.CompletionItemKind.TypeParameter);
-            item.detail = 'Data type';
-            item.documentation = new vscode.MarkdownString(`${type.description}\n\n**Usage:** ${type.usage}`);
-            item.insertText = `"${type.name}"`;
-            return item;
-        });
+    private isInsideOptionsArray(lines: string[], currentLine: number, currentChar: number): boolean {
+        const lineText = lines[currentLine];
+        const beforeCursor = lineText.substring(0, currentChar);
+        
+        // Verificar si estamos dentro de un array de opciones
+        const openBrackets = (beforeCursor.match(/\[/g) || []).length;
+        const closeBrackets = (beforeCursor.match(/\]/g) || []).length;
+        
+        return openBrackets > closeBrackets && lineText.includes('options:');
     }
 
-    private getOptionsCompletions(): vscode.CompletionItem[] {
-        const options = [
-            { name: 'primary', description: 'Primary key constraint' },
-            { name: 'autoincrement', description: 'Auto-incrementing value' },
-            { name: 'not null', description: 'Not null constraint' },
-            { name: 'null', description: 'Nullable field' },
-            { name: 'unique', description: 'Unique constraint' },
-            { name: 'index', description: 'Database index' },
-            { name: 'foreign key', description: 'Foreign key constraint' },
-            { name: 'check', description: 'Check constraint' },
-            { name: 'default', description: 'Default value constraint' }
-        ];
-
-        return options.map(option => {
-            const item = new vscode.CompletionItem(option.name, vscode.CompletionItemKind.Value);
-            item.detail = 'Column option';
-            item.documentation = new vscode.MarkdownString(option.description);
-            item.insertText = `"${option.name}"`;
-            return item;
-        });
-    }
-
-    private getPropertyCompletions(contextInfo: ContextInfo): vscode.CompletionItem[] {
-        const properties = [
-            { name: 'type', description: 'Specifies the column data type' },
-            { name: 'length', description: 'Defines the maximum length for character types' },
-            { name: 'options', description: 'Array of column constraints and options' },
-            { name: 'default', description: 'Default value for the column' },
-            { name: 'value', description: 'Computed value using @compute function' },
-            { name: 'name', description: 'Name identifier for tables, triggers, etc.' },
-            { name: 'description', description: 'Human-readable description' },
-            { name: 'function', description: 'JavaScript function for trigger logic' }
-        ];
-
-        return properties.map(prop => {
-            const item = new vscode.CompletionItem(prop.name, vscode.CompletionItemKind.Property);
-            item.detail = 'Property';
-            item.documentation = new vscode.MarkdownString(prop.description);
-            item.insertText = `${prop.name}: `;
-            return item;
-        });
-    }
-
-    private getColumnNameCompletions(): vscode.CompletionItem[] {
-        const commonColumns = [
-            'id', 'name', 'title', 'description', 'email', 'password', 'username',
-            'first_name', 'last_name', 'phone', 'address', 'city', 'country',
-            'created_at', 'updated_at', 'deleted_at', 'status', 'active',
-            'price', 'cost', 'quantity', 'stock', 'category', 'tags',
-            'image', 'file', 'url', 'slug', 'code', 'reference'
-        ];
-
-        return commonColumns.map(column => {
-            const item = new vscode.CompletionItem(column, vscode.CompletionItemKind.Field);
-            item.detail = 'Column name';
-            item.documentation = new vscode.MarkdownString(`Common column name: ${column}`);
-            item.insertText = `${column}: {\n\ttype: "varchar";\n\tlength: "255";\n\toptions: ["not null"];\n};`;
-            return item;
-        });
-    }
-
-    private getJavaScriptCompletions(): vscode.CompletionItem[] {
-        const jsCompletions = [
-            { name: 'console.log', description: 'Log to console', snippet: 'console.log(${1:message});' },
-            { name: 'console.error', description: 'Log error to console', snippet: 'console.error(${1:error});' },
-            { name: 'return', description: 'Return statement', snippet: 'return ${1:value};' },
-            { name: 'if', description: 'If statement', snippet: 'if (${1:condition}) {\n\t${2:// code}\n}' },
-            { name: 'for', description: 'For loop', snippet: 'for (let ${1:i} = 0; ${1:i} < ${2:array}.length; ${1:i}++) {\n\t${3:// code}\n}' },
-            { name: 'forEach', description: 'ForEach loop', snippet: '${1:array}.forEach((${2:item}) => {\n\t${3:// code}\n});' },
-            { name: 'map', description: 'Map function', snippet: '${1:array}.map((${2:item}) => {\n\treturn ${3:item};\n});' },
-            { name: 'filter', description: 'Filter function', snippet: '${1:array}.filter((${2:item}) => {\n\treturn ${3:condition};\n});' }
-        ];
-
-        return jsCompletions.map(comp => {
-            const item = new vscode.CompletionItem(comp.name, vscode.CompletionItemKind.Function);
-            item.detail = 'JavaScript';
-            item.documentation = new vscode.MarkdownString(comp.description);
-            item.insertText = new vscode.SnippetString(comp.snippet);
-            return item;
-        });
-    }
-
-    private getDefaultValueCompletions(): vscode.CompletionItem[] {
-        const defaultValues = [
-            { value: '""', description: 'Empty string' },
-            { value: '0', description: 'Zero' },
-            { value: 'null', description: 'Null value' },
-            { value: 'true', description: 'Boolean true' },
-            { value: 'false', description: 'Boolean false' },
-            { value: 'CURRENT_TIMESTAMP', description: 'Current timestamp' },
-            { value: 'CURRENT_DATE', description: 'Current date' },
-            { value: 'active', description: 'Active status' },
-            { value: 'pending', description: 'Pending status' },
-            { value: '0.00', description: 'Zero decimal' }
-        ];
-
-        return defaultValues.map(dv => {
-            const item = new vscode.CompletionItem(dv.value, vscode.CompletionItemKind.Value);
-            item.detail = 'Default value';
-            item.documentation = new vscode.MarkdownString(dv.description);
-            item.insertText = `"${dv.value}"`;
-            return item;
-        });
-    }
-
-    private getTemplateCompletions(): vscode.CompletionItem[] {
-        const templates = [
-            {
-                name: 'Complete Table',
-                description: 'Complete table definition with all common fields',
-                snippet: '@database("${1:database_name}");\n\n@meta({\n\tname: "${2:table_name}";\n\tdescription: "${3:Table description}";\n});\n\n@columns({\n\tid: {\n\t\ttype: "int";\n\t\toptions: ["primary", "autoincrement"];\n\t};\n\tname: {\n\t\ttype: "varchar";\n\t\tlength: "255";\n\t\toptions: ["not null"];\n\t};\n\temail: {\n\t\ttype: "varchar";\n\t\tlength: "255";\n\t\toptions: ["not null", "unique"];\n\t};\n\tcreated_at: {\n\t\ttype: "timestamp";\n\t\toptions: ["not null"];\n\t};\n\tupdated_at: {\n\t\ttype: "timestamp";\n\t\toptions: ["not null"];\n\t};\n});'
-            },
-            {
-                name: 'Complete Seeder',
-                description: 'Complete seeder definition',
-                snippet: '@database("${1:database_name}");\n@table("${2:table_name}");\n\n@fields("${3:field1}", "${4:field2}", "${5:field3}");\n\n@dataset(\n\t("${6:value1}", "${7:value2}", "${8:value3}"),\n\t("${9:value4}", "${10:value5}", "${11:value6}")\n);'
-            },
-            {
-                name: 'Complete Trigger',
-                description: 'Complete trigger definition',
-                snippet: '@database("${1:database_name}");\n@table("${2:table_name}");\n\n@${3|beforeAdd,afterAdd,beforeUpdate,afterUpdate,beforeDelete,afterDelete|}({\n\tname: "${4:trigger_name}";\n\tdescription: "${5:Trigger description}";\n\tfunction: ({db, oldData, newData, gdb}) => {\n\t\t${6:// Trigger logic here}\n\t\tconsole.log("Trigger executed:", newData);\n\t};\n});'
+    private isInsideJavaScriptBlock(lines: string[], currentLine: number): boolean {
+        let insideJS = false;
+        let braceCount = 0;
+        
+        for (let i = 0; i <= currentLine; i++) {
+            const line = lines[i];
+            if (line.includes('@compute') || (line.includes('function:') && line.includes('=>'))) {
+                insideJS = true;
+                braceCount = 0;
             }
-        ];
-
-        return templates.map(template => {
-            const item = new vscode.CompletionItem(template.name, vscode.CompletionItemKind.Snippet);
-            item.detail = 'Template';
-            item.documentation = new vscode.MarkdownString(template.description);
-            item.insertText = new vscode.SnippetString(template.snippet);
-            return item;
-        });
+            
+            if (insideJS) {
+                braceCount += (line.match(/\{/g) || []).length;
+                braceCount -= (line.match(/\}/g) || []).length;
+                
+                if (braceCount === 0 && i < currentLine) {
+                    insideJS = false;
+                }
+            }
+        }
+        
+        return insideJS && braceCount > 0;
     }
 
-    // Métodos de detección de contexto
-    private isTypeContext(linePrefix: string, contextInfo: ContextInfo): boolean {
-        return linePrefix.includes('type:') || 
-               (contextInfo.isInsideColumns && linePrefix.trim().endsWith(':'));
+    private isInsideMetaBlock(lines: string[], currentLine: number): boolean {
+        let insideMeta = false;
+        let braceCount = 0;
+        
+        for (let i = 0; i <= currentLine; i++) {
+            const line = lines[i];
+            if (line.includes('@meta')) {
+                insideMeta = true;
+                braceCount = 0;
+            }
+            
+            if (insideMeta) {
+                braceCount += (line.match(/\{/g) || []).length;
+                braceCount -= (line.match(/\}/g) || []).length;
+                
+                if (braceCount === 0 && i < currentLine) {
+                    insideMeta = false;
+                }
+            }
+        }
+        
+        return insideMeta && braceCount > 0;
     }
 
-    private isOptionsContext(linePrefix: string, contextInfo: ContextInfo): boolean {
-        return linePrefix.includes('options:') || 
-               (contextInfo.isInsideColumns && linePrefix.includes('['));
+    private isInsideTriggerBlock(lines: string[], currentLine: number): boolean {
+        const triggerAnnotations = ['@beforeAdd', '@afterAdd', '@beforeUpdate', '@afterUpdate', '@beforeDelete', '@afterDelete'];
+        
+        for (let i = 0; i <= currentLine; i++) {
+            const line = lines[i];
+            if (triggerAnnotations.some(annotation => line.includes(annotation))) {
+                let braceCount = 0;
+                for (let j = i; j <= currentLine; j++) {
+                    const currentLine = lines[j];
+                    braceCount += (currentLine.match(/\{/g) || []).length;
+                    braceCount -= (currentLine.match(/\}/g) || []).length;
+                }
+                return braceCount > 0;
+            }
+        }
+        return false;
     }
 
-    private isPropertyContext(linePrefix: string, contextInfo: ContextInfo): boolean {
-        return contextInfo.isInsideAnnotation && 
-               !contextInfo.isInsideColumns && 
-               linePrefix.trim().endsWith(':');
+    private isInsideComputeBlock(lines: string[], currentLine: number): boolean {
+        for (let i = 0; i <= currentLine; i++) {
+            const line = lines[i];
+            if (line.includes('@compute')) {
+                let braceCount = 0;
+                for (let j = i; j <= currentLine; j++) {
+                    const currentLine = lines[j];
+                    braceCount += (currentLine.match(/\{/g) || []).length;
+                    braceCount -= (currentLine.match(/\}/g) || []).length;
+                }
+                return braceCount > 0;
+            }
+        }
+        return false;
     }
 
-    private isColumnNameContext(contextInfo: ContextInfo): boolean {
-        return contextInfo.isInsideColumns && 
-               contextInfo.currentLine.trim().endsWith('{');
+    private getCurrentAnnotation(lines: string[], currentLine: number): string | null {
+        for (let i = currentLine; i >= 0; i--) {
+            const line = lines[i];
+            const match = line.match(/@(\w+)/);
+            if (match) {
+                return match[1];
+            }
+        }
+        return null;
     }
 
-    private isDefaultValueContext(linePrefix: string, contextInfo: ContextInfo): boolean {
-        return linePrefix.includes('default:') || 
-               (contextInfo.isInsideColumns && linePrefix.includes('default'));
+    private getCurrentProperty(lineText: string, currentChar: number): string | null {
+        const beforeCursor = lineText.substring(0, currentChar);
+        const match = beforeCursor.match(/([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*$/);
+        return match ? match[1] : null;
     }
 
-    private isTemplateContext(linePrefix: string): boolean {
-        return linePrefix.trim() === '' || 
-               linePrefix.trim().startsWith('//');
+    private getCurrentColumn(lines: string[], currentLine: number): string | null {
+        for (let i = currentLine; i >= 0; i--) {
+            const line = lines[i];
+            const match = line.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{/);
+            if (match) {
+                return match[1];
+            }
+        }
+        return null;
+    }
+
+    private extractDefinedColumns(text: string): string[] {
+        const columns: string[] = [];
+        const lines = text.split('\n');
+        
+        let insideColumns = false;
+        let braceCount = 0;
+        
+        for (const line of lines) {
+            if (line.includes('@columns')) {
+                insideColumns = true;
+                braceCount = 0;
+            }
+            
+            if (insideColumns) {
+                braceCount += (line.match(/\{/g) || []).length;
+                braceCount -= (line.match(/\}/g) || []).length;
+                
+                const columnDefMatch = line.match(/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{/);
+                if (columnDefMatch) {
+                    columns.push(columnDefMatch[1]);
+                }
+                
+                if (braceCount === 0) {
+                    insideColumns = false;
+                }
+            }
+        }
+        
+        return columns;
+    }
+
+    private isAfterColon(lineText: string, currentChar: number): boolean {
+        const beforeCursor = lineText.substring(0, currentChar);
+        return /\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*$/.test(beforeCursor.trim());
+    }
+
+    private isAfterEquals(lineText: string, currentChar: number): boolean {
+        const beforeCursor = lineText.substring(0, currentChar);
+        return /\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*$/.test(beforeCursor.trim());
+    }
+
+    private isInStringValue(lineText: string, currentChar: number): boolean {
+        const beforeCursor = lineText.substring(0, currentChar);
+        const afterCursor = lineText.substring(currentChar);
+        
+        const quotesBefore = (beforeCursor.match(/"/g) || []).length;
+        const quotesAfter = (afterCursor.match(/"/g) || []).length;
+        
+        return quotesBefore % 2 === 1 && quotesAfter % 2 === 1;
+    }
+
+    private isInArrayValue(lineText: string, currentChar: number): boolean {
+        const beforeCursor = lineText.substring(0, currentChar);
+        const afterCursor = lineText.substring(currentChar);
+        
+        const openBrackets = (beforeCursor.match(/\[/g) || []).length;
+        const closeBrackets = (afterCursor.match(/\]/g) || []).length;
+        
+        return openBrackets > closeBrackets;
+    }
+
+    private getIndentationLevel(lineText: string): number {
+        const match = lineText.match(/^(\s*)/);
+        return match ? match[1].length : 0;
+    }
+
+    private createSuggestion(label: string, insertText: string, detail: string, snippet?: string): vscode.CompletionItem {
+        const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Field);
+        item.detail = detail;
+        item.documentation = new vscode.MarkdownString(`**${detail}**`);
+        
+        if (snippet) {
+            item.insertText = new vscode.SnippetString(snippet);
+        } else {
+            item.insertText = insertText;
+        }
+        
+        return item;
     }
 }
 
 interface ContextInfo {
+    isAtRootLevel: boolean;
     isInsideAnnotation: boolean;
-    annotationType: string | null;
-    isInsideColumns: boolean;
-    isInsideMeta: boolean;
-    isInsideTrigger: boolean;
-    isInsideJavaScript: boolean;
-    isInsideDataset: boolean;
-    isInsideFields: boolean;
-    currentLine: string;
-    previousLines: string[];
-    nextLines: string[];
+    isInsideColumnsBlock: boolean;
+    isInsideColumnDefinition: boolean;
+    isInsidePropertyDefinition: boolean;
+    isInsideOptionsArray: boolean;
+    isInsideJavaScriptBlock: boolean;
+    isInsideMetaBlock: boolean;
+    isInsideTriggerBlock: boolean;
+    isInsideComputeBlock: boolean;
+    currentAnnotation: string | null;
+    currentProperty: string | null;
+    currentColumn: string | null;
+    definedColumns: string[];
+    isAfterColon: boolean;
+    isAfterEquals: boolean;
+    isInStringValue: boolean;
+    isInArrayValue: boolean;
+    indentationLevel: number;
+    previousLine: string;
+    nextLine: string;
 }
