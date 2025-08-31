@@ -171,7 +171,7 @@ export class CubeDiagnosticsProvider {
 
     private validateDataTypes(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], document?: vscode.TextDocument): void {
         // Check for invalid data types
-        const validTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double'];
+        const validTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double', 'enum', 'json'];
         const typeRegex = /type:\s*["'](\w+)["']/g;
         
         let match;

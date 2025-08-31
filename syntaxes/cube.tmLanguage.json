@@ -82,7 +82,7 @@
       "patterns": [
         {
           "name": "entity.other.attribute-name.cube",
-          "match": "\\b(name|description|type|length|options|value|defaultValue|function|foreign)\\s*(?=:)"
+          "match": "\\b(name|description|type|length|options|value|defaultValue|function|foreign|enumValues)\\s*(?=:)"
         }
       ]
     },
@@ -368,10 +368,6 @@
         {
           "name": "keyword.other.constraint.cube",
           "match": "\\b(primary|autoincrement|not null|null|unique|index)\\b"
-        },
-        {
-          "name": "keyword.other.property.cube",
-          "match": "\\b(type|options|length|value|name|description|defaultValue)\\b"
         }
       ]
     },
@@ -485,10 +481,6 @@
     },
     "variables": {
       "patterns": [
-        {
-          "name": "variable.other.cube",
-          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
-        }
       ]
     }
   },

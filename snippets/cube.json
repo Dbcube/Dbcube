@@ -15,7 +15,7 @@
       "        options: [\"primary\", \"autoincrement\"];",
       "    };",
       "    ${4:column_name}: {",
-      "        type: \"${5:varchar}\";",
+      "        type: \"${5|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
       "        ${6:length: \"255\";}",
       "        options: [\"${7:not null}\"];",
       "    };",
@@ -246,7 +246,7 @@
     "body": [
       "@columns({",
       "    ${1:column_name}: {",
-      "        type: \"${2:varchar}\";",
+      "        type: \"${2|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
       "        ${3:length: \"255\";}",
       "        options: [\"${4:not null}\"];",
       "    };",
@@ -258,7 +258,7 @@
     "prefix": "column",
     "body": [
       "${1:column_name}: {",
-      "    type: \"${2:varchar}\";",
+      "    type: \"${2|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
       "    ${3:length: \"255\";}",
       "    options: [\"${4:not null}\"];",
       "};"
@@ -353,5 +353,69 @@
       "};"
     ],
     "description": "Standard user_id foreign key column"
+  },
+
+  "Enum Column": {
+    "prefix": "enum",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"enum\";",
+      "    enumValues: [\"${2:option1}\", \"${3:option2}\", \"${4:option3}\"];",
+      "    defaultValue: \"${5:option1}\";",
+      "    options: [\"${6|not null,null|}\"];",
+      "};"
+    ],
+    "description": "Enum column with predefined values"
+  },
+
+  "Status Enum": {
+    "prefix": "status-enum",
+    "body": [
+      "status: {",
+      "    type: \"enum\";",
+      "    enumValues: [\"pending\", \"processing\", \"completed\", \"cancelled\"];",
+      "    defaultValue: \"pending\";",
+      "    options: [\"not null\"];",
+      "};"
+    ],
+    "description": "Common status enum column"
+  },
+
+  "Enum Values Array": {
+    "prefix": "enumValues",
+    "body": [
+      "enumValues: [\"${1:value1}\", \"${2:value2}\", \"${3:value3}\"];"
+    ],
+    "description": "Array of enum values"
+  },
+
+  "JSON Column": {
+    "prefix": "json",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"json\";",
+      "    defaultValue: {${2:}};",
+      "    options: [\"${3|not null,null|}\"];",
+      "};"
+    ],
+    "description": "JSON column with object default value"
+  },
+
+  "JSON Default Object": {
+    "prefix": "jsonDefault",
+    "body": [
+      "defaultValue: {",
+      "    ${1:key}: \"${2:value}\"$0",
+      "};"
+    ],
+    "description": "JSON object as default value"
+  },
+
+  "JSON Default Array": {
+    "prefix": "jsonArray",
+    "body": [
+      "defaultValue: [${1:}];"
+    ],
+    "description": "JSON array as default value"
   }
 }
