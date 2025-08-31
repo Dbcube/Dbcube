@@ -38,6 +38,23 @@
     ],
     "description": "Create a complete seeder definition"
   },
+  "User Seeder": {
+    "prefix": "user-seeder",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"users\");",
+      "",
+      "@fields(\"username\", \"email\", \"password\", \"first_name\", \"last_name\", \"status\");",
+      "",
+      "@dataset(",
+      "    (\"admin\", \"admin@example.com\", \"password123\", \"Admin\", \"User\", \"active\"),",
+      "    (\"john_doe\", \"john@example.com\", \"password123\", \"John\", \"Doe\", \"active\"),",
+      "    (\"jane_smith\", \"jane@example.com\", \"password123\", \"Jane\", \"Smith\", \"active\"),",
+      "    (\"bob_wilson\", \"bob@example.com\", \"password123\", \"Bob\", \"Wilson\", \"inactive\"),",
+      ");"
+    ],
+    "description": "Create a user seeder with sample data"
+  },
   "Trigger Definition": {
     "prefix": "trigger-template",
     "body": [
@@ -54,5 +71,246 @@
       "});"
     ],
     "description": "Create a complete trigger definition"
+  },
+  "Before Add Trigger": {
+    "prefix": "before-add",
+    "body": [
+      "@beforeAdd({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Validate data before insert",
+      "        if (!newData.name || newData.name.trim() === '') {",
+      "            throw new Error('Name is required');",
+      "        }",
+      "        ",
+      "        // Set default values",
+      "        newData.created_at = new Date();",
+      "        newData.updated_at = new Date();",
+      "        ",
+      "        console.log('Before add trigger executed:', newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create a before add trigger with validation"
+  },
+  "After Add Trigger": {
+    "prefix": "after-add",
+    "body": [
+      "@afterAdd({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Log the new record",
+      "        console.log('New record created:', newData);",
+      "        ",
+      "        // Send notification or perform other actions",
+      "        // await sendNotification(newData);",
+      "        ",
+      "        // Update related records if needed",
+      "        // await updateRelatedRecords(newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create an after add trigger with logging"
+  },
+  "Before Update Trigger": {
+    "prefix": "before-update",
+    "body": [
+      "@beforeUpdate({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Validate changes",
+      "        if (newData.email && newData.email !== oldData.email) {",
+      "            // Check if email is already taken",
+      "            const existing = await db.query('SELECT id FROM users WHERE email = ? AND id != ?', [newData.email, newData.id]);",
+      "            if (existing.length > 0) {",
+      "                throw new Error('Email already exists');",
+      "            }",
+      "        }",
+      "        ",
+      "        // Set updated timestamp",
+      "        newData.updated_at = new Date();",
+      "        ",
+      "        console.log('Before update trigger executed:', { oldData, newData });",
+      "    };",
+      "});"
+    ],
+    "description": "Create a before update trigger with validation"
+  },
+  "After Update Trigger": {
+    "prefix": "after-update",
+    "body": [
+      "@afterUpdate({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Log the changes",
+      "        console.log('Record updated:', { oldData, newData });",
+      "        ",
+      "        // Send notifications about changes",
+      "        // await notifyChanges(oldData, newData);",
+      "        ",
+      "        // Update audit log",
+      "        // await logAuditTrail('update', oldData, newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create an after update trigger with logging"
+  },
+  "Before Delete Trigger": {
+    "prefix": "before-delete",
+    "body": [
+      "@beforeDelete({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Check if record can be deleted",
+      "        if (oldData.status === 'active') {",
+      "            throw new Error('Cannot delete active record');",
+      "        }",
+      "        ",
+      "        // Check for related records",
+      "        const relatedRecords = await db.query('SELECT COUNT(*) as count FROM related_table WHERE user_id = ?', [oldData.id]);",
+      "        if (relatedRecords[0].count > 0) {",
+      "            throw new Error('Cannot delete record with related data');",
+      "        }",
+      "        ",
+      "        console.log('Before delete trigger executed:', oldData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create a before delete trigger with validation"
+  },
+  "After Delete Trigger": {
+    "prefix": "after-delete",
+    "body": [
+      "@afterDelete({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Log the deletion",
+      "        console.log('Record deleted:', oldData);",
+      "        ",
+      "        // Clean up related data",
+      "        // await cleanupRelatedData(oldData.id);",
+      "        ",
+      "        // Send notifications",
+      "        // await notifyDeletion(oldData);",
+      "        ",
+      "        // Update audit log",
+      "        // await logAuditTrail('delete', oldData, null);",
+      "    };",
+      "});"
+    ],
+    "description": "Create an after delete trigger with cleanup"
+  },
+  "Computed Field": {
+    "prefix": "compute",
+    "body": [
+      "@compute(() => {",
+      "    ${1:// Computation logic here}",
+      "    const ${2:result} = ${3:@column(field1)} + ' ' + ${4:@column(field2)};",
+      "    return ${2:result};",
+      "});"
+    ],
+    "description": "Create a computed field"
+  },
+  "Database Connection": {
+    "prefix": "database",
+    "body": [
+      "@database(\"${1:database_name}\");"
+    ],
+    "description": "Define database connection"
+  },
+  "Table Reference": {
+    "prefix": "table",
+    "body": [
+      "@table(\"${1:table_name}\");"
+    ],
+    "description": "Reference a table"
+  },
+  "Meta Information": {
+    "prefix": "meta",
+    "body": [
+      "@meta({",
+      "    name: \"${1:table_name}\";",
+      "    description: \"${2:Table description}\";",
+      "});"
+    ],
+    "description": "Define table metadata"
+  },
+  "Columns Definition": {
+    "prefix": "columns",
+    "body": [
+      "@columns({",
+      "    ${1:column_name}: {",
+      "        type: \"${2:varchar}\";",
+      "        ${3:length: \"255\";}",
+      "        options: [\"${4:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Define table columns"
+  },
+  "Single Column": {
+    "prefix": "column",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"${2:varchar}\";",
+      "    ${3:length: \"255\";}",
+      "    options: [\"${4:not null}\"];",
+      "};"
+    ],
+    "description": "Define a single column"
+  },
+  "Primary Key Column": {
+    "prefix": "primary-key",
+    "body": [
+      "id: {",
+      "    type: \"int\";",
+      "    options: [\"primary\", \"autoincrement\"];",
+      "};"
+    ],
+    "description": "Define a primary key column"
+  },
+  "Timestamp Columns": {
+    "prefix": "timestamps",
+    "body": [
+      "created_at: {",
+      "    type: \"timestamp\";",
+      "    options: [\"not null\"];",
+      "};",
+      "updated_at: {",
+      "    type: \"timestamp\";",
+      "    options: [\"not null\"];",
+      "};"
+    ],
+    "description": "Define timestamp columns"
+  },
+  "Fields Definition": {
+    "prefix": "fields",
+    "body": [
+      "@fields(\"${1:field1}\", \"${2:field2}\", \"${3:field3}\");"
+    ],
+    "description": "Define seeder fields"
+  },
+  "Dataset Definition": {
+    "prefix": "dataset",
+    "body": [
+      "@dataset(",
+      "    (\"${1:value1}\", \"${2:value2}\"),",
+      "    (\"${3:value3}\", \"${4:value4}\"),",
+      ");"
+    ],
+    "description": "Define seeder dataset"
+  },
+  "Column Reference": {
+    "prefix": "column-ref",
+    "body": [
+      "@column(${1:column_name})"
+    ],
+    "description": "Reference a column in computed fields"
   }
 }

@@ -1,41 +1,131 @@
 # Cube Language Support
 
-A comprehensive Visual Studio Code extension that provides complete language support for `.cube` files with advanced syntax highlighting, intelligent validation, and contextual auto-completion.
+Una extensión completa de VS Code para archivos `.cube` con soporte avanzado de autocompletado, validación sintáctica, resaltado de sintaxis y más.
 
-## 🚀 Features
+## 🚀 Características
 
-### 📝 **Intelligent Syntax Highlighting**
-- **Context-aware highlighting**: Different colors for keys (`name`, `description`, `function`) vs properties (`type`, `length`, `options`)
-- **Decorator highlighting**: All cube decorators are properly highlighted with distinct colors
-- **Enhanced readability**: Improved visual distinction between different code elements
+### ✨ Autocompletado Inteligente
 
-### 🎯 **Contextual Auto-completion**
-- **File-type specific suggestions**: Only shows relevant decorators based on your current file type
-  - `*.trigger.cube`: `@database`, `@table`, `@beforeAdd`, `@afterAdd`, `@beforeUpdate`, `@afterUpdate`, `@beforeDelete`, `@afterDelete`
-  - `*.seeder.cube`: `@database`, `@table`, `@fields`, `@dataset`
-  - `*.table.cube`: `@database`, `@meta`, `@columns`, `@compute`, `@column`
-- **Smart snippets**: Complete code structures generated automatically
-- **Cross-reference completion**: Suggests existing databases, tables, and column names from your workspace
-- **Property completion**: Contextual suggestions for column types, options, and more
+- **Autocompletado contextual**: El autocompletador analiza el contexto actual y sugiere las opciones más relevantes
+- **Snippets inteligentes**: Templates completos para tablas, seeders, triggers y más
+- **Anotaciones automáticas**: Autocompletado de todas las anotaciones `@` disponibles
+- **Tipos de datos**: Sugerencias automáticas de tipos de datos y sus propiedades
+- **Opciones de columnas**: Autocompletado de restricciones y opciones de columnas
+- **Funciones JavaScript**: Autocompletado dentro de bloques de JavaScript
+- **Valores por defecto**: Sugerencias de valores comunes para campos
 
-### 🔍 **Real-time Validation**
-- **Schema validation**: Ensures all references between files are valid
-- **Duplicate detection**: Warns about duplicate table definitions
-- **Required field validation**: Checks for mandatory decorators and keys
-- **Cross-file validation**: Validates that referenced databases and tables exist
-- **Type checking**: Validates data types in seeder datasets
+### 🎯 Funcionalidades Principales
 
-### 📁 **File Types Supported**
+#### Anotaciones Soportadas
 
-#### 🔧 **Table Definition Files** (`*.table.cube`)
-Define database table schemas with columns, types, and constraints.
+- `@database` - Definir conexión de base de datos
+- `@table` - Referenciar tabla objetivo
+- `@meta` - Metadatos de tabla
+- `@columns` - Definir estructura de columnas
+- `@fields` - Campos para seeders
+- `@dataset` - Datos para seeders
+- `@beforeAdd` / `@afterAdd` - Triggers de inserción
+- `@beforeUpdate` / `@afterUpdate` - Triggers de actualización
+- `@beforeDelete` / `@afterDelete` - Triggers de eliminación
+- `@compute` - Campos calculados
+- `@column` - Referencia a columnas
 
-```javascript
-@database("myapp");
+#### Tipos de Datos Soportados
+
+- `varchar`, `int`, `string`, `text`
+- `boolean`, `date`, `datetime`, `timestamp`
+- `decimal`, `float`, `double`
+- `json`, `blob`
+
+#### Opciones de Columnas
+
+- `primary`, `autoincrement`
+- `not null`, `null`, `unique`
+- `index`, `foreign key`, `check`
+- `default`
+
+### 📝 Snippets Disponibles
+
+#### Tablas
+
+- `table-template` - Template básico de tabla
+- `complete-table` - Tabla completa con campos comunes
+- `user-table` - Tabla de usuarios con campos típicos
+- `product-table` - Tabla de productos con campos comerciales
+
+#### Seeders
+
+- `seeder-template` - Template básico de seeder
+- `user-seeder` - Seeder de usuarios con datos de ejemplo
+- `product-seeder` - Seeder de productos con datos de ejemplo
+
+#### Triggers
+
+- `trigger-template` - Template básico de trigger
+- `before-add` - Trigger antes de insertar con validación
+- `after-add` - Trigger después de insertar con logging
+- `before-update` - Trigger antes de actualizar con validación
+- `after-update` - Trigger después de actualizar con logging
+- `before-delete` - Trigger antes de eliminar con validación
+- `after-delete` - Trigger después de eliminar con limpieza
+
+#### Campos Calculados
+
+- `compute` - Campo calculado básico
+- `full-name` - Nombre completo calculado
+- `price-tax` - Precio con impuestos
+
+#### Elementos Individuales
+
+- `database` - Conexión de base de datos
+- `table` - Referencia de tabla
+- `meta` - Metadatos
+- `columns` - Definición de columnas
+- `column` - Columna individual
+- `primary-key` - Clave primaria
+- `timestamps` - Columnas de timestamps
+- `fields` - Definición de campos
+- `dataset` - Definición de dataset
+- `column-ref` - Referencia a columna
+
+### 🔧 Comandos Disponibles
+
+- `Cube: Validate File` - Validar archivo .cube actual
+- `Cube: Format Document` - Formatear documento .cube
+
+### ⚙️ Configuración
+
+La extensión incluye configuraciones opcionales:
+
+```json
+{
+  "cube.validation.enabled": true,
+  "cube.autocompletion.enabled": true,
+  "cube.hover.enabled": true
+}
+```
+
+## 📖 Uso
+
+### Autocompletado Contextual
+
+El autocompletador es completamente contextual y se adapta a tu posición actual en el código:
+
+1. **Anotaciones**: Escribe `@` para ver todas las anotaciones disponibles
+2. **Dentro de @columns**: Obtén sugerencias de nombres de columnas comunes y propiedades
+3. **Tipos de datos**: Al escribir `type:`, obtén sugerencias de tipos de datos
+4. **Opciones**: Al escribir `options:`, obtén sugerencias de restricciones
+5. **JavaScript**: Dentro de funciones, obtén autocompletado de JavaScript
+6. **Templates**: En líneas vacías, obtén templates completos
+
+### Ejemplo de Uso
+
+```cube
+@database("my_app_db");
 
 @meta({
     name: "users";
-    description: "User accounts table";
+    description: "Tabla de usuarios";
 });
 
 @columns({
@@ -53,187 +143,81 @@ Define database table schemas with columns, types, and constraints.
         length: "255";
         options: ["not null", "unique"];
     };
+    full_name: {
+        type: "varchar";
+        length: "200";
+        value: @compute(() => {
+            const firstName = @column(first_name) || '';
+            const lastName = @column(last_name) || '';
+            return firstName + ' ' + lastName;
+        });
+    };
 });
-```
-
-#### 🌱 **Seeder Files** (`*.seeder.cube`)
-Define test data for your database tables.
-
-```javascript
-@database("myapp");
-@table("users");
-
-@fields("name", "email");
-
-@dataset(
-    ("John Doe", "john@example.com"),
-    ("Jane Smith", "jane@example.com"),
-    ("Bob Wilson", "bob@example.com")
-);
-```
-
-#### ⚡ **Trigger Files** (`*.trigger.cube`)
-Define database triggers with custom logic.
-
-```javascript
-@database("myapp");
-@table("users");
 
 @beforeAdd({
-    name: "ValidateUserEmail";
-    description: "Validates email format before adding user";
+    name: "validateUser";
+    description: "Validar usuario antes de insertar";
     function: ({db, oldData, newData, gdb}) => {
-        if (!newData.email.includes("@")) {
-            throw new Error("Invalid email format");
+        if (!newData.email) {
+            throw new Error('Email es requerido');
         }
-    };
-});
-
-@afterAdd({
-    name: "LogUserCreation";
-    description: "Logs when a new user is created";
-    function: ({db, oldData, newData, gdb}) => {
-        console.log(`New user created: ${newData.name}`);
+        newData.created_at = new Date();
+        console.log('Usuario validado:', newData);
     };
 });
 ```
 
-## 🛠️ Installation
+## 🎨 Características de Sintaxis
 
-### Method 1: From Release (Recommended)
-1. Download the latest `.vsix` file from the [releases page](https://github.com/yourusername/cube-language-support/releases)
-2. Open Visual Studio Code
-3. Press `Ctrl+Shift+P` (or `Cmd+Shift+P` on Mac)
-4. Type "Extensions: Install from VSIX..."
-5. Select the downloaded `.vsix` file
+- **Resaltado de sintaxis** completo para archivos .cube
+- **Indentación automática** para bloques de código
+- **Plegado de código** para anotaciones
+- **Pares de llaves** automáticos
+- **Comentarios** soportados (`//` y `/* */`)
 
-### Method 2: From Source
-```bash
-# Clone the repository
-git clone https://github.com/yourusername/cube-language-support.git
-cd cube-language-support
+## 🔍 Validación
 
-# Install dependencies
-npm install
+La extensión incluye validación sintáctica que detecta:
 
-# Compile the extension
-npm run compile
+- Anotaciones inválidas
+- Sintaxis incorrecta
+- Estructura de bloques mal formada
+- Errores en tipos de datos
 
-# Package the extension
-npx vsce package
+## 📁 Estructura de Archivos
 
-# Install the packaged extension
-code --install-extension cube-lang-0.0.1.vsix
+```
+vscode-extension-snipped/
+├── src/
+│   ├── completionProvider.ts    # Autocompletador inteligente
+│   ├── hoverProvider.ts         # Información al pasar el mouse
+│   ├── diagnosticsProvider.ts   # Validación y diagnósticos
+│   ├── formattingProvider.ts    # Formateo de código
+│   ├── semanticTokensProvider.ts # Tokens semánticos
+│   └── extension.ts             # Punto de entrada
+├── syntaxes/
+│   └── cube.tmLanguage.json     # Definición de sintaxis
+├── snippets/
+│   └── cube.json                # Snippets y templates
+├── language-configuration.json  # Configuración del lenguaje
+└── example.cube                 # Archivo de ejemplo completo
 ```
 
-## 📋 Requirements
+## 🚀 Instalación
 
-- **Visual Studio Code** version 1.74.0 or higher
-- **Node.js** 16.x or higher (for development)
+1. Clona este repositorio
+2. Ejecuta `npm install`
+3. Ejecuta `npm run compile`
+4. Presiona `F5` en VS Code para ejecutar la extensión
 
-## 🎨 Syntax Highlighting
+## 📝 Licencia
 
-The extension provides rich syntax highlighting for:
+MIT License - ver [LICENSE](LICENSE) para más detalles.
 
-- **Decorators**: `@database`, `@table`, `@fields`, etc.
-- **Keys**: Special highlighting for `name`, `description`, `function`
-- **Properties**: `type`, `length`, `options`, `value`
-- **Strings**: Double and single quoted strings
-- **Numbers**: Numeric literals
-- **Comments**: Single-line (`//`) and multi-line (`/* */`)
-- **Functions**: Arrow functions and regular functions
-- **Arrays and Objects**: Proper bracket and brace highlighting
+## 🤝 Contribuciones
 
-## 🔧 Validation Rules
+Las contribuciones son bienvenidas. Por favor, abre un issue o pull request para sugerencias y mejoras.
 
-### Table Files (`*.table.cube`)
-- ✅ Required decorators: `@database`, `@meta`, `@columns`
-- ✅ Each decorator must appear exactly once
-- ✅ `@meta` must contain `name` and `description`
-- ❌ No duplicate table definitions allowed
-- ❌ Only specific decorators allowed
+## 📞 Soporte
 
-### Seeder Files (`*.seeder.cube`)
-- ✅ Required decorators: `@database`, `@table`, `@fields`, `@dataset`
-- ✅ Each decorator must appear exactly once
-- ✅ Referenced database and table must exist
-- ✅ Field names must match table columns
-- ✅ Dataset values must match field count
-- ❌ No unauthorized decorators allowed
-
-### Trigger Files (`*.trigger.cube`)
-- ✅ Required decorators: `@database`, `@table`
-- ✅ At least one trigger decorator required
-- ✅ Each trigger must have `name`, `description`, `function`
-- ✅ No duplicate trigger types per file
-- ✅ Referenced database and table must exist
-- ❌ Only trigger-specific keys allowed
-
-## ⚙️ Extension Settings
-
-Currently, this extension contributes no settings. All features work out of the box with intelligent defaults.
-
-## 🐛 Known Issues
-
-- Large workspaces (500+ `.cube` files) may experience slower initial loading
-- Cross-file validation requires all table definitions to be saved first
-
-## 📝 Release Notes
-
-### 0.0.1
-
-**Initial Release**
-- ✨ Complete syntax highlighting for `.cube` files
-- 🎯 Contextual auto-completion and IntelliSense
-- 🔍 Real-time validation and error reporting
-- 📁 Support for table, seeder, and trigger file types
-- 🚀 Cross-file reference validation
-- 💡 Hover documentation for all decorators
-- 📋 Rich code snippets for common patterns
-
-## 🤝 Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-### Development Setup
-
-```bash
-# Clone and setup
-git clone https://github.com/yourusername/cube-language-support.git
-cd cube-language-support
-npm install
-
-# Development
-npm run compile     # Compile TypeScript
-npm run watch      # Watch for changes
-npm run package    # Create VSIX package
-```
-
-### Testing
-
-```bash
-# Run extension in development
-# Press F5 in VS Code to launch Extension Development Host
-```
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🙏 Acknowledgments
-
-- Built with the [VS Code Extension API](https://code.visualstudio.com/api)
-- Powered by [TextMate grammars](https://macromates.com/manual/en/language_grammars) for syntax highlighting
-- Uses [TypeScript](https://www.typescriptlang.org/) for robust development
-
-## 📞 Support
-
-If you encounter any issues or have feature requests:
-
-1. Check the [existing issues](https://github.com/yourusername/cube-language-support/issues)
-2. Create a [new issue](https://github.com/yourusername/cube-language-support/issues/new) with detailed information
-3. Include your VS Code version and sample `.cube` files if relevant
-
----
-
-**Enjoy coding with Cube Language Support!** 🎉
+Para soporte y preguntas, contacta al equipo de DBCube en support@dbcube.com

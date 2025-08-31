@@ -299,48 +299,12 @@ export class CubeDiagnosticsProvider {
                 }
             }
             
-            // Check for incorrect format patterns anywhere in the line within @columns block
-            // Pattern 1: Top-level column format like "columnName: 'value'"
-            // Pattern 2: Same-line property after closing brace like "}; default: 'value'"
-            const incorrectFormatRegex = /([};]\s*)?([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*["'][^"']*["']/g;
-            let formatMatch;
-            
-            while ((formatMatch = incorrectFormatRegex.exec(line)) !== null) {
-                const hasClosingBrace = formatMatch[1]; // "}; " or similar
-                const propertyName = formatMatch[2];
-                
-                // Determine if this is a top-level column or a property after closing brace
-                const isAfterClosingBrace = hasClosingBrace !== undefined;
-                const isTopLevel = !isInsideColumnDef && !isAfterClosingBrace;
-                const isAfterBrace = isAfterClosingBrace;
-                
-                if (isTopLevel || isAfterBrace) {
-                    // Check what comes after the string value
-                    const afterString = line.substring(formatMatch.index + formatMatch[0].length).trim();
-                    
-                    if (afterString === '' || afterString === ';') {
-                        // Valid ending, show format error
-                        const diagnostic = new vscode.Diagnostic(
-                            new vscode.Range(lineIndex, formatMatch.index + (hasClosingBrace ? hasClosingBrace.length : 0), lineIndex, formatMatch.index + formatMatch[0].length),
-                            `Invalid format. The correct format is ${propertyName}: { ... }`,
-                            vscode.DiagnosticSeverity.Error
-                        );
-                        diagnostic.source = 'cube';
-                        diagnostic.code = 'invalid-column-format';
-                        diagnostics.push(diagnostic);
-                    } else {
-                        // Invalid character after string value
-                        const diagnostic = new vscode.Diagnostic(
-                            new vscode.Range(lineIndex, formatMatch.index + (hasClosingBrace ? hasClosingBrace.length : 0), lineIndex, formatMatch.index + formatMatch[0].length + afterString.length),
-                            `Invalid character '${afterString}' after string value. Only ';' is allowed as line endings`,
-                            vscode.DiagnosticSeverity.Error
-                        );
-                        diagnostic.source = 'cube';
-                        diagnostic.code = 'invalid-line-ending';
-                        diagnostics.push(diagnostic);
-                    }
-                }
-            }
+            // REMOVED INCORRECT FORMAT VALIDATION
+            // This was causing false positives for valid property syntax like:
+            // type: "varchar";
+            // length: "255";
+            // options: ["not null"];
+            // These are all valid formats and should not be flagged as errors
             
             // Only validate property keys within column definitions (not column names themselves)
             const propertyKeyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:/;
@@ -387,39 +351,9 @@ export class CubeDiagnosticsProvider {
             
             if (propMatch && !isColumnDefinition && isInsideColumnDef) {
                 const propertyName = propMatch[1];
-                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'default'];
                 
-                // Check for incorrect property format (property: "value" when it should be property: { ... })
-                const incorrectPropertyFormatRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*["'][^"']*["']/;
-                const incorrectPropertyMatch = incorrectPropertyFormatRegex.exec(line);
-                
-                if (incorrectPropertyMatch && propertyName === 'default') {
-                    // Check what comes after the string value
-                    const afterString = line.substring(incorrectPropertyMatch.index + incorrectPropertyMatch[0].length).trim();
-                    
-                    if (afterString === '' || afterString === ';') {
-                        // default should be an object, not a string
-                        const diagnostic = new vscode.Diagnostic(
-                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                            `Invalid format. The correct format is ${propertyName}: { ... }`,
-                            vscode.DiagnosticSeverity.Error
-                        );
-                        diagnostic.source = 'cube';
-                        diagnostic.code = 'invalid-property-format';
-                        diagnostics.push(diagnostic);
-                    } else {
-                        // Invalid character after string value
-                        const diagnostic = new vscode.Diagnostic(
-                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                            `Invalid character '${afterString}' after string value. Only ';' is allowed as line endings`,
-                            vscode.DiagnosticSeverity.Error
-                        );
-                        diagnostic.source = 'cube';
-                        diagnostic.code = 'invalid-line-ending';
-                        diagnostics.push(diagnostic);
-                    }
-                    return;
-                }
+                // Updated valid properties list to include all common properties
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
                 
                 if (!validProperties.includes(propertyName)) {
                     const diagnostic = new vscode.Diagnostic(
@@ -1242,7 +1176,7 @@ export class CubeDiagnosticsProvider {
             const varName = match[2];
             
             // Check for reserved JavaScript keywords
-            const reservedWords = ['break', 'case', 'catch', 'class', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'export', 'extends', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'return', 'super', 'switch', 'this', 'throw', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield'];
+            const reservedWords = ['break', 'case', 'catch', 'class', 'continue', 'debugger', 'defaultValue', 'delete', 'do', 'else', 'export', 'extends', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'return', 'super', 'switch', 'this', 'throw', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield'];
             
             if (reservedWords.includes(varName)) {
                 const diagnostic = new vscode.Diagnostic(

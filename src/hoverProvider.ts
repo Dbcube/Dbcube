@@ -290,7 +290,7 @@ export class CubeHoverProvider implements vscode.HoverProvider {
             'options': {
                 description: 'Array of column constraints and options'
             },
-            'default': {
+            'defaultValue': {
                 description: 'Default value for the column'
             },
             'value': {
@@ -321,7 +321,7 @@ export class CubeHoverProvider implements vscode.HoverProvider {
     }
 
     private isProperty(word: string): boolean {
-        const properties = ['type', 'length', 'options', 'default', 'value', 'name', 'description', 'function'];
+        const properties = ['type', 'length', 'options', 'defaultValue', 'value', 'name', 'description', 'function'];
         return properties.includes(word);
     }
 }

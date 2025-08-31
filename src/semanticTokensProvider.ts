@@ -86,7 +86,7 @@ export class CubeDocumentSemanticTokensProvider implements vscode.DocumentSemant
         }
 
         // Process properties
-        const propertyRegex = /\\b(type|length|options|default|value|name|description)(?=\\s*:)/g;
+        const propertyRegex = /\\b(type|length|options|defaultValue|value|name|description)(?=\\s*:)/g;
         while ((match = propertyRegex.exec(line)) !== null) {
             builder.push(
                 lineIndex,

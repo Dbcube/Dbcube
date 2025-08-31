@@ -82,7 +82,7 @@
       "patterns": [
         {
           "name": "entity.other.attribute-name.cube",
-          "match": "\\b(name|description|type|length|options|value|default|function)\\s*(?=:)"
+          "match": "\\b(name|description|type|length|options|value|defaultValue|function)\\s*(?=:)"
         }
       ]
     },
@@ -368,7 +368,7 @@
         },
         {
           "name": "keyword.other.property.cube",
-          "match": "\\b(type|options|length|value|name|description|default)\\b"
+          "match": "\\b(type|options|length|value|name|description|defaultValue)\\b"
         }
       ]
     },
