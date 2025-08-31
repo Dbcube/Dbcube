@@ -82,7 +82,7 @@
       "patterns": [
         {
           "name": "entity.other.attribute-name.cube",
-          "match": "\\b(name|description|type|length|options|value|defaultValue|function)\\s*(?=:)"
+          "match": "\\b(name|description|type|length|options|value|defaultValue|function|foreign)\\s*(?=:)"
         }
       ]
     },
@@ -106,6 +106,9 @@
                   "name": "variable.other.property.column.cube"
                 }
               }
+            },
+            {
+              "include": "#foreign_keys"
             },
             {
               "include": "#properties"
@@ -437,6 +440,46 @@
         {
           "name": "punctuation.separator.cube",
           "match": "[,:;]"
+        }
+      ]
+    },
+    "foreign_keys": {
+      "patterns": [
+        {
+          "name": "meta.foreign.block.cube",
+          "begin": "(\\s*)(foreign)(\\s*:\\s*)(\\{)",
+          "end": "(\\})(\\s*;?)",
+          "beginCaptures": {
+            "2": {
+              "name": "entity.other.attribute-name.cube"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.cube"
+            },
+            "4": {
+              "name": "punctuation.definition.block.begin.cube"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.definition.block.end.cube"
+            },
+            "2": {
+              "name": "punctuation.terminator.statement.cube"
+            }
+          },
+          "patterns": [
+            {
+              "name": "entity.other.attribute-name.cube",
+              "match": "\\b(table|column)\\s*(?=:)"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
         }
       ]
     },

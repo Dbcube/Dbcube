@@ -42,22 +42,17 @@ Una extensión completa de VS Code para archivos `.cube` con soporte avanzado de
 - `primary`, `autoincrement`
 - `not null`, `null`, `unique`
 - `index`, `foreign key`, `check`
-- `default`
+- `defaultValue`
 
 ### 📝 Snippets Disponibles
 
 #### Tablas
 
 - `table-template` - Template básico de tabla
-- `complete-table` - Tabla completa con campos comunes
-- `user-table` - Tabla de usuarios con campos típicos
-- `product-table` - Tabla de productos con campos comerciales
 
 #### Seeders
 
 - `seeder-template` - Template básico de seeder
-- `user-seeder` - Seeder de usuarios con datos de ejemplo
-- `product-seeder` - Seeder de productos con datos de ejemplo
 
 #### Triggers
 
@@ -72,8 +67,6 @@ Una extensión completa de VS Code para archivos `.cube` con soporte avanzado de
 #### Campos Calculados
 
 - `compute` - Campo calculado básico
-- `full-name` - Nombre completo calculado
-- `price-tax` - Precio con impuestos
 
 #### Elementos Individuales
 

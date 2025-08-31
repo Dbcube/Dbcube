@@ -77,6 +77,9 @@ export class CubeDiagnosticsProvider {
             
             // JavaScript validation inside arrow functions
             this.validateJavaScriptBlocks(text, lineIndex, diagnostics);
+            
+            // Validate foreign key objects
+            this.validateForeignKeyObjects(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -349,7 +352,10 @@ export class CubeDiagnosticsProvider {
                 }
             }
             
-            if (propMatch && !isColumnDefinition && isInsideColumnDef) {
+            // Check if we're inside a foreign key object
+            const isInsideForeignKey = this.isInsideForeignKeyObject(text, lineIndex);
+            
+            if (propMatch && !isColumnDefinition && isInsideColumnDef && !isInsideForeignKey) {
                 const propertyName = propMatch[1];
                 
                 // Updated valid properties list to include all common properties
@@ -510,8 +516,8 @@ export class CubeDiagnosticsProvider {
                     }
                 }
                 
-                // Check for missing 'type' property
-                if (!hasType) {
+                // Check for missing 'type' property (but skip 'foreign' as it's not a column)
+                if (!hasType && columnName !== 'foreign') {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(columnStartLine, 0, lineIndex, line.length),
                         `Column '${columnName}' is missing required 'type' property`,
@@ -1235,5 +1241,137 @@ export class CubeDiagnosticsProvider {
                 diagnostics.push(diagnostic);
             }
         }
+    }
+
+    private validateForeignKeyObjects(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check if line contains foreign key definition start
+        const foreignKeyStart = /(\s*)(foreign)\s*:\s*\{/g;
+        let match = foreignKeyStart.exec(line);
+        
+        if (match) {
+            const startPos = match.index + match[1].length;
+            
+            // Find the end of the foreign object (could be on same line or next lines)
+            let endLineIndex = lineIndex;
+            let braceCount = 1;
+            let currentIndex = match.index + match[0].length;
+            
+            // Count braces to find the end of the object
+            for (let i = currentIndex; i < line.length; i++) {
+                if (line[i] === '{') braceCount++;
+                if (line[i] === '}') braceCount--;
+                if (braceCount === 0) {
+                    break;
+                }
+            }
+            
+            // If object spans multiple lines
+            if (braceCount > 0) {
+                for (let i = lineIndex + 1; i < lines.length && braceCount > 0; i++) {
+                    endLineIndex = i;
+                    for (let j = 0; j < lines[i].length; j++) {
+                        if (lines[i][j] === '{') braceCount++;
+                        if (lines[i][j] === '}') braceCount--;
+                        if (braceCount === 0) break;
+                    }
+                }
+            }
+            
+            // Extract foreign object content
+            let foreignContent = '';
+            if (lineIndex === endLineIndex) {
+                // Single line foreign object
+                const objectStart = line.indexOf('{', match.index);
+                const objectEnd = line.lastIndexOf('}');
+                if (objectStart !== -1 && objectEnd !== -1) {
+                    foreignContent = line.substring(objectStart + 1, objectEnd);
+                }
+            } else {
+                // Multi-line foreign object
+                foreignContent = line.substring(line.indexOf('{', match.index) + 1);
+                for (let i = lineIndex + 1; i <= endLineIndex; i++) {
+                    if (i === endLineIndex) {
+                        const closingBrace = lines[i].indexOf('}');
+                        if (closingBrace !== -1) {
+                            foreignContent += lines[i].substring(0, closingBrace);
+                        }
+                    } else {
+                        foreignContent += lines[i];
+                    }
+                }
+            }
+            
+            // Validate foreign object content
+            const hasTable = /table\s*:\s*["'][^"']+["']/.test(foreignContent);
+            const hasColumn = /column\s*:\s*["'][^"']+["']/.test(foreignContent);
+            
+            if (!hasTable) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, startPos, lineIndex, startPos + 'foreign'.length),
+                    "Foreign key object is missing required 'table' property",
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'missing-foreign-table';
+                diagnostics.push(diagnostic);
+            }
+            
+            if (!hasColumn) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, startPos, lineIndex, startPos + 'foreign'.length),
+                    "Foreign key object is missing required 'column' property",
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'missing-foreign-column';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private isInsideForeignKeyObject(text: string, lineIndex: number): boolean {
+        const lines = text.split('\n');
+        
+        // Look backwards from current line to find if we're inside a foreign object
+        for (let i = lineIndex; i >= 0; i--) {
+            const line = lines[i];
+            
+            // If we find a foreign: { on this line or above
+            if (/foreign\s*:\s*\{/.test(line)) {
+                // Count braces from the foreign line to current line to see if we're inside
+                let braceCount = 0;
+                
+                // Start from the foreign line
+                for (let j = i; j <= lineIndex; j++) {
+                    const currentLine = lines[j];
+                    
+                    // Count opening braces
+                    const openBraces = (currentLine.match(/\{/g) || []).length;
+                    // Count closing braces
+                    const closeBraces = (currentLine.match(/\}/g) || []).length;
+                    
+                    braceCount += openBraces - closeBraces;
+                    
+                    // If we've closed all braces, we're outside the foreign object
+                    if (braceCount === 0 && j > i) {
+                        return false;
+                    }
+                }
+                
+                // If we still have open braces, we're inside the foreign object
+                return braceCount > 0;
+            }
+            
+            // If we find a closing brace before finding a foreign declaration,
+            // we're not inside a foreign object
+            if (line.trim() === '}' || line.includes('};')) {
+                break;
+            }
+        }
+        
+        return false;
     }
 }

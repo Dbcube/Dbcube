@@ -312,5 +312,46 @@
       "@column(${1:column_name})"
     ],
     "description": "Reference a column in computed fields"
+  },
+
+  "Foreign Key": {
+    "prefix": "foreign",
+    "body": [
+      "foreign: {",
+      "    table: \"${1:referenced_table}\";",
+      "    column: \"${2:referenced_column}\";",
+      "};"
+    ],
+    "description": "Define a foreign key reference"
+  },
+
+  "Foreign Key Column": {
+    "prefix": "fk-column",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"int\";",
+      "    options: [\"${2|not null,null,index|}\"];",
+      "    foreign: {",
+      "        table: \"${3:referenced_table}\";",
+      "        column: \"${4:referenced_column}\";",
+      "    };",
+      "};"
+    ],
+    "description": "Define a column with foreign key"
+  },
+
+  "User ID Foreign Key": {
+    "prefix": "user-fk",
+    "body": [
+      "user_id: {",
+      "    type: \"int\";",
+      "    options: [\"not null\", \"index\"];",
+      "    foreign: {",
+      "        table: \"users\";",
+      "        column: \"id\";",
+      "    };",
+      "};"
+    ],
+    "description": "Standard user_id foreign key column"
   }
 }
