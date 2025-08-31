@@ -72,14 +72,20 @@ export class CubeDiagnosticsProvider {
             // Validate general syntax
             this.validateGeneralSyntax(text, lineIndex, diagnostics);
             
-            // Strict syntax validation
-            this.validateStrictSyntax(text, lineIndex, diagnostics);
+            // Strict syntax validation - DISABLED to reduce false positives
+            // this.validateStrictSyntax(text, lineIndex, diagnostics);
             
             // JavaScript validation inside arrow functions
             this.validateJavaScriptBlocks(text, lineIndex, diagnostics);
             
             // Validate foreign key objects
             this.validateForeignKeyObjects(text, lineIndex, diagnostics);
+            
+            // Validate defaultValue context
+            this.validateDefaultValueContext(text, lineIndex, diagnostics);
+            
+            // Validate invalid text outside blocks - DISABLED due to false positives
+            // this.validateInvalidText(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -124,51 +130,7 @@ export class CubeDiagnosticsProvider {
             }
         }
     }
-
-    private validateSyntax(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        // Check for unmatched brackets only on lines that should be complete statements
-        const openBrackets = (line.match(/[({[]/g) || []).length;
-        const closeBrackets = (line.match(/[)\]}]/g) || []).length;
-        
-        // Only check bracket matching for lines that end with semicolon and appear to be complete statements
-        if (line.trim().endsWith(';') && line.trim().includes('}') && openBrackets !== closeBrackets) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                'Unmatched brackets detected',
-                vscode.DiagnosticSeverity.Error
-            );
-            diagnostic.source = 'cube';
-            diagnostics.push(diagnostic);
-        }
-
-        // Check for missing semicolons at the end of annotation blocks
-        if (line.includes('})') && !line.includes('});')) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(lineIndex, line.length - 1, lineIndex, line.length),
-                'Missing semicolon after annotation block',
-                vscode.DiagnosticSeverity.Error
-            );
-            diagnostic.source = 'cube';
-            diagnostic.code = 'missing-semicolon';
-            diagnostics.push(diagnostic);
-        }
-
-        // Check for invalid string quotes
-        const stringRegex = /(['"])[^'"]*(['"])/g;
-        let match;
-        while ((match = stringRegex.exec(line)) !== null) {
-            if (match[1] !== match[2]) {
-                const diagnostic = new vscode.Diagnostic(
-                    new vscode.Range(lineIndex, match.index, lineIndex, match.index + match[0].length),
-                    'Mismatched string quotes',
-                    vscode.DiagnosticSeverity.Error
-                );
-                diagnostic.source = 'cube';
-                diagnostics.push(diagnostic);
-            }
-        }
-    }
-
+    
     private validateDataTypes(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], document?: vscode.TextDocument): void {
         // Check for invalid data types
         const validTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double', 'enum', 'json'];
@@ -316,59 +278,87 @@ export class CubeDiagnosticsProvider {
             // Skip validation if it's a column definition line (ends with opening brace)
             const isColumnDefinition = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\{/.test(line);
             
-            // Check for incomplete property declarations (property name without colon or value)
-            if (isInsideColumnDef && !isColumnDefinition) {
-                const incompletePropertyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*$/;
-                const incompleteMatch = incompletePropertyRegex.exec(line);
+            // Check for incomplete property declarations - both inside and outside column definitions
+            // Case 1: Property name without colon (e.g., "defaultV")
+            const incompletePropertyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*$/;
+            const incompleteMatch = incompletePropertyRegex.exec(line);
+            
+            if (incompleteMatch && !isColumnDefinition) {
+                const propertyName = incompleteMatch[1];
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Incomplete property declaration '${propertyName}'. Expected format: ${propertyName}: value`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'incomplete-property';
+                diagnostics.push(diagnostic);
+                return;
+            }
+            
+            // Case 2: Property with colon but no value (e.g., "defaultV:")
+            const incompleteValueRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*$/;
+            const incompleteValueMatch = incompleteValueRegex.exec(line);
+            
+            if (incompleteValueMatch && !isColumnDefinition) {
+                const propertyName = incompleteValueMatch[1];
                 
-                if (incompleteMatch) {
-                    const propertyName = incompleteMatch[1];
+                // Check if this is a valid property name
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
+                if (!validProperties.includes(propertyName)) {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                        `Incomplete property declaration '${propertyName}'. Expected format: ${propertyName}: value`,
+                        `Invalid property '${propertyName}'. Valid properties are: ${validProperties.join(', ')}`,
                         vscode.DiagnosticSeverity.Error
                     );
                     diagnostic.source = 'cube';
-                    diagnostic.code = 'incomplete-property';
+                    diagnostic.code = 'invalid-property';
                     diagnostics.push(diagnostic);
                     return;
                 }
                 
-                // Check for property with colon but no value
-                const incompleteValueRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*$/;
-                const incompleteValueMatch = incompleteValueRegex.exec(line);
-                
-                if (incompleteValueMatch) {
-                    const propertyName = incompleteValueMatch[1];
-                    const diagnostic = new vscode.Diagnostic(
-                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                        `Property '${propertyName}' is missing a value`,
-                        vscode.DiagnosticSeverity.Error
-                    );
-                    diagnostic.source = 'cube';
-                    diagnostic.code = 'missing-property-value';
-                    diagnostics.push(diagnostic);
-                    return;
-                }
+                // If it's a valid property but missing value
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Property '${propertyName}' is missing a value`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'missing-property-value';
+                diagnostics.push(diagnostic);
+                return;
             }
             
             // Check if we're inside a foreign key object
             const isInsideForeignKey = this.isInsideForeignKeyObject(text, lineIndex);
             
-            if (propMatch && !isColumnDefinition && isInsideColumnDef && !isInsideForeignKey) {
+            // Validate property names and contexts
+            if (propMatch && !isColumnDefinition && !isInsideForeignKey) {
                 const propertyName = propMatch[1];
-                
-                // Updated valid properties list to include all common properties
                 const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
                 
+                // Check if property is valid
                 if (!validProperties.includes(propertyName)) {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(lineIndex, propMatch.index + propMatch[0].indexOf(propertyName), lineIndex, propMatch.index + propMatch[0].indexOf(propertyName) + propertyName.length),
-                        `Invalid property '${propertyName}' in column definition. Valid properties are: ${validProperties.join(', ')}`,
+                        `Invalid property '${propertyName}'. Valid properties are: ${validProperties.join(', ')}`,
                         vscode.DiagnosticSeverity.Error
                     );
                     diagnostic.source = 'cube';
-                    diagnostic.code = 'invalid-column-property';
+                    diagnostic.code = 'invalid-property';
+                    diagnostics.push(diagnostic);
+                    return;
+                }
+                
+                // Check if property is in correct context (inside column definition)
+                if (!isInsideColumnDef) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Property '${propertyName}' can only be used inside a column definition. Move it inside a column block like 'columnName: { ${propertyName}: ... }'.`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'property-outside-column';
                     diagnostics.push(diagnostic);
                 }
             }
@@ -516,8 +506,8 @@ export class CubeDiagnosticsProvider {
                     }
                 }
                 
-                // Check for missing 'type' property (but skip 'foreign' as it's not a column)
-                if (!hasType && columnName !== 'foreign') {
+                // Check for missing 'type' property (but skip 'foreign' and 'defaultValue' as they're not columns)
+                if (!hasType && columnName !== 'foreign' && columnName !== 'defaultValue') {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(columnStartLine, 0, lineIndex, line.length),
                         `Column '${columnName}' is missing required 'type' property`,
@@ -1372,6 +1362,164 @@ export class CubeDiagnosticsProvider {
             }
         }
         
+        return false;
+    }
+
+    private validateInvalidText(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex].trim();
+        
+        // Skip empty lines and comments
+        if (line === '' || line.startsWith('//')) {
+            return;
+        }
+        
+        // Check if we're inside any valid block
+        const isInsideValidBlock = this.isInsideAnyBlock(text, lineIndex);
+        if (isInsideValidBlock) {
+            return;
+        }
+        
+        // Valid patterns outside blocks
+        const validOutsidePatterns = [
+            /^@\w+/, // annotations like @database, @columns, etc.
+            /^\s*\}\s*\)\s*;\s*$/, // closing blocks like });
+            /^\s*\}\s*;\s*$/, // closing with semicolon like };
+            /^\s*\}\s*$/, // just closing brace
+        ];
+        
+        // Check if line matches any valid pattern
+        const isValidPattern = validOutsidePatterns.some(pattern => pattern.test(line));
+        
+        if (!isValidPattern) {
+            const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(lineIndex, 0, lineIndex, lines[lineIndex].length),
+                `Invalid syntax: '${line}'. This text doesn't match any valid .cube pattern.`,
+                vscode.DiagnosticSeverity.Error
+            );
+            diagnostic.source = 'cube';
+            diagnostic.code = 'invalid-text';
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    private isInsideAnyBlock(text: string, lineIndex: number): boolean {
+        const lines = text.split('\n');
+        let braceCount = 0;
+        let insideBlock = false;
+        
+        // Go backwards to find if we're inside any block
+        for (let i = 0; i <= lineIndex; i++) {
+            const line = lines[i];
+            
+            // Check for block starts
+            if (line.includes('@columns') || line.includes('@meta') || line.includes('@dataset') || 
+                line.includes('@beforeAdd') || line.includes('@afterAdd') || 
+                line.includes('@beforeUpdate') || line.includes('@afterUpdate') || 
+                line.includes('@beforeDelete') || line.includes('@afterDelete')) {
+                insideBlock = true;
+            }
+            
+            // Count braces
+            braceCount += (line.match(/\{/g) || []).length;
+            braceCount -= (line.match(/\}/g) || []).length;
+            
+            // If we've closed all braces, we're outside blocks
+            if (braceCount === 0 && i > 0) {
+                insideBlock = false;
+            }
+        }
+        
+        return insideBlock && braceCount > 0;
+    }
+
+    private validateDefaultValueContext(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check if line contains defaultValue
+        const defaultValueMatch = /^\s*(defaultValue)\s*:\s*/.exec(line);
+        if (!defaultValueMatch) {
+            return;
+        }
+        
+        // Check if we're inside a valid column definition
+        const isInsideColumn = this.isInsideColumnDefinition(text, lineIndex);
+        
+        if (!isInsideColumn) {
+            const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                `Property 'defaultValue' can only be used inside a column definition. Move it inside a column block like 'columnName: { defaultValue: ... }'.`,
+                vscode.DiagnosticSeverity.Error
+            );
+            diagnostic.source = 'cube';
+            diagnostic.code = 'defaultvalue-outside-column';
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    private isInsideColumnDefinition(text: string, lineIndex: number): boolean {
+        const lines = text.split('\n');
+        
+        // Find the @columns block boundaries
+        let columnsStart = -1;
+        let columnsEnd = -1;
+        
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].includes('@columns') && columnsStart === -1) {
+                columnsStart = i;
+                
+                // Find the end of @columns block
+                let braceCount = 0;
+                for (let j = i; j < lines.length; j++) {
+                    braceCount += (lines[j].match(/\{/g) || []).length;
+                    braceCount -= (lines[j].match(/\}/g) || []).length;
+                    if (braceCount === 0 && j > i) {
+                        columnsEnd = j;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        
+        // If not inside @columns block, return false
+        if (columnsStart === -1 || columnsEnd === -1 || lineIndex <= columnsStart || lineIndex >= columnsEnd) {
+            return false;
+        }
+        
+        // Now check if we're inside a specific column definition
+        // Look backwards from current line to find column definition start
+        for (let i = lineIndex - 1; i > columnsStart; i--) {
+            const line = lines[i];
+            
+            // Found a column definition pattern (name: {)
+            const columnPattern = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{\s*$/;
+            if (columnPattern.test(line)) {
+                // Check if this column definition is still open (no closing brace yet)
+                let braceCount = 1; // Start with 1 for the opening brace we found
+                
+                for (let j = i + 1; j <= lineIndex; j++) {
+                    braceCount += (lines[j].match(/\{/g) || []).length;
+                    braceCount -= (lines[j].match(/\}/g) || []).length;
+                    
+                    // If braces are balanced before reaching current line, we're outside
+                    if (braceCount === 0 && j < lineIndex) {
+                        return false;
+                    }
+                }
+                
+                // If we still have open braces, we're inside this column definition
+                return braceCount > 0;
+            }
+            
+            // If we hit a closing brace without finding column def, we're between columns
+            if (/^\s*\}\s*;?\s*$/.test(line)) {
+                return false;
+            }
+        }
+        
+        // If we didn't find any column definition, we're directly inside @columns (invalid)
         return false;
     }
 }

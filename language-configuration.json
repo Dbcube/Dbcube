@@ -24,7 +24,7 @@
   ],
   "wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\-\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
   "indentationRules": {
-    "increaseIndentPattern": "^.*[({]\\s*$",
+    "increaseIndentPattern": "^.*[({\\[]\\s*$",
     "decreaseIndentPattern": "^\\s*[}\\])](?!\\s*;\\s*})"
   },
   "folding": {
@@ -35,7 +35,13 @@
   },
   "onEnterRules": [
     {
-      "beforeText": ".*[({]\\s*$",
+      "beforeText": ".*[({\\[]\\s*$",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "beforeText": "@dataset\\s*\\(\\s*$",
       "action": {
         "indent": "indent"
       }

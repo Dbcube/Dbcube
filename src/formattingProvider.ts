@@ -83,7 +83,12 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
         }
         
         // Other decorator blocks
-        if (trimmed.match(/@(meta|columns|dataset)\s*\(\s*\{\s*$/)) {
+        if (trimmed.match(/@(meta|columns)\s*\(\s*\{\s*$/)) {
+            return true;
+        }
+        
+        // @dataset special case - increases indent after opening (
+        if (trimmed.includes('@dataset') && trimmed.endsWith('(')) {
             return true;
         }
         
@@ -107,8 +112,11 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
         return trimmed === '}' || 
                trimmed === '};' || 
                trimmed === '});' || 
+               trimmed === ');' ||
                trimmed.startsWith('}') ||
                trimmed.startsWith('});') ||
-               trimmed.match(/^\s*\}\s*;?\s*$/) !== null;
+               trimmed.startsWith(');') ||
+               trimmed.match(/^\s*\}\s*;?\s*$/) !== null ||
+               trimmed.match(/^\s*\)\s*;?\s*$/) !== null;
     }
 }
