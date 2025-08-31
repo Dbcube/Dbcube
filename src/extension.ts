@@ -5,6 +5,11 @@ import { CubeDocumentSemanticTokensProvider } from './semanticTokensProvider';
 import { CubeDiagnosticsProvider } from './diagnosticsProvider';
 import { CubeFormattingProvider } from './formattingProvider';
 
+/**
+ * Activates the Cube Language Support extension.
+ * Registers all language providers and commands for .cube files.
+ * @param context - The extension context for managing subscriptions and lifecycle
+ */
 export function activate(context: vscode.ExtensionContext) {
     const cubeLanguageId = 'cube';
 
@@ -72,6 +77,10 @@ export function activate(context: vscode.ExtensionContext) {
     console.log('Cube Language Support extension activated');
 }
 
+/**
+ * Deactivates the Cube Language Support extension.
+ * Called when the extension is being deactivated.
+ */
 export function deactivate() {
     console.log('Cube Language Support extension deactivated');
 }

@@ -1,7 +1,19 @@
 import * as vscode from 'vscode';
 
+/**
+ * Provides intelligent code completion for .cube files.
+ * Offers context-aware suggestions for annotations, properties, values, and JavaScript code.
+ */
 export class CubeCompletionProvider implements vscode.CompletionItemProvider {
     
+    /**
+     * Main method that provides completion suggestions based on current context.
+     * @param document - The document being edited
+     * @param position - Current cursor position
+     * @param token - Cancellation token
+     * @param context - Completion context information
+     * @returns Array of completion items or completion list
+     */
     provideCompletionItems(
         document: vscode.TextDocument,
         position: vscode.Position,
@@ -21,6 +33,12 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
         return this.getContextualSuggestions(contextInfo, currentWord, linePrefix, position);
     }
 
+    /**
+     * Analyzes the current context to determine appropriate suggestions.
+     * @param document - The document being edited
+     * @param position - Current cursor position
+     * @returns Context information object with various flags and data
+     */
     private analyzeContext(document: vscode.TextDocument, position: vscode.Position): ContextInfo {
         const text = document.getText();
         const lines = text.split('\n');
@@ -55,6 +73,14 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
         return context;
     }
 
+    /**
+     * Generates appropriate completion suggestions based on the analyzed context.
+     * @param context - The context information
+     * @param currentWord - The word currently being typed
+     * @param linePrefix - Text before the cursor on the current line
+     * @param position - Current cursor position
+     * @returns Array of completion suggestions
+     */
     private getContextualSuggestions(context: ContextInfo, currentWord: string, linePrefix: string, position: vscode.Position): vscode.CompletionItem[] {
         const suggestions: vscode.CompletionItem[] = [];
 

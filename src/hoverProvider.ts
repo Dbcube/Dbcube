@@ -1,7 +1,18 @@
 import * as vscode from 'vscode';
 
+/**
+ * Provides hover information for .cube language elements.
+ * Shows detailed documentation for annotations, data types, properties, and options.
+ */
 export class CubeHoverProvider implements vscode.HoverProvider {
     
+    /**
+     * Provides hover information for the word at the given position.
+     * @param document - The document containing the hover target
+     * @param position - The position of the cursor
+     * @param token - Cancellation token
+     * @returns Hover information or null if no hover is available
+     */
     provideHover(
         document: vscode.TextDocument,
         position: vscode.Position,
@@ -39,6 +50,11 @@ export class CubeHoverProvider implements vscode.HoverProvider {
         return null;
     }
 
+    /**
+     * Creates hover information for cube annotations.
+     * @param annotation - The annotation name (without @)
+     * @returns Hover object with annotation documentation
+     */
     private getAnnotationHover(annotation: string): vscode.Hover | null {
         const hoverInfo = this.getAnnotationInfo(annotation);
         if (!hoverInfo) {
@@ -62,6 +78,11 @@ export class CubeHoverProvider implements vscode.HoverProvider {
         return new vscode.Hover(markdown);
     }
 
+    /**
+     * Creates hover information for data types.
+     * @param dataType - The data type name
+     * @returns Hover object with data type documentation
+     */
     private getDataTypeHover(dataType: string): vscode.Hover | null {
         const typeInfo = this.getDataTypeInfo(dataType);
         if (!typeInfo) {

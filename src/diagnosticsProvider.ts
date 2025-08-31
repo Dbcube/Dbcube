@@ -1,12 +1,25 @@
 import * as vscode from 'vscode';
 
+/**
+ * Provides comprehensive validation and diagnostics for .cube files.
+ * Handles syntax validation, semantic analysis, and error reporting for cube language constructs.
+ */
 export class CubeDiagnosticsProvider {
     private diagnosticCollection: vscode.DiagnosticCollection;
 
+    /**
+     * Creates a new instance of the cube diagnostics provider.
+     * Initializes the diagnostic collection for cube language files.
+     */
     constructor() {
         this.diagnosticCollection = vscode.languages.createDiagnosticCollection('cube');
     }
 
+    /**
+     * Activates the diagnostics provider and registers event listeners.
+     * @param context - The extension context for managing subscriptions
+     * @returns Disposable for cleanup when extension is deactivated
+     */
     activate(context: vscode.ExtensionContext): vscode.Disposable {
         // Listen for document changes
         const documentChangeDisposable = vscode.workspace.onDidChangeTextDocument(event => {
@@ -37,6 +50,11 @@ export class CubeDiagnosticsProvider {
         return this.diagnosticCollection;
     }
 
+    /**
+     * Validates a cube document and reports diagnostics.
+     * Runs all validation rules against the document content.
+     * @param document - The document to validate
+     */
     validateDocument(document: vscode.TextDocument): void {
         const diagnostics: vscode.Diagnostic[] = [];
         const text = document.getText();
@@ -91,23 +109,14 @@ export class CubeDiagnosticsProvider {
         this.diagnosticCollection.set(document.uri, diagnostics);
     }
 
-    private validateAnnotations(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        // Check for malformed annotations - but only if they appear to need parameters
-        // Skip simple annotations like @database("name") and @table("name")
-        const malformedAnnotations = /@(meta|columns|fields|dataset|beforeAdd|afterAdd|beforeUpdate|afterUpdate|beforeDelete|afterDelete|compute)\s*(?![({])/g;
-        let match;
-        while ((match = malformedAnnotations.exec(line)) !== null) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(lineIndex, match.index, lineIndex, match.index + match[0].length),
-                `Annotation '${match[0]}' is missing opening parenthesis`,
-                vscode.DiagnosticSeverity.Error
-            );
-            diagnostic.source = 'cube';
-            diagnostics.push(diagnostic);
-        }
 
-    }
-
+    /**
+     * Validates that only known annotations are used in the cube file.
+     * Reports warnings for unrecognized annotation names.
+     * @param line - The current line of text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateUnknownAnnotations(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         // Check for unknown annotations
         const knownAnnotations = [
@@ -131,6 +140,14 @@ export class CubeDiagnosticsProvider {
         }
     }
     
+    /**
+     * Validates data type specifications in column definitions.
+     * Checks for valid type names and type-specific requirements (e.g., VARCHAR needs length).
+     * @param line - The current line of text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     * @param document - Optional document reference for context
+     */
     private validateDataTypes(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], document?: vscode.TextDocument): void {
         // Check for invalid data types
         const validTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double', 'enum', 'json'];
@@ -168,54 +185,14 @@ export class CubeDiagnosticsProvider {
         }
     }
 
-    private validateRequiredProperties(document: vscode.TextDocument, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        const line = document.lineAt(lineIndex).text;
-        
-        // Check for required database annotation
-        if (lineIndex === 0 && !line.includes('@database')) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(0, 0, 0, line.length),
-                'Cube files should start with @database annotation',
-                vscode.DiagnosticSeverity.Information
-            );
-            diagnostic.source = 'cube';
-            diagnostics.push(diagnostic);
-        }
 
-        // Check for empty annotation parameters
-        const emptyParamsRegex = /@\w+\(\s*\)/g;
-        let match;
-        while ((match = emptyParamsRegex.exec(line)) !== null) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(lineIndex, match.index, lineIndex, match.index + match[0].length),
-                'Annotation has empty parameters',
-                vscode.DiagnosticSeverity.Warning
-            );
-            diagnostic.source = 'cube';
-            diagnostics.push(diagnostic);
-        }
-
-        // Validate trigger structure
-        const triggerAnnotations = ['beforeAdd', 'afterAdd', 'beforeUpdate', 'afterUpdate', 'beforeDelete', 'afterDelete'];
-        for (const trigger of triggerAnnotations) {
-            if (line.includes(`@${trigger}`) && line.includes('{')) {
-                // This is a simplified check - in a real implementation, you'd parse the entire block
-                const requiredProps = ['name', 'function'];
-                for (const prop of requiredProps) {
-                    if (!document.getText().includes(`${prop}:`)) {
-                        const diagnostic = new vscode.Diagnostic(
-                            new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                            `Trigger annotation requires '${prop}' property`,
-                            vscode.DiagnosticSeverity.Error
-                        );
-                        diagnostic.source = 'cube';
-                        diagnostics.push(diagnostic);
-                    }
-                }
-            }
-        }
-    }
-
+    /**
+     * Validates column property definitions within @columns blocks.
+     * Checks for valid property names, incomplete declarations, and proper context.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateColumnProperties(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
         const line = lines[lineIndex];
@@ -365,6 +342,12 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Validates @column() references to ensure they point to defined columns.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateColumnReferences(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
         const line = lines[lineIndex];
@@ -392,6 +375,11 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Extracts all column names defined in @columns blocks.
+     * @param text - The full document text
+     * @returns Array of column names found in the document
+     */
     private extractDefinedColumns(text: string): string[] {
         const columns: string[] = [];
         const lines = text.split('\n');
@@ -427,6 +415,13 @@ export class CubeDiagnosticsProvider {
         return columns;
     }
 
+    /**
+     * Validates that column definitions have required properties and no duplicates.
+     * Checks for required 'type' property and detects duplicate property names.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateRequiredColumnProperties(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
         const line = lines[lineIndex];
@@ -534,6 +529,12 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Validates that properties end with semicolons instead of commas.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validatePropertyLineEndings(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
         const line = lines[lineIndex];
@@ -619,6 +620,12 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Validates that closing braces are followed by appropriate punctuation.
+     * @param line - The current line of text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateBraceEndings(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         // Very simple: if line contains } followed by anything that's not ;
         if (line.includes('}')) {
@@ -663,6 +670,12 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Validates options arrays for proper syntax and valid option values.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateOptionsArray(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
         const line = lines[lineIndex];
@@ -736,6 +749,12 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Retrieves the data type for a column to validate option compatibility.
+     * @param lines - Array of all document lines
+     * @param optionsLineIndex - Line index where options array is defined
+     * @returns The column's data type or 'unknown' if not found
+     */
     private getColumnTypeForOptions(lines: string[], optionsLineIndex: number): string {
         // Look backwards from options line to find the type
         for (let i = optionsLineIndex - 1; i >= 0; i--) {
@@ -752,6 +771,12 @@ export class CubeDiagnosticsProvider {
         return 'unknown';
     }
 
+    /**
+     * Checks if a column option is compatible with the column's data type.
+     * @param option - The option to validate (e.g., 'unsigned', 'autoincrement')
+     * @param type - The column's data type (e.g., 'int', 'varchar')
+     * @returns True if the option is compatible with the type
+     */
     private isOptionCompatibleWithType(option: string, type: string): boolean {
         // Define compatibility rules
         const compatibilityRules: { [key: string]: string[] } = {
@@ -919,169 +944,11 @@ export class CubeDiagnosticsProvider {
         }
     }
 
-    private validateStrictSyntax(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        const lines = text.split('\n');
-        const line = lines[lineIndex];
-        
-        // Skip empty lines and comments
-        if (line.trim() === '' || line.trim().startsWith('//')) {
-            return;
-        }
-        
-        // Validate missing semicolons in property definitions
-        this.validateMissingSemicolons(line, lineIndex, diagnostics, text);
-        
-        // Validate unmatched brackets and parentheses
-        this.validateBracketMatching(text, lineIndex, diagnostics);
-        
-        // Validate annotation blocks
-        this.validateAnnotationBlocks(text, lineIndex, diagnostics);
-        
-        // Validate array completeness
-        this.validateArrayCompleteness(line, lineIndex, diagnostics);
-    }
 
-    private validateMissingSemicolons(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], text: string): void {
-        // Skip JavaScript contexts
-        if (this.isJavaScriptContext(text, lineIndex)) {
-            return;
-        }
-        
-        // Check for property definitions that should end with semicolon
-        const propertyPattern = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*"[^"]*"\s*$/;
-        if (propertyPattern.test(line)) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                `Missing semicolon. Property definitions must end with semicolon (;)`,
-                vscode.DiagnosticSeverity.Error
-            );
-            diagnostic.source = 'cube';
-            diagnostic.code = 'missing-property-semicolon';
-            diagnostics.push(diagnostic);
-        }
-    }
 
-    private validateBracketMatching(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        const lines = text.split('\n');
-        const line = lines[lineIndex];
-        
-        // Check for unmatched array brackets
-        const arrayStartPattern = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\[/;
-        if (arrayStartPattern.test(line)) {
-            // Check if array is properly closed
-            let hasClosingBracket = false;
-            let hasSemicolon = false;
-            
-            // Look for closing bracket in current line or next lines
-            for (let i = lineIndex; i < Math.min(lineIndex + 5, lines.length); i++) {
-                const checkLine = lines[i];
-                if (checkLine.includes(']')) {
-                    hasClosingBracket = true;
-                    // Check if it ends with semicolon
-                    if (checkLine.match(/\]\s*;/)) {
-                        hasSemicolon = true;
-                    }
-                    break;
-                }
-            }
-            
-            if (!hasClosingBracket) {
-                const diagnostic = new vscode.Diagnostic(
-                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                    `Unclosed array bracket. Arrays must be properly closed with ]`,
-                    vscode.DiagnosticSeverity.Error
-                );
-                diagnostic.source = 'cube';
-                diagnostic.code = 'unclosed-array';
-                diagnostics.push(diagnostic);
-            } else if (!hasSemicolon) {
-                const diagnostic = new vscode.Diagnostic(
-                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                    `Array must end with semicolon after closing bracket (];)`,
-                    vscode.DiagnosticSeverity.Error
-                );
-                diagnostic.source = 'cube';
-                diagnostic.code = 'array-missing-semicolon';
-                diagnostics.push(diagnostic);
-            }
-        }
-    }
 
-    private validateAnnotationBlocks(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        const lines = text.split('\n');
-        const line = lines[lineIndex];
-        
-        // Check for annotation blocks that should end with semicolon
-        const annotationPatterns = [
-            /@beforeAdd\s*\(/,
-            /@afterAdd\s*\(/,
-            /@beforeUpdate\s*\(/,
-            /@afterUpdate\s*\(/,
-            /@beforeDelete\s*\(/,
-            /@afterDelete\s*\(/,
-            /@meta\s*\(/,
-            /@columns\s*\(/
-        ];
-        
-        for (const pattern of annotationPatterns) {
-            if (pattern.test(line)) {
-                // Find the end of this annotation block
-                let braceCount = 0;
-                let blockEndLine = -1;
-                
-                for (let i = lineIndex; i < lines.length; i++) {
-                    const currentLine = lines[i];
-                    braceCount += (currentLine.match(/\{/g) || []).length;
-                    braceCount -= (currentLine.match(/\}/g) || []).length;
-                    
-                    if (braceCount === 0 && i > lineIndex) {
-                        blockEndLine = i;
-                        break;
-                    }
-                }
-                
-                if (blockEndLine !== -1) {
-                    const endLine = lines[blockEndLine];
-                    if (!endLine.includes(';')) {
-                        const diagnostic = new vscode.Diagnostic(
-                            new vscode.Range(blockEndLine, 0, blockEndLine, endLine.length),
-                            `Annotation block must end with semicolon. Expected }); at end of block`,
-                            vscode.DiagnosticSeverity.Error
-                        );
-                        diagnostic.source = 'cube';
-                        diagnostic.code = 'annotation-missing-semicolon';
-                        diagnostics.push(diagnostic);
-                    }
-                }
-                break;
-            }
-        }
-    }
 
-    private validateArrayCompleteness(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        // Check for arrays that start but don't end properly
-        if (line.includes('[') && !line.includes(']')) {
-            // Array starts but doesn't close on same line - this might be incomplete
-            const openBrackets = (line.match(/\[/g) || []).length;
-            const closeBrackets = (line.match(/\]/g) || []).length;
-            
-            if (openBrackets > closeBrackets) {
-                const diagnostic = new vscode.Diagnostic(
-                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
-                    `Incomplete array definition. Arrays must be completed on the same line or properly structured`,
-                    vscode.DiagnosticSeverity.Warning
-                );
-                diagnostic.source = 'cube';
-                diagnostic.code = 'incomplete-array';
-                diagnostics.push(diagnostic);
-            }
-        }
-    }
 
-    private isJavaScriptContext(text: string, lineIndex: number): boolean {
-        // Use the same logic as isInJavaScriptFunction for consistency
-        return this.isInJavaScriptFunction(text, lineIndex);
-    }
 
     private validateJavaScriptBlocks(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
@@ -1403,74 +1270,14 @@ export class CubeDiagnosticsProvider {
         return false;
     }
 
-    private validateInvalidText(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
-        const lines = text.split('\n');
-        const line = lines[lineIndex].trim();
-        
-        // Skip empty lines and comments
-        if (line === '' || line.startsWith('//')) {
-            return;
-        }
-        
-        // Check if we're inside any valid block
-        const isInsideValidBlock = this.isInsideAnyBlock(text, lineIndex);
-        if (isInsideValidBlock) {
-            return;
-        }
-        
-        // Valid patterns outside blocks
-        const validOutsidePatterns = [
-            /^@\w+/, // annotations like @database, @columns, etc.
-            /^\s*\}\s*\)\s*;\s*$/, // closing blocks like });
-            /^\s*\}\s*;\s*$/, // closing with semicolon like };
-            /^\s*\}\s*$/, // just closing brace
-        ];
-        
-        // Check if line matches any valid pattern
-        const isValidPattern = validOutsidePatterns.some(pattern => pattern.test(line));
-        
-        if (!isValidPattern) {
-            const diagnostic = new vscode.Diagnostic(
-                new vscode.Range(lineIndex, 0, lineIndex, lines[lineIndex].length),
-                `Invalid syntax: '${line}'. This text doesn't match any valid .cube pattern.`,
-                vscode.DiagnosticSeverity.Error
-            );
-            diagnostic.source = 'cube';
-            diagnostic.code = 'invalid-text';
-            diagnostics.push(diagnostic);
-        }
-    }
 
-    private isInsideAnyBlock(text: string, lineIndex: number): boolean {
-        const lines = text.split('\n');
-        let braceCount = 0;
-        let insideBlock = false;
-        
-        // Go backwards to find if we're inside any block
-        for (let i = 0; i <= lineIndex; i++) {
-            const line = lines[i];
-            
-            // Check for block starts
-            if (line.includes('@columns') || line.includes('@meta') || line.includes('@dataset') || 
-                line.includes('@beforeAdd') || line.includes('@afterAdd') || 
-                line.includes('@beforeUpdate') || line.includes('@afterUpdate') || 
-                line.includes('@beforeDelete') || line.includes('@afterDelete')) {
-                insideBlock = true;
-            }
-            
-            // Count braces
-            braceCount += (line.match(/\{/g) || []).length;
-            braceCount -= (line.match(/\}/g) || []).length;
-            
-            // If we've closed all braces, we're outside blocks
-            if (braceCount === 0 && i > 0) {
-                insideBlock = false;
-            }
-        }
-        
-        return insideBlock && braceCount > 0;
-    }
 
+    /**
+     * Validates that defaultValue properties are only used within column definitions.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @param diagnostics - Array to collect diagnostic messages
+     */
     private validateDefaultValueContext(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
         const lines = text.split('\n');
         const line = lines[lineIndex];
@@ -1496,6 +1303,12 @@ export class CubeDiagnosticsProvider {
         }
     }
 
+    /**
+     * Determines if the current line is inside a column definition block.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @returns True if the line is within a column definition
+     */
     private isInsideColumnDefinition(text: string, lineIndex: number): boolean {
         const lines = text.split('\n');
         

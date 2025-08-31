@@ -1,7 +1,18 @@
 import * as vscode from 'vscode';
 
+/**
+ * Provides document formatting capabilities for .cube files.
+ * Handles automatic indentation and semicolon insertion for proper cube syntax.
+ */
 export class CubeFormattingProvider implements vscode.DocumentFormattingEditProvider {
     
+    /**
+     * Provides formatting edits for the entire document.
+     * @param document - The document to format
+     * @param options - Formatting options (indent size, use spaces/tabs)
+     * @param token - Cancellation token
+     * @returns Array of text edits to apply formatting
+     */
     provideDocumentFormattingEdits(
         document: vscode.TextDocument,
         options: vscode.FormattingOptions,
@@ -45,6 +56,12 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
         return edits;
     }
     
+    /**
+     * Calculates the appropriate indent level for the current line.
+     * @param line - The current line of text
+     * @param previousLevel - The indent level of the previous line
+     * @returns The indent level for this line
+     */
     private calculateCurrentIndentLevel(line: string, previousLevel: number): number {
         const trimmed = line.trim();
         
@@ -56,6 +73,12 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
         return previousLevel;
     }
     
+    /**
+     * Calculates the indent level for the next line based on the current line.
+     * @param line - The current line of text
+     * @param currentLevel - The indent level of the current line
+     * @returns The indent level for the next line
+     */
     private calculateNextIndentLevel(line: string, currentLevel: number): number {
         const trimmed = line.trim();
         
@@ -72,6 +95,11 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
         return currentLevel;
     }
     
+    /**
+     * Determines if the indent level should be increased after this line.
+     * @param line - The current line of text
+     * @returns True if the next line should be indented more
+     */
     private shouldIncreaseIndent(line: string): boolean {
         const trimmed = line.trim();
         
@@ -108,6 +136,11 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
         return false;
     }
     
+    /**
+     * Checks if a line contains closing bracket patterns.
+     * @param line - The line of text to check
+     * @returns True if the line contains closing brackets
+     */
     private isClosingBracket(line: string): boolean {
         const trimmed = line.trim();
         
@@ -123,6 +156,11 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
                trimmed.match(/^\s*\)\s*;?\s*$/) !== null;
     }
     
+    /**
+     * Automatically adds missing semicolons to property definitions.
+     * @param line - The line of text to check and modify
+     * @returns The line with semicolon added if needed
+     */
     private addMissingSemicolon(line: string): string {
         const trimmed = line.trim();
         
