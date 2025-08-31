@@ -71,6 +71,12 @@ export class CubeDiagnosticsProvider {
             
             // Validate general syntax
             this.validateGeneralSyntax(text, lineIndex, diagnostics);
+            
+            // Strict syntax validation
+            this.validateStrictSyntax(text, lineIndex, diagnostics);
+            
+            // JavaScript validation inside arrow functions
+            this.validateJavaScriptBlocks(text, lineIndex, diagnostics);
         }
 
         this.diagnosticCollection.set(document.uri, diagnostics);
@@ -942,6 +948,358 @@ export class CubeDiagnosticsProvider {
             diagnostic.source = 'cube';
             diagnostic.code = 'mismatched-quotes';
             diagnostics.push(diagnostic);
+        }
+    }
+
+    private validateStrictSyntax(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Skip empty lines and comments
+        if (line.trim() === '' || line.trim().startsWith('//')) {
+            return;
+        }
+        
+        // Validate missing semicolons in property definitions
+        this.validateMissingSemicolons(line, lineIndex, diagnostics, text);
+        
+        // Validate unmatched brackets and parentheses
+        this.validateBracketMatching(text, lineIndex, diagnostics);
+        
+        // Validate annotation blocks
+        this.validateAnnotationBlocks(text, lineIndex, diagnostics);
+        
+        // Validate array completeness
+        this.validateArrayCompleteness(line, lineIndex, diagnostics);
+    }
+
+    private validateMissingSemicolons(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], text: string): void {
+        // Skip JavaScript contexts
+        if (this.isJavaScriptContext(text, lineIndex)) {
+            return;
+        }
+        
+        // Check for property definitions that should end with semicolon
+        const propertyPattern = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*"[^"]*"\s*$/;
+        if (propertyPattern.test(line)) {
+            const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                `Missing semicolon. Property definitions must end with semicolon (;)`,
+                vscode.DiagnosticSeverity.Error
+            );
+            diagnostic.source = 'cube';
+            diagnostic.code = 'missing-property-semicolon';
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    private validateBracketMatching(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check for unmatched array brackets
+        const arrayStartPattern = /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*:\s*\[/;
+        if (arrayStartPattern.test(line)) {
+            // Check if array is properly closed
+            let hasClosingBracket = false;
+            let hasSemicolon = false;
+            
+            // Look for closing bracket in current line or next lines
+            for (let i = lineIndex; i < Math.min(lineIndex + 5, lines.length); i++) {
+                const checkLine = lines[i];
+                if (checkLine.includes(']')) {
+                    hasClosingBracket = true;
+                    // Check if it ends with semicolon
+                    if (checkLine.match(/\]\s*;/)) {
+                        hasSemicolon = true;
+                    }
+                    break;
+                }
+            }
+            
+            if (!hasClosingBracket) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Unclosed array bracket. Arrays must be properly closed with ]`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'unclosed-array';
+                diagnostics.push(diagnostic);
+            } else if (!hasSemicolon) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Array must end with semicolon after closing bracket (];)`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'array-missing-semicolon';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private validateAnnotationBlocks(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Check for annotation blocks that should end with semicolon
+        const annotationPatterns = [
+            /@beforeAdd\s*\(/,
+            /@afterAdd\s*\(/,
+            /@beforeUpdate\s*\(/,
+            /@afterUpdate\s*\(/,
+            /@beforeDelete\s*\(/,
+            /@afterDelete\s*\(/,
+            /@meta\s*\(/,
+            /@columns\s*\(/
+        ];
+        
+        for (const pattern of annotationPatterns) {
+            if (pattern.test(line)) {
+                // Find the end of this annotation block
+                let braceCount = 0;
+                let blockEndLine = -1;
+                
+                for (let i = lineIndex; i < lines.length; i++) {
+                    const currentLine = lines[i];
+                    braceCount += (currentLine.match(/\{/g) || []).length;
+                    braceCount -= (currentLine.match(/\}/g) || []).length;
+                    
+                    if (braceCount === 0 && i > lineIndex) {
+                        blockEndLine = i;
+                        break;
+                    }
+                }
+                
+                if (blockEndLine !== -1) {
+                    const endLine = lines[blockEndLine];
+                    if (!endLine.includes(';')) {
+                        const diagnostic = new vscode.Diagnostic(
+                            new vscode.Range(blockEndLine, 0, blockEndLine, endLine.length),
+                            `Annotation block must end with semicolon. Expected }); at end of block`,
+                            vscode.DiagnosticSeverity.Error
+                        );
+                        diagnostic.source = 'cube';
+                        diagnostic.code = 'annotation-missing-semicolon';
+                        diagnostics.push(diagnostic);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    private validateArrayCompleteness(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Check for arrays that start but don't end properly
+        if (line.includes('[') && !line.includes(']')) {
+            // Array starts but doesn't close on same line - this might be incomplete
+            const openBrackets = (line.match(/\[/g) || []).length;
+            const closeBrackets = (line.match(/\]/g) || []).length;
+            
+            if (openBrackets > closeBrackets) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `Incomplete array definition. Arrays must be completed on the same line or properly structured`,
+                    vscode.DiagnosticSeverity.Warning
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'incomplete-array';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private isJavaScriptContext(text: string, lineIndex: number): boolean {
+        // Use the same logic as isInJavaScriptFunction for consistency
+        return this.isInJavaScriptFunction(text, lineIndex);
+    }
+
+    private validateJavaScriptBlocks(text: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const lines = text.split('\n');
+        const line = lines[lineIndex];
+        
+        // Skip if not in JavaScript context
+        if (!this.isInJavaScriptFunction(text, lineIndex)) {
+            return;
+        }
+        
+        // Validate JavaScript syntax
+        this.validateJavaScriptSyntax(line, lineIndex, diagnostics, text);
+        
+        // Validate @column decorator usage
+        this.validateColumnDecorators(line, lineIndex, diagnostics, text);
+    }
+
+    private isInJavaScriptFunction(text: string, lineIndex: number): boolean {
+        const lines = text.split('\n');
+        let jsStartLine = -1;
+        let jsEndLine = -1;
+        
+        // Find JavaScript block boundaries
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            
+            // Look for start of JavaScript blocks
+            if ((line.includes('value: @compute(()=>{') || 
+                 line.includes('function:') && line.includes(')=>{')) && 
+                 jsStartLine === -1) {
+                jsStartLine = i;
+                
+                // Find the end of this JavaScript block
+                let braceCount = 1; // Start with 1 because we found the opening brace
+                for (let j = i + 1; j < lines.length; j++) {
+                    const currentLine = lines[j];
+                    braceCount += (currentLine.match(/\{/g) || []).length;
+                    braceCount -= (currentLine.match(/\}/g) || []).length;
+                    
+                    if (braceCount === 0) {
+                        jsEndLine = j;
+                        break;
+                    }
+                }
+                
+                // Check if current line is within this JavaScript block
+                if (lineIndex > jsStartLine && lineIndex < jsEndLine) {
+                    return true;
+                }
+                
+                // Reset for next potential JS block
+                jsStartLine = -1;
+                jsEndLine = -1;
+            }
+        }
+        
+        return false;
+    }
+
+    private validateJavaScriptSyntax(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], text: string): void {
+        const trimmedLine = line.trim();
+        
+        // Skip empty lines and single brace lines
+        if (trimmedLine === '' || trimmedLine === '}' || trimmedLine === '});') {
+            return;
+        }
+        
+        // Skip lines with only @column decorators
+        if (/^\s*@column\([^)]+\)/.test(trimmedLine)) {
+            return;
+        }
+        
+        // Validate JavaScript statement endings
+        this.validateJavaScriptStatements(line, lineIndex, diagnostics);
+        
+        // Validate JavaScript variable declarations
+        this.validateJavaScriptVariables(line, lineIndex, diagnostics);
+        
+        // Validate JavaScript function calls
+        this.validateJavaScriptFunctionCalls(line, lineIndex, diagnostics);
+    }
+
+    private validateJavaScriptStatements(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        const trimmedLine = line.trim();
+        
+        // Skip if line already ends with semicolon
+        if (trimmedLine.endsWith(';')) {
+            return;
+        }
+        
+        // Skip if line ends with opening brace (arrow functions, etc.)
+        if (trimmedLine.endsWith('{') || trimmedLine.endsWith('}')) {
+            return;
+        }
+        
+        // JavaScript statements that should end with semicolon (but currently don't)
+        const jsStatementPatterns = [
+            /^\s*const\s+\w+\s*=.*[^;{}]\s*$/,         // const declarations
+            /^\s*let\s+\w+\s*=.*[^;{}]\s*$/,           // let declarations  
+            /^\s*var\s+\w+\s*=.*[^;{}]\s*$/,           // var declarations
+            /^\s*console\.\w+\([^)]*\)\s*$/,           // console calls
+            /^\s*return\s+[^;{}]+\s*$/                 // return statements
+        ];
+        
+        for (const pattern of jsStatementPatterns) {
+            if (pattern.test(line)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `JavaScript statement must end with semicolon (;)`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'js-missing-semicolon';
+                diagnostics.push(diagnostic);
+                break;
+            }
+        }
+    }
+
+    private validateJavaScriptVariables(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Check for invalid variable names
+        const varDeclarationPattern = /^\s*(const|let|var)\s+(\w+)/;
+        const match = varDeclarationPattern.exec(line);
+        
+        if (match) {
+            const varName = match[2];
+            
+            // Check for reserved JavaScript keywords
+            const reservedWords = ['break', 'case', 'catch', 'class', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'export', 'extends', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'return', 'super', 'switch', 'this', 'throw', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield'];
+            
+            if (reservedWords.includes(varName)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                    `'${varName}' is a reserved JavaScript keyword and cannot be used as a variable name`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'js-reserved-keyword';
+                diagnostics.push(diagnostic);
+            }
+        }
+    }
+
+    private validateJavaScriptFunctionCalls(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[]): void {
+        // Skip parentheses validation for @compute and arrow function lines
+        if (line.includes('@compute') || line.includes(')=>{') || line.includes('function:')) {
+            return;
+        }
+        
+        // Check for unmatched parentheses in function calls (excluding @column decorators)
+        const lineWithoutDecorators = line.replace(/@column\([^)]*\)/g, '');
+        const parenCount = (lineWithoutDecorators.match(/\(/g) || []).length - (lineWithoutDecorators.match(/\)/g) || []).length;
+        
+        if (parenCount !== 0) {
+            const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                `Unmatched parentheses in JavaScript expression`,
+                vscode.DiagnosticSeverity.Error
+            );
+            diagnostic.source = 'cube';
+            diagnostic.code = 'js-unmatched-parentheses';
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    private validateColumnDecorators(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], text: string): void {
+        // Find all @column() usage in the line
+        const columnDecoratorPattern = /@column\(([^)]+)\)/g;
+        let match;
+        
+        while ((match = columnDecoratorPattern.exec(line)) !== null) {
+            const columnRef = match[1];
+            
+            // Extract defined columns from @columns block
+            const definedColumns = this.extractDefinedColumns(text);
+            
+            if (!definedColumns.includes(columnRef)) {
+                const diagnostic = new vscode.Diagnostic(
+                    new vscode.Range(lineIndex, match.index, lineIndex, match.index + match[0].length),
+                    `Column '${columnRef}' is not defined in @columns. Available columns: ${definedColumns.join(', ')}`,
+                    vscode.DiagnosticSeverity.Error
+                );
+                diagnostic.source = 'cube';
+                diagnostic.code = 'undefined-column-reference';
+                diagnostics.push(diagnostic);
+            }
         }
     }
 }
