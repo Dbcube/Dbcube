@@ -577,6 +577,44 @@ export class CubeDiagnosticsProvider {
                 diagnostic.source = 'cube';
                 diagnostic.code = 'property-comma-ending';
                 diagnostics.push(diagnostic);
+                return;
+            }
+            
+            // Check for properties missing semicolon (but not column definitions)
+            const propertyRegex = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+?)\s*$/;
+            const propertyMatch = propertyRegex.exec(line);
+            
+            if (propertyMatch) {
+                const propertyName = propertyMatch[1];
+                const propertyValue = propertyMatch[2].trim();
+                
+                // Skip column definitions (end with opening brace)
+                if (propertyValue.endsWith('{')) {
+                    return;
+                }
+                
+                // Skip if already ends with semicolon
+                if (propertyValue.endsWith(';')) {
+                    return;
+                }
+                
+                // Skip JavaScript contexts
+                if (this.isInJavaScriptFunction(text, lineIndex)) {
+                    return;
+                }
+                
+                // Check if this is a valid property that should have semicolon
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
+                if (validProperties.includes(propertyName)) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Property '${propertyName}' must end with semicolon (;). Add ';' at the end.`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'missing-semicolon';
+                    diagnostics.push(diagnostic);
+                }
             }
         }
     }

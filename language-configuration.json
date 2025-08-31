@@ -41,6 +41,12 @@
       }
     },
     {
+      "beforeText": ".*(type|length|options|value|defaultValue|foreign|enumValues|description|name)\\s*:\\s*[^;]*$",
+      "action": {
+        "appendText": ";"
+      }
+    },
+    {
       "beforeText": "@dataset\\s*\\(\\s*$",
       "action": {
         "indent": "indent"
@@ -70,6 +76,18 @@
       "afterText": "^\\s*}\\s*;\\s*}",
       "action": {
         "indent": "none"
+      }
+    },
+    {
+      "beforeText": ".*(type|length|options|value|defaultValue|foreign|enumValues|description|name)\\s*:\\s*\"[^\"]*\"\\s*$",
+      "action": {
+        "appendText": ";"
+      }
+    },
+    {
+      "beforeText": ".*(type|length|options|value|defaultValue|foreign|enumValues|description|name)\\s*:\\s*\\[[^\\]]*\\]\\s*$",
+      "action": {
+        "appendText": ";"
       }
     }
   ]

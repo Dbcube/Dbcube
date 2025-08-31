@@ -28,11 +28,14 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
             const currentIndent = this.calculateCurrentIndentLevel(trimmedLine, indentLevel);
             const expectedIndent = indentString.repeat(currentIndent);
             
+            // Auto-add semicolons to properties that need them
+            let formattedLine = this.addMissingSemicolon(trimmedLine);
+            
             // Check if line needs reformatting
-            if (line !== expectedIndent + trimmedLine) {
+            const expectedText = expectedIndent + formattedLine;
+            if (line !== expectedText) {
                 const range = new vscode.Range(i, 0, i, line.length);
-                const newText = expectedIndent + trimmedLine;
-                edits.push(vscode.TextEdit.replace(range, newText));
+                edits.push(vscode.TextEdit.replace(range, expectedText));
             }
             
             // Update indent level for next line
@@ -118,5 +121,47 @@ export class CubeFormattingProvider implements vscode.DocumentFormattingEditProv
                trimmed.startsWith(');') ||
                trimmed.match(/^\s*\}\s*;?\s*$/) !== null ||
                trimmed.match(/^\s*\)\s*;?\s*$/) !== null;
+    }
+    
+    private addMissingSemicolon(line: string): string {
+        const trimmed = line.trim();
+        
+        // Skip empty lines, comments, and lines that already end with semicolon
+        if (trimmed === '' || trimmed.startsWith('//') || trimmed.endsWith(';')) {
+            return trimmed;
+        }
+        
+        // Skip closing brackets
+        if (this.isClosingBracket(trimmed)) {
+            return trimmed;
+        }
+        
+        // Skip column definitions (end with opening brace)
+        if (trimmed.endsWith('{')) {
+            return trimmed;
+        }
+        
+        // Skip annotations
+        if (trimmed.startsWith('@')) {
+            return trimmed;
+        }
+        
+        // Check if this is a property that needs semicolon
+        const propertyPattern = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+)$/;
+        const match = propertyPattern.exec(trimmed);
+        
+        if (match) {
+            const propertyName = match[1];
+            const propertyValue = match[2];
+            
+            // Valid properties that should have semicolons
+            const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description', 'name'];
+            
+            if (validProperties.includes(propertyName) && !propertyValue.endsWith(';')) {
+                return trimmed + ';';
+            }
+        }
+        
+        return trimmed;
     }
 }
