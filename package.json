@@ -1,0 +1,77 @@
+{
+  "name": "dbcube",
+  "version": "0.0.1",
+  "description": "",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    "import": "./dist/index.js",
+    "require": "./dist/index.cjs"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dbcube": "node dist/index.js"
+  },
+  "bin": {
+    "dbcube": "./dist/index.js"
+  },
+  "keywords": [
+    "dbcube",
+    "mysql",
+    "mongodb",
+    "postgresql",
+    "sqlite",
+    "database",
+    "db",
+    "orm",
+    "sql",
+    "query builder",
+    "query",
+    "builder",
+    "nodejs",
+    "backend",
+    "library",
+    "database library",
+    "base de datos",
+    "sequelize alternative",
+    "lightweight orm",
+    "sql toolkit",
+    "query optimizer",
+    "typescript",
+    "javascript",
+    "async",
+    "modern database",
+    "dbcube-orm",
+    "@dbcube/query-builder",
+    "query-builder",
+    "dbcube-query-builder",
+    "@dbcube/query-builder",
+    "albert",
+    "araya",
+    "@dbcube",
+    "@albrtaraya"
+  ],
+  "author": "Albert Araya",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@dbcube/core": "file:../core",
+    "@dbcube/query-builder": "file:../query-builder"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dbcube/query-builder"
+  },
+  "devDependencies": {
+    "alwait": "^1.0.0",
+    "chalk": "^5.4.1",
+    "dotenv": "^17.0.1",
+    "@types/node": "^22.16.2",
+    "rollup": "^4.36.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.7.2"
+  }
+}
