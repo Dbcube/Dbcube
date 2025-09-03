@@ -9,12 +9,12 @@
     "import": "./dist/index.js",
     "require": "./dist/index.cjs"
   },
+  "bin": {
+    "dbcube": "./node_modules/@dbcube/cli/src/index.js"
+  },
   "scripts": {
     "build": "tsup",
     "dbcube": "node dist/index.js"
-  },
-  "bin": {
-    "dbcube": "./dist/index.js"
   },
   "keywords": [
     "dbcube",
@@ -61,11 +61,6 @@
     "@dbcube/cli": "^1.1.3",
     "@dbcube/core": "^1.0.2",
     "@dbcube/query-builder": "^1.0.3"
-  },
-  "peerDependencies": {
-    "@dbcube/cli": "^1.1.0",
-    "@dbcube/core": "^1.0.1",
-    "@dbcube/query-builder": "^1.0.2"
   },
   "repository": {
     "type": "git",
