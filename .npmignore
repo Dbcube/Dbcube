@@ -49,3 +49,5 @@ examples/
 
 # Asegurarse de incluir solo lo esencial
 !.npmignore
+tsconfig.json
+tsup.config.ts

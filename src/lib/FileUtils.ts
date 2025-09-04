@@ -57,7 +57,7 @@ export class FileUtils {
         
         if (entry.isDirectory()) {
           recurse(fullPath);
-        } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+        } else if (entry.isFile() && (entry.name.endsWith(suffix) || entry.name.includes(suffix))) {
           cubeFiles.push(fullPath); // Ya es absoluta
         }
       }

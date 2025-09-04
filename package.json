@@ -1,6 +1,6 @@
 {
   "name": "dbcube",
-  "version": "1.1.3",
+  "version": "1.1.10",
   "description": "",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -9,12 +9,8 @@
     "import": "./dist/index.js",
     "require": "./dist/index.cjs"
   },
-  "bin": {
-    "dbcube": "./node_modules/@dbcube/cli/src/index.js"
-  },
   "scripts": {
-    "build": "tsup",
-    "dbcube": "node dist/index.js"
+    "build": "tsup"
   },
   "keywords": [
     "dbcube",
@@ -58,13 +54,12 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/cli": "^1.1.3",
-    "@dbcube/core": "^1.0.2",
-    "@dbcube/query-builder": "^1.0.3"
+    "@dbcube/core": "^1.0.5",
+    "@dbcube/query-builder": "^1.0.6"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Dbcube/query-builder"
+    "url": "git+https://github.com/Dbcube/query-builder"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
