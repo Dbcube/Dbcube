@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/core",
-  "version": "1.0.2",
+  "version": "1.0.5",
   "description": "",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -61,15 +61,15 @@
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/follow-redirects": "^1.14.4",
-    "@types/node": "^22.16.2",
+    "@types/node": "^24.3.0",
     "@types/unzipper": "^0.10.11",
-    "rollup": "^4.36.0",
-    "tsup": "^8.4.0",
-    "typescript": "^5.7.2"
+    "rollup": "^4.50.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
-    "follow-redirects": "^1.15.9",
+    "follow-redirects": "^1.15.11",
     "unzipper": "^0.12.3"
   }
 }
