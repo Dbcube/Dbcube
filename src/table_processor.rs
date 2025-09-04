@@ -100,7 +100,7 @@ impl ColumnProcessor {
 
         // Extraer nombre de la tabla y descripción
         let table_regex = Regex::new(
-            r#"@meta\s*\(\s*\{\s*name:\s*"([^"]+)"\s*;\s*description:\s*"([^"]+)"\s*;\s*\}\s*\);"#,
+            r#"(?s)@meta\s*\(\s*\{\s*name:\s*"([^"]+)"\s*;\s*description:\s*"([^"]+)"\s*;\s*\}\s*\)\s*;"#,
         )
         .unwrap();
         if let Some(captures) = table_regex.captures(content) {
