@@ -16,21 +16,9 @@ async function createDatabasePhysically(databaseName) {
             console.log('Uso: node createDatabase.js --name=<nombre> | -n <nombre>');
             process.exit(1);
         }
-
-        console.log('\n')
-        const spinner = ora(`Creando base de datos '${databaseName}'...`).start();
-        
-        console.log("\n")
-        console.log(`Inicializando Schema para: ${databaseName}`)
         const schema = new Schema(databaseName);
-        console.log(`Creando base de datos: ${databaseName}`)
         await schema.createDatabase();
-        
-        await alwait(1000);
-        spinner.succeed(`Base de datos '${databaseName}' creada correctamente!\n`);
-        
-        console.log(`✅ Base de datos '${databaseName}' creada exitosamente`);
-        
+
     } catch (error) {
         console.log('\n')
         console.error('❌ Error al crear la base de datos:', error.message || error);
@@ -41,10 +29,10 @@ async function createDatabasePhysically(databaseName) {
 // Procesar argumentos de línea de comandos
 function parseArguments(args) {
     const parsedArgs = {};
-    
+
     for (let i = 0; i < args.length; i++) {
         const arg = args[i];
-        
+
         if (arg.startsWith('--name=')) {
             parsedArgs.name = arg.split('=')[1];
         } else if (arg === '--name' || arg === '-n') {
@@ -57,23 +45,22 @@ function parseArguments(args) {
             i++; // Saltar el siguiente argumento
         }
     }
-    
+
     return parsedArgs;
 }
 
 // Función principal
 async function main() {
-    console.log(`\n💚 ${chalk.green("Creando base de datos...")}`);
-    
+    console.clear();
     try {
         const parsedArgs = parseArguments(args);
-        
+
         if (!parsedArgs.name) {
             console.error('❌ Error: Debe proporcionar el nombre de la base de datos');
             console.log('Uso: --name=<nombre> | -n <nombre> | --database=<nombre> | -d <nombre>');
             process.exit(1);
         }
-        
+
         await createDatabasePhysically(parsedArgs.name);
     } catch (error) {
         console.error('Error inesperado:', error);

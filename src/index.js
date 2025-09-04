@@ -41,10 +41,16 @@ const commandMap = {
   'run:trigger:fresh': '../src/commands/run/trigger/fresh.js',
 
   'run:seeder:add': '../src/commands/run/seeder/add.js',
-  
+
   'run:database:create': '../src/commands/run/database/create/index.js',
   'run:database:create:config': '../src/commands/run/database/create/addDatabaseConfig.js',
   'run:database:create:physical': '../src/commands/run/database/create/createDatabase.js',
+
+  '--version': '../src/commands/version.js',
+  '-v': '../src/commands/version.js',
+
+  '--help': '../src/commands/help.js',
+  '-h': '../src/commands/help.js',
 };
 
 // Función para ejecutar comandos basados en los argumentos
@@ -52,10 +58,10 @@ async function executeCommand(command, commandArgs) {
   // Verificar si el comando existe en el mapa
   if (commandMap[command]) {
     const examplePath = path.join(__dirname, commandMap[command]);
-    
+
     // Guardamos los argumentos originales
     const originalArgv = process.argv;
-    
+
     try {
       // Reemplazamos los argumentos con los que necesitamos pasar al script
       process.argv = [process.argv[0], process.argv[1], ...commandArgs];
@@ -65,30 +71,10 @@ async function executeCommand(command, commandArgs) {
       process.argv = originalArgv;
     }
   } else {
-    // Comando desconocido
-    console.log(`Comando desconocido: ${command} ${commandArgs.join(' ')}`);
-    console.log('Comandos disponibles:');
-    for (const cmd in commandMap) {
-      let description = '';
-      switch (cmd) {
-        case 'run:cube:fresh':
-          description = 'Ejecuta el ejemplo de migración';
-          break;
-        case 'run:create:database':
-        case 'run:create:db':
-        case 'create:database':
-        case 'create:db':
-          if (!description) description = 'Crea una base de datos [--name=<nombre> | -n <nombre>] [--motor=<motor> | -m <motor>]';
-          break;
-        case 'run:create:database:config':
-          description = 'Agrega configuración de base de datos [--name=<nombre> | -n <nombre>] [--motor=<motor> | -m <motor>]';
-          break;
-        case 'run:create:database:physical':
-          description = 'Crea la base de datos física [--name=<nombre> | -n <nombre>]';
-          break;
-      }
-      if (description) console.log(`  ${cmd} - ${description}`);
-    }
+    // Comando desconocido - mostrar help
+    const chalk = require('chalk');
+    console.log(`\n${chalk.red('❌ Unknown command:')} ${command} ${commandArgs.join(' ')}\n`);
+    console.log(`${chalk.cyan('Run')} ${chalk.yellow('npx dbcube help')} ${chalk.cyan('to see all available commands.')}\n`);
     process.exit(1);
   }
 }
