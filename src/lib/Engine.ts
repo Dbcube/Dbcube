@@ -5,15 +5,15 @@ import { spawn } from "child_process";
 import { ProcessResponse, ResponseEngine } from "../@types/Engine";
 import { BinaryType } from "../@types/Binary";
 
-class Engine{
+class Engine {
     private name: string;
     private config: any;
     private arguments: any;
     private binary: BinaryType;
     private timeout: number;
 
-    constructor(name: string, timeout = 30000){
-        this.name = name; 
+    constructor(name: string, timeout = 30000) {
+        this.name = name;
         this.config = this.setConfig(name);
         const binary: BinaryType = Binary.get();
         this.binary = {
@@ -24,18 +24,18 @@ class Engine{
         this.timeout = timeout;
     }
 
-    setArguments(){
+    setArguments() {
         let args = [];
-        if(this.config.type=='sqlite'){
+        if (this.config.type == 'sqlite') {
             args = [
-                '--id', 'dbcube-'+this.name,
+                '--id', 'dbcube-' + this.name,
                 '--database-ref', this.name,
-                '--database', this.config.config.DATABASE+".db",
+                '--database', this.config.config.DATABASE + ".db",
                 '--motor', this.config.type
             ];
-        }else{
+        } else {
             args = [
-                '--id', 'dbcube-'+this.name,
+                '--id', 'dbcube-' + this.name,
                 '--database-ref', this.name,
                 '--database', this.config.config.DATABASE,
                 '--host', this.config.config.HOST,
@@ -48,7 +48,7 @@ class Engine{
         return args;
     }
 
-    setConfig(name: string){
+    setConfig(name: string) {
         const configInstance = new ConfigClass();
 
         const configFilePath = path.resolve(process.cwd(), 'dbcube.config.js');
@@ -59,16 +59,16 @@ class Engine{
         } else {
             console.error('❌ El archivo dbcube.config.js no exporta una función.');
         }
-        
+
         return configInstance.getDatabase(name);
 
     }
 
-    getConfig(){
+    getConfig() {
         return this.config;
     }
 
-    async run(binary:string, args: []){
+    async run(binary: string, args: []) {
         return new Promise<ResponseEngine>((resolve, reject) => {
             const child = spawn(this.binary[binary as keyof BinaryType], [...this.arguments, ...args]);
 
@@ -95,7 +95,7 @@ class Engine{
             child.stdout.on('data', (data) => {
                 stdoutBuffer += data.toString();
                 // console.log(stdoutBuffer)
-                
+
                 // Buscar respuesta JSON completa
                 const match = stdoutBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
                 if (match) {
@@ -119,7 +119,7 @@ class Engine{
             child.stderr.on('data', (data) => {
                 stderrBuffer += data.toString();
                 // console.log(stderrBuffer)
-                
+
                 // Buscar respuesta JSON completa
                 const match = stderrBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
                 if (match) {
