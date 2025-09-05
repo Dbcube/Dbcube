@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@dbcube/schema-builder':
-        specifier: ^1.0.10
-        version: 1.0.10
+        specifier: ^1.0.13
+        version: 1.0.13
       '@inquirer/prompts':
         specifier: ^7.8.4
         version: 7.8.4
@@ -35,11 +35,11 @@ importers:
 
 packages:
 
-  '@dbcube/core@1.0.5':
-    resolution: {integrity: sha512-w2svIUtvh4FGpiXT9SUjv53qOyf5sT5zsS4X6IXQsakyIwhXZGGP+g96jOcRb09NQl4kfd++5FbId7KPzfBK3w==}
+  '@dbcube/core@1.0.7':
+    resolution: {integrity: sha512-YZfBIS+S6nI08PuYzVYJE656THLGFF2s+JN/4+oMJhaJh4FQ1XxONKb1TZMHn3mxwx5zBg9HhA2bTOmQ2p94Vg==}
 
-  '@dbcube/schema-builder@1.0.10':
-    resolution: {integrity: sha512-LFvEj/03IOWvkTI7GJ3Rncyu0dOwByV1b4vsDTwh66XFtNtApFYwv9V5fEKgAp9sWZgNrZQEt7jL4q34b/gcCw==}
+  '@dbcube/schema-builder@1.0.13':
+    resolution: {integrity: sha512-ZC3slWWqLcWhnfWDu+vndq9M9xabZ/tcf0MwB33OQ8Y+vuq6qWBs+BBRYOrOSJVtE2gzjkuDSW9ynY9NKJqcIg==}
 
   '@inquirer/checkbox@4.2.2':
     resolution: {integrity: sha512-E+KExNurKcUJJdxmjglTl141EwxWyAHplvsYJQgSwXf8qiNWkTxTuCCqmhFEmbIXd4zLaGMfQFJ6WrZ7fSeV3g==}
@@ -587,7 +587,7 @@ packages:
 
 snapshots:
 
-  '@dbcube/core@1.0.5':
+  '@dbcube/core@1.0.7':
     dependencies:
       better-sqlite3: 12.2.0
       follow-redirects: 1.15.11
@@ -595,9 +595,9 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
-  '@dbcube/schema-builder@1.0.10':
+  '@dbcube/schema-builder@1.0.13':
     dependencies:
-      '@dbcube/core': 1.0.5
+      '@dbcube/core': 1.0.7
       chalk: 5.6.0
       ora: 8.2.0
     transitivePeerDependencies:
