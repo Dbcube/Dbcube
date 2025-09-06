@@ -537,10 +537,10 @@ async fn main() -> Result<()> {
             // Construir la ruta absoluta a config.db
             let config_db_path = if let Some(base_path) = &args.path {
                 let mut p = std::path::PathBuf::from(base_path);
-                p.push("dbcube/config.db");
+                p.push(".dbcube/config.db");
                 p.to_string_lossy().to_string()
             } else {
-                "dbcube/config.db".to_string()
+                ".dbcube/config.db".to_string()
             };
 
             println!("🔄 Ejecutando trigger...");

@@ -754,15 +754,15 @@ fn create_sqlite_database_config(args: &Args) -> Result<String> {
         std::env::current_dir()?
     };
     
-    // Crear la subcarpeta dbcube dentro del path especificado
-    let dbcube_path = base_path.join("dbcube");
+    // Crear la subcarpeta .dbcube dentro del path especificado
+    let dbcube_path = base_path.join(".dbcube");
     
     // La base de datos siempre se llama config.db
     let database_path = dbcube_path.join("config.db");
     
     let database_path_str = database_path.to_string_lossy().to_string();
     
-    // Crear el directorio dbcube si no existe
+    // Crear el directorio .dbcube si no existe
     if !dbcube_path.exists() {
         std::fs::create_dir_all(&dbcube_path)
             .map_err(|e| anyhow::anyhow!("Cannot create directory '{}': {}", dbcube_path.display(), e))?;
