@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import * as path from 'path';
 import fs from 'fs';
 
-const rootPath = path.resolve(process.cwd(), 'dbcube');
+const rootPath = path.resolve(process.cwd(), '.dbcube');
 
 interface DatabaseConfig {
     name?: string;
@@ -41,6 +41,12 @@ class SQLite {
         if (this.database) {
             const dbPath = this.database || ':memory:';
             const configPath = path.join(rootPath, dbPath + ".db");
+            
+            // Create .dbcube directory if it doesn't exist
+            if (!fs.existsSync(rootPath)) {
+                fs.mkdirSync(rootPath, { recursive: true });
+            }
+            
             if (fs.existsSync(configPath)) {
                 return true;
             }
@@ -54,6 +60,11 @@ class SQLite {
                 if (!this.db) {
                     const dbPath = this.database || ':memory:';
                     const configPath = path.join(rootPath, dbPath + ".db");
+                    
+                    // Create .dbcube directory if it doesn't exist
+                    if (!fs.existsSync(rootPath)) {
+                        fs.mkdirSync(rootPath, { recursive: true });
+                    }
                     
                     this.db = new Database(configPath);
                 }
