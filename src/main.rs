@@ -76,6 +76,9 @@ pub struct Args {
     action: String,
     
     #[arg(long)]
+    database_ref: String,
+    
+    #[arg(long)]
     database: String,
     
     /// Database type (mysql, postgresql, sqlite, mongodb)
