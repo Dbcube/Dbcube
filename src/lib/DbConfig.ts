@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import { SqliteExecutor } from './SqliteExecutor';
 import * as path from 'path';
 import fs from 'fs';
 
@@ -30,14 +30,14 @@ interface ParametrizedQueryResult {
 }
 
 class SQLite {
-    private db: Database.Database | null = null;
+    private executor: SqliteExecutor | null = null;
     private database?: string;
     
     constructor(config: DatabaseConfig) {
         this.database = config.DATABASE;
     }
 
-    ifExist(): Boolean {
+    async ifExist(): Promise<Boolean> {
         if (this.database) {
             const dbPath = this.database || ':memory:';
             const configPath = path.join(rootPath, dbPath + ".db");
@@ -50,14 +50,20 @@ class SQLite {
             if (fs.existsSync(configPath)) {
                 return true;
             }
+            
+            // También verificar usando el executor
+            if (!this.executor) {
+                this.executor = new SqliteExecutor(configPath);
+            }
+            return await this.executor.exists();
         }
         return false;
     }
 
-    async connect(): Promise<Database.Database> {
-        return new Promise((resolve, reject) => {
+    async connect(): Promise<SqliteExecutor> {
+        return new Promise(async (resolve, reject) => {
             try {
-                if (!this.db) {
+                if (!this.executor) {
                     const dbPath = this.database || ':memory:';
                     const configPath = path.join(rootPath, dbPath + ".db");
                     
@@ -66,9 +72,14 @@ class SQLite {
                         fs.mkdirSync(rootPath, { recursive: true });
                     }
                     
-                    this.db = new Database(configPath);
+                    this.executor = new SqliteExecutor(configPath);
+                    const connected = await this.executor.connect();
+                    
+                    if (!connected) {
+                        throw new Error('Failed to connect to SQLite database');
+                    }
                 }
-                resolve(this.db);
+                resolve(this.executor);
             } catch (error) {
                 reject(error);
             }
@@ -77,9 +88,9 @@ class SQLite {
 
     async disconnect(): Promise<void> {
         return new Promise((resolve) => {
-            if (this.db) {
-                this.db.close();
-                this.db = null;
+            if (this.executor) {
+                // SQLiteExecutor no necesita cerrar conexión persistente
+                this.executor = null;
             }
             resolve();
         });
@@ -92,40 +103,30 @@ class SQLite {
                     throw new Error('The SQL query must be a string.');
                 }
                 
-                if (!this.db) {
+                if (!this.executor) {
                     await this.connect();
                 }
                 
-                if (!this.db) {
+                if (!this.executor) {
                     throw new Error('Database connection is not available.');
                 }
                 
-                const sqlCommands = sqlQuery.split(';').filter(cmd => cmd.trim().length > 0);
-                const results: any[] = [];
+                // Usar queryMultiple que maneja múltiples comandos SQL
+                const result = await this.executor.queryMultiple(sqlQuery);
                 
-                for (const command of sqlCommands) {
-                    const query = `${command};`;
-                    const isSelect = query.trim().toLowerCase().startsWith('select');
-                    
-                    if (isSelect) {
-                        const stmt = this.db.prepare(query);
-                        const rows = stmt.all();
-                        results.push(rows);
-                    } else {
-                        const stmt = this.db.prepare(query);
-                        const result = stmt.run();
-                        results.push({ 
-                            changes: result.changes, 
-                            lastID: result.lastInsertRowid 
-                        });
-                    }
+                if (result.status === 'error') {
+                    resolve({
+                        status: 'error',
+                        message: result.message,
+                        data: null,
+                    });
+                } else {
+                    resolve({
+                        status: 'success',
+                        message: 'Query executed successfully',
+                        data: result.data,
+                    });
                 }
-                
-                resolve({
-                    status: 'success',
-                    message: 'Query executed successfully',
-                    data: results.length === 1 ? results[0] : results,
-                });
             } catch (error) {
                 resolve({
                     status: 'error',
@@ -147,33 +148,27 @@ class SQLite {
                     throw new Error('Parameters must be an array.');
                 }
                 
-                if (!this.db) {
+                if (!this.executor) {
                     await this.connect();
                 }
                 
-                if (!this.db) {
+                if (!this.executor) {
                     throw new Error('Database connection is not available.');
                 }
                 
-                const isSelect = sqlQuery.trim().toLowerCase().startsWith('select');
-                const stmt = this.db.prepare(sqlQuery);
+                const result = await this.executor.query(sqlQuery, params);
                 
-                if (isSelect) {
-                    const rows = stmt.all(...params);
+                if (result.status === 'error') {
                     resolve({
-                        status: 'success',
-                        message: 'Query executed successfully',
-                        data: rows,
+                        status: 'error',
+                        message: result.message,
+                        data: null,
                     });
                 } else {
-                    const result = stmt.run(...params);
                     resolve({
                         status: 'success',
                         message: 'Query executed successfully',
-                        data: { 
-                            changes: result.changes, 
-                            lastID: result.lastInsertRowid 
-                        },
+                        data: result.data,
                     });
                 }
             } catch (error) {

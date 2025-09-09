@@ -6,7 +6,7 @@ export class ComputedFieldProcessor {
 
   static async getComputedFields(name: string): Promise<any[]> {
     let computedFields = [];
-    if (DbConfig.ifExist()) {
+    if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
         // Verificar si la tabla computes existe antes de intentar acceder a ella
@@ -448,7 +448,7 @@ export class TableProcessor {
       return true;
     }
 
-    if (DbConfig.ifExist()) {
+    if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
         // Verificar si la tabla computes existe antes de intentar acceder a ella
@@ -506,7 +506,7 @@ export class TableProcessor {
 
   static async saveQuery(table_ref: string, database_ref: string, struct: string): Promise<void> {
 
-    if (DbConfig.ifExist()) {
+    if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
         await DbConfig.query(`DELETE FROM dbcube_schemas_config WHERE table_ref='${table_ref}' AND database_ref='${database_ref}'`);
@@ -526,7 +526,7 @@ export class TriggerProcessor {
 
   static async getTriggers(name: string): Promise<any[]> {
     let triggers = [];
-    if (DbConfig.ifExist()) {
+    if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
         // Verificar si la tabla computes existe antes de intentar acceder a ella
