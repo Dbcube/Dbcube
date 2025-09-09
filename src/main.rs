@@ -527,32 +527,46 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
     let mut first = true;
     
     for condition in conditions {
-        if !first {
-            clause.push_str(&format!(" {} ", condition.condition_type));
-        }
-        first = false;
+        let mut condition_added = false;
         
         if condition.is_group {
             if let Some(ref sub_conditions) = condition.conditions {
-                clause.push_str(&format!("({})", build_where_clause(sub_conditions, motor)));
+                let sub_clause = build_where_clause(sub_conditions, motor);
+                if !sub_clause.is_empty() {
+                    if !first {
+                        clause.push_str(&format!(" {} ", condition.condition_type));
+                    }
+                    clause.push_str(&format!("({})", sub_clause));
+                    condition_added = true;
+                }
             }
         } else {
             let default_string = String::new();
             let column = condition.column.as_ref().unwrap_or(&default_string);
             let operator = condition.operator.as_ref().unwrap_or(&default_string);
             
+            // Skip empty/invalid conditions
+            if column.is_empty() || operator.is_empty() {
+                continue;
+            }
+            
+            let mut valid_condition = false;
+            let mut condition_text = String::new();
+            
             match operator.as_str() {
                 "IS NULL" | "IS NOT NULL" => {
-                    clause.push_str(&format!("{} {}", column, operator));
+                    condition_text = format!("{} {}", column, operator);
+                    valid_condition = true;
                 }
                 "BETWEEN" => {
                     if let Some(serde_json::Value::Array(values)) = &condition.value {
                         if values.len() == 2 {
-                            clause.push_str(&format!("{} BETWEEN {} AND {}", 
+                            condition_text = format!("{} BETWEEN {} AND {}", 
                                 column, 
                                 format_value_for_sql(&values[0]), 
                                 format_value_for_sql(&values[1])
-                            ));
+                            );
+                            valid_condition = true;
                         }
                     }
                 }
@@ -561,15 +575,31 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
                         let formatted_values: Vec<String> = values.iter()
                             .map(format_value_for_sql)
                             .collect();
-                        clause.push_str(&format!("{} IN ({})", column, formatted_values.join(", ")));
+                        condition_text = format!("{} IN ({})", column, formatted_values.join(", "));
+                        valid_condition = true;
                     }
                 }
                 _ => {
                     if let Some(ref value) = condition.value {
-                        clause.push_str(&format!("{} {} {}", column, operator, format_value_for_sql(value)));
+                        condition_text = format!("{} {} {}", column, operator, format_value_for_sql(value));
+                        valid_condition = true;
                     }
                 }
             }
+            
+            // Only add the condition if it's valid
+            if valid_condition && !condition_text.is_empty() {
+                if !first {
+                    clause.push_str(&format!(" {} ", condition.condition_type));
+                }
+                clause.push_str(&condition_text);
+                condition_added = true;
+            }
+        }
+        
+        // Only mark as not-first if we actually added a condition
+        if condition_added {
+            first = false;
         }
     }
     
