@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/cli",
-  "version": "1.1.39",
+  "version": "1.1.51",
   "main": "index.js",
   "scripts": {
     "dbcube": "node src/index.js"
@@ -13,7 +13,7 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@dbcube/schema-builder": "^1.0.50",
+    "@dbcube/schema-builder": "^1.0.62",
     "@inquirer/prompts": "^7.8.4",
     "alwait": "^1.0.0",
     "chalk": "^5.6.2",
