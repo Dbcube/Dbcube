@@ -2,6 +2,7 @@ import { Config } from '@dbcube/core';
 import { Database } from '@dbcube/query-builder';
 import FileUtils from './FileUtils';
 import path from 'path';
+import { createRequire } from 'module';
 
 /**
  * DBCube ORM - Main class for database management
@@ -32,7 +33,6 @@ export class Dbcube {
     private configPath!: string;
     private config: any;
     private databases!: Record<string, any>;
-    private initialized!: boolean;
 
     /**
      * Creates a new Dbcube instance (Singleton pattern)
@@ -50,8 +50,6 @@ export class Dbcube {
         this.configPath = path.join(process.cwd(), 'dbcube.config.js');
         this.config = new Config();
         this.databases = {};
-        this.initialized = false;
-
         Dbcube.instance = this;
     }
 
@@ -89,17 +87,33 @@ export class Dbcube {
      * ```
      */
     async init(configCreate: { databaseName?: string; motor?: string; configAnswers?: any } = {}) {
-        if (this.initialized) return;
-        await this.loadConfig();
-        const config = require(this.configPath);
-        
+        let config: any;
+        try {
+            // Use createRequire for better Next.js compatibility
+            // Use __filename for CJS, process.cwd() for ESM
+            const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
+            const require = createRequire(requireUrl);
+            // Clear require cache to ensure fresh load
+            delete require.cache[require.resolve(this.configPath)];
+            const configModule = require(this.configPath);
+            config = configModule.default || configModule;
+        } catch (error: any) {
+            console.log('❌ Config load error:', error);
+            if (error.code === 'MODULE_NOT_FOUND') {
+                console.log('❌ Config file not found, please create a dbcube.config.js file');
+                return;
+            }
+            throw error;
+        }
+
         config(this.config);
+
         const databases = Object.keys(this.config.getAllDatabases());
-        
+
         for (const database of databases) {
             this.databases[database] = new Database(database);
         }
-        if(configCreate.databaseName){
+        if (configCreate.databaseName) {
             this.databases[configCreate.databaseName] = new Database(configCreate.databaseName);
         }
     }
@@ -138,7 +152,7 @@ export class Dbcube {
      * await db.table('users').where('id', 1).delete();
      * ```
      */
-    database(databaseName: string){
+    database(databaseName: string) {
         return this.databases[databaseName];
     }
 }
