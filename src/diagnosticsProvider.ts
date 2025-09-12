@@ -327,8 +327,11 @@ export class CubeDiagnosticsProvider {
                     return;
                 }
                 
+                // Use the more reliable column detection method
+                const isInsideColumn = this.isInsideColumnDefinition(text, lineIndex);
+                
                 // Check if property is in correct context (inside column definition)
-                if (!isInsideColumnDef) {
+                if (!isInsideColumn) {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(lineIndex, 0, lineIndex, line.length),
                         `Property '${propertyName}' can only be used inside a column definition. Move it inside a column block like 'columnName: { ${propertyName}: ... }'.`,
@@ -337,6 +340,9 @@ export class CubeDiagnosticsProvider {
                     diagnostic.source = 'cube';
                     diagnostic.code = 'property-outside-column';
                     diagnostics.push(diagnostic);
+                } else if (propertyName === 'options') {
+                    // Special validation for options in foreign key context
+                    this.validateOptionsInForeignKeyContext(line, lineIndex, text, diagnostics);
                 }
             }
         }
@@ -1371,6 +1377,109 @@ export class CubeDiagnosticsProvider {
         }
         
         // If we didn't find any column definition, we're directly inside @columns (invalid)
+        return false;
+    }
+
+    /**
+     * Validates options property when used in columns that have foreign keys.
+     * Some options may be incompatible with foreign key columns.
+     * @param line - The current line of text
+     * @param lineIndex - The line number (0-based)
+     * @param text - The full document text
+     * @param diagnostics - Array to collect diagnostic messages
+     */
+    private validateOptionsInForeignKeyContext(line: string, lineIndex: number, text: string, diagnostics: vscode.Diagnostic[]): void {
+        // Check if we're inside a foreign key context
+        const isInForeignKey = this.isInsideForeignKeyObject(text, lineIndex);
+        
+        if (isInForeignKey) {
+            // We're inside a foreign key object itself - options shouldn't be here
+            const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                `Property 'options' cannot be used inside foreign key definition. Move it to the column level.`,
+                vscode.DiagnosticSeverity.Error
+            );
+            diagnostic.source = 'cube';
+            diagnostic.code = 'options-in-foreign-key';
+            diagnostics.push(diagnostic);
+            return;
+        }
+
+        // Check if this column has a foreign key (at the same level)
+        const columnHasForeign = this.columnHasForeignKey(text, lineIndex);
+        
+        if (columnHasForeign) {
+            // Extract options values to validate compatibility with foreign keys
+            const optionsMatch = line.match(/options\s*:\s*\[(.*)\]/);
+            if (optionsMatch) {
+                const optionsContent = optionsMatch[1];
+                const options = optionsContent.split(',').map(opt => opt.trim().replace(/['"]/g, ''));
+                
+                // Check for options that are incompatible with foreign keys
+                const incompatibleOptions = options.filter(option => 
+                    ['primary', 'autoincrement'].includes(option.toLowerCase())
+                );
+                
+                if (incompatibleOptions.length > 0) {
+                    const diagnostic = new vscode.Diagnostic(
+                        new vscode.Range(lineIndex, 0, lineIndex, line.length),
+                        `Option${incompatibleOptions.length > 1 ? 's' : ''} '${incompatibleOptions.join(', ')}' cannot be used with foreign key columns. Foreign key columns cannot be primary keys or auto-increment.`,
+                        vscode.DiagnosticSeverity.Error
+                    );
+                    diagnostic.source = 'cube';
+                    diagnostic.code = 'incompatible-options-with-foreign-key';
+                    diagnostics.push(diagnostic);
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks if the current column definition has a foreign key property.
+     * @param text - The full document text
+     * @param lineIndex - The line number (0-based)
+     * @returns True if the column has a foreign key property
+     */
+    private columnHasForeignKey(text: string, lineIndex: number): boolean {
+        const lines = text.split('\n');
+        
+        // Find the column definition that contains this line
+        let columnStart = -1;
+        let columnEnd = -1;
+        
+        // Go backwards to find column start
+        for (let i = lineIndex; i >= 0; i--) {
+            const line = lines[i];
+            if (/^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*\{\s*$/.test(line)) {
+                columnStart = i;
+                break;
+            }
+        }
+        
+        if (columnStart === -1) return false;
+        
+        // Go forwards to find column end
+        let braceCount = 1; // Start with 1 for the opening brace
+        for (let i = columnStart + 1; i < lines.length; i++) {
+            const line = lines[i];
+            braceCount += (line.match(/\{/g) || []).length;
+            braceCount -= (line.match(/\}/g) || []).length;
+            
+            if (braceCount === 0) {
+                columnEnd = i;
+                break;
+            }
+        }
+        
+        if (columnEnd === -1) return false;
+        
+        // Check if there's a foreign property in this column range
+        for (let i = columnStart; i <= columnEnd; i++) {
+            if (lines[i].includes('foreign:')) {
+                return true;
+            }
+        }
+        
         return false;
     }
 }
