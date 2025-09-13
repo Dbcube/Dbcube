@@ -1,0 +1,30 @@
+[package]
+name = "dummy-cache"
+version = "0.1.0"
+edition = "2021"
+
+# Este es un proyecto dummy para pre-cachear todas las dependencias
+# Incluye todas las dependencias de los 3 engines
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+sqlx = { version = "0.7", features = [
+    "runtime-tokio-rustls",
+    "mysql", 
+    "postgres",
+    "sqlite",
+    "chrono",
+    "uuid",
+] }
+mongodb = "3.1"
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1.10"
+# Usar rusqlite 0.29 para compatibilidad con sqlx 0.7
+rusqlite = { version = "0.29", features = ["bundled"] }
+tempfile = "3.0"
+
+[target.'cfg(unix)'.dependencies]
+nix = "0.27"
