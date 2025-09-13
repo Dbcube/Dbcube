@@ -1,0 +1,267 @@
+{
+  "DBCube Database Connection": {
+    "prefix": "dbcube-db",
+    "body": [
+      "const dbcube = new Dbcube();",
+      "await dbcube.init();",
+      "const db = dbcube.database('${1:database_name}');"
+    ],
+    "description": "Create DBCube database connection"
+  },
+  "DBCube Basic Select": {
+    "prefix": "dbcube-select",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .select([${3:'column1', 'column2'}])",
+      "  .get();"
+    ],
+    "description": "Basic select query with DBCube"
+  },
+  "DBCube Select with Where": {
+    "prefix": "dbcube-select-where",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .select([${3:'column1', 'column2'}])",
+      "  .where('${4:column}', '${5:=}', ${6:'value'})",
+      "  .get();"
+    ],
+    "description": "Select query with WHERE condition"
+  },
+  "DBCube Select First": {
+    "prefix": "dbcube-first",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '${4:=}', ${5:'value'})",
+      "  .first();"
+    ],
+    "description": "Select first record matching condition"
+  },
+  "DBCube Insert": {
+    "prefix": "dbcube-insert",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .insert([{",
+      "    ${3:column1}: ${4:'value1'},",
+      "    ${5:column2}: ${6:'value2'}",
+      "  }]);"
+    ],
+    "description": "Insert new record(s)"
+  },
+  "DBCube Update": {
+    "prefix": "dbcube-update",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '${4:=}', ${5:'value'})",
+      "  .update({",
+      "    ${6:column1}: ${7:'new_value1'},",
+      "    ${8:column2}: ${9:'new_value2'}",
+      "  });"
+    ],
+    "description": "Update records with WHERE condition"
+  },
+  "DBCube Delete": {
+    "prefix": "dbcube-delete",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '${4:=}', ${5:'value'})",
+      "  .delete();"
+    ],
+    "description": "Delete records with WHERE condition"
+  },
+  "DBCube Where IS NULL": {
+    "prefix": "dbcube-where-null",
+    "body": [
+      ".where('${1:column}', 'IS NULL')"
+    ],
+    "description": "Add WHERE IS NULL condition"
+  },
+  "DBCube Where IS NOT NULL": {
+    "prefix": "dbcube-where-not-null",
+    "body": [
+      ".where('${1:column}', 'IS NOT NULL')"
+    ],
+    "description": "Add WHERE IS NOT NULL condition"
+  },
+  "DBCube OR Where": {
+    "prefix": "dbcube-or-where",
+    "body": [
+      ".orWhere('${1:column}', '${2:=}', ${3:'value'})"
+    ],
+    "description": "Add OR WHERE condition"
+  },
+  "DBCube Where Between": {
+    "prefix": "dbcube-where-between",
+    "body": [
+      ".whereBetween('${1:column}', [${2:min}, ${3:max}])"
+    ],
+    "description": "Add WHERE BETWEEN condition"
+  },
+  "DBCube Where In": {
+    "prefix": "dbcube-where-in",
+    "body": [
+      ".whereIn('${1:column}', [${2:'value1', 'value2', 'value3'}])"
+    ],
+    "description": "Add WHERE IN condition"
+  },
+  "DBCube Join": {
+    "prefix": "dbcube-join",
+    "body": [
+      ".join('${1:table}', '${2:table1.id}', '=', '${3:table2.id}')"
+    ],
+    "description": "Add INNER JOIN"
+  },
+  "DBCube Left Join": {
+    "prefix": "dbcube-left-join",
+    "body": [
+      ".leftJoin('${1:table}', '${2:table1.id}', '=', '${3:table2.id}')"
+    ],
+    "description": "Add LEFT JOIN"
+  },
+  "DBCube Order By": {
+    "prefix": "dbcube-order-by",
+    "body": [
+      ".orderBy('${1:column}', '${2:ASC}')"
+    ],
+    "description": "Add ORDER BY clause"
+  },
+  "DBCube Group By": {
+    "prefix": "dbcube-group-by",
+    "body": [
+      ".groupBy('${1:column}')"
+    ],
+    "description": "Add GROUP BY clause"
+  },
+  "DBCube Limit": {
+    "prefix": "dbcube-limit",
+    "body": [
+      ".limit(${1:10})"
+    ],
+    "description": "Add LIMIT clause"
+  },
+  "DBCube Page": {
+    "prefix": "dbcube-page",
+    "body": [
+      ".page(${1:1})"
+    ],
+    "description": "Add pagination"
+  },
+  "DBCube Count": {
+    "prefix": "dbcube-count",
+    "body": [
+      "const ${1:count} = await db.table('${2:table_name}')",
+      "  .count('${3:*}')",
+      "  .first();"
+    ],
+    "description": "Count records"
+  },
+  "DBCube Sum": {
+    "prefix": "dbcube-sum",
+    "body": [
+      "const ${1:sum} = await db.table('${2:table_name}')",
+      "  .sum('${3:column}')",
+      "  .first();"
+    ],
+    "description": "Sum column values"
+  },
+  "DBCube Average": {
+    "prefix": "dbcube-avg",
+    "body": [
+      "const ${1:average} = await db.table('${2:table_name}')",
+      "  .avg('${3:column}')",
+      "  .first();"
+    ],
+    "description": "Calculate average"
+  },
+  "DBCube Max": {
+    "prefix": "dbcube-max",
+    "body": [
+      "const ${1:max} = await db.table('${2:table_name}')",
+      "  .max('${3:column}')",
+      "  .first();"
+    ],
+    "description": "Find maximum value"
+  },
+  "DBCube Min": {
+    "prefix": "dbcube-min",
+    "body": [
+      "const ${1:min} = await db.table('${2:table_name}')",
+      "  .min('${3:column}')",
+      "  .first();"
+    ],
+    "description": "Find minimum value"
+  },
+  "DBCube User Authentication Query": {
+    "prefix": "dbcube-auth-user",
+    "body": [
+      "const user = await db.table('users')",
+      "  .where('email', '=', '${1:email}')",
+      "  .orWhere('username', '=', '${2:username}')",
+      "  .where('password', '=', '${3:hashedPassword}')",
+      "  .first();",
+      "",
+      "if (user) {",
+      "  // User authenticated successfully",
+      "  ${4:// Handle successful login}",
+      "} else {",
+      "  // Authentication failed",
+      "  ${5:// Handle failed login}",
+      "}"
+    ],
+    "description": "User authentication query pattern"
+  },
+  "DBCube Paginated Results": {
+    "prefix": "dbcube-paginate",
+    "body": [
+      "const page = ${1:1};",
+      "const perPage = ${2:10};",
+      "",
+      "const ${3:results} = await db.table('${4:table_name}')",
+      "  .select([${5:'*'}])",
+      "  .orderBy('${6:created_at}', 'DESC')",
+      "  .limit(perPage)",
+      "  .page(page)",
+      "  .get();",
+      "",
+      "const ${7:total} = await db.table('${4:table_name}')",
+      "  .count('*')",
+      "  .first();"
+    ],
+    "description": "Paginated results with total count"
+  },
+  "DBCube Search Query": {
+    "prefix": "dbcube-search",
+    "body": [
+      "const searchTerm = '${1:search_term}';",
+      "const ${2:results} = await db.table('${3:table_name}')",
+      "  .where('${4:column1}', 'LIKE', `%\\${searchTerm}%`)",
+      "  .orWhere('${5:column2}', 'LIKE', `%\\${searchTerm}%`)",
+      "  .orderBy('${6:created_at}', 'DESC')",
+      "  .limit(${7:50})",
+      "  .get();"
+    ],
+    "description": "Search query with LIKE conditions"
+  },
+  "DBCube Transaction Block": {
+    "prefix": "dbcube-transaction",
+    "body": [
+      "// Note: Transaction support may vary by database engine",
+      "try {",
+      "  // Multiple operations",
+      "  const ${1:result1} = await db.table('${2:table1}')",
+      "    .insert([{ ${3:data1} }]);",
+      "  ",
+      "  const ${4:result2} = await db.table('${5:table2}')",
+      "    .where('${6:condition}')",
+      "    .update({ ${7:data2} });",
+      "    ",
+      "  // If we get here, commit the transaction",
+      "  ${8:// Handle success}",
+      "} catch (error) {",
+      "  // Rollback transaction",
+      "  ${9:// Handle error}",
+      "  throw error;",
+      "}"
+    ],
+    "description": "Transaction-like operation pattern"
+  }
+}
