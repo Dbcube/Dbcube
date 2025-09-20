@@ -86,7 +86,7 @@ export class Dbcube {
      * });
      * ```
      */
-    async init(configCreate: { databaseName?: string; motor?: string; configAnswers?: any } = {}) {
+    init(configCreate: { databaseName?: string; motor?: string; configAnswers?: any } = {}) {
         let config: any;
         try {
             // Use createRequire for better Next.js compatibility

@@ -1,9 +1,12 @@
 import { Dbcube } from './lib/Dbcube';
 import { Database, Table } from '@dbcube/query-builder';
 
+const dbcube = new Dbcube();
+dbcube.init()
+
 // Re-export the types directly from the definition
 export { 
-    Dbcube,
+    dbcube,
     Database,
     Table
 };

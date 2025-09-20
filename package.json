@@ -1,6 +1,6 @@
 {
   "name": "dbcube",
-  "version": "1.1.65",
+  "version": "1.1.71",
   "description": "",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -55,14 +55,14 @@
   },
   "dependencies": {
     "@dbcube/core": "^1.0.65",
-    "@dbcube/query-builder": "^1.0.46"
+    "@dbcube/query-builder": "^1.0.49"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Dbcube/query-builder"
   },
   "devDependencies": {
-    "@types/node": "^24.3.1",
+    "@types/node": "^24.4.0",
     "alwait": "^1.0.0",
     "chalk": "^5.6.2",
     "dotenv": "^17.2.2",
