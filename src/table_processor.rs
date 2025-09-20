@@ -583,6 +583,18 @@ impl ColumnProcessor {
         let mut unique_constraints = Vec::new();
         let mut indexes = Vec::new();
 
+        // Agregar columna UUID automáticamente a todas las tablas
+        let uuid_column_def = self.build_uuid_column_definition(db_type)?;
+        table_columns["uuid"] = uuid_column_def;
+
+        // Agregar índice único para UUID
+        indexes.push(json!({
+            "name": "idx_uuid",
+            "columns": ["uuid"],
+            "type": "BTREE",
+            "unique": true
+        }));
+
         for (field_name, field_props) in columns {
             // Solo procesar columnas que no sean computes
             if field_props.field_type.is_some() && field_props.value.is_none() {
@@ -712,6 +724,18 @@ impl ColumnProcessor {
         if let Some(comment) = &field_props.comment {
             column_def["comment"] = json!(comment);
         }
+
+        Ok(column_def)
+    }
+
+    fn build_uuid_column_definition(&self, db_type: &str) -> Result<Value, String> {
+        let column_def = json!({
+            "name": "uuid",
+            "type": self.type_mapper.map_type("string", db_type, Some("36")),
+            "nullable": false,
+            "unique": true,
+            "default": null
+        });
 
         Ok(column_def)
     }
