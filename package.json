@@ -1,6 +1,6 @@
 {
   "name": "dbcube",
-  "version": "3.0.1",
+  "version": "3.0.4",
   "description": "",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@dbcube/core": "^3.0.1",
-    "@dbcube/query-builder": "^3.0.1"
+    "@dbcube/query-builder": "^3.0.3"
   },
   "repository": {
     "type": "git",
