@@ -708,24 +708,44 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
                 if data_array.is_empty() {
                     return Err(anyhow::anyhow!("No data provided for insert"));
                 }
-                
+
                 let mut query = format!("INSERT INTO {} ", dml.table);
-                
-                // Get columns from first record
+
+                // Get columns from first record and add uuid column
                 if let Some(serde_json::Value::Object(first_record)) = data_array.first() {
-                    let columns: Vec<String> = first_record.keys().cloned().collect();
+                    let mut columns: Vec<String> = first_record.keys().cloned().collect();
+
+                    // Add uuid column if not already present
+                    if !columns.contains(&"uuid".to_string()) {
+                        columns.insert(0, "uuid".to_string());
+                    }
+
                     query.push_str(&format!("({}) VALUES ", columns.join(", ")));
-                    
+
                     let mut values_clauses = Vec::new();
                     for record in data_array {
                         if let serde_json::Value::Object(obj) = record {
-                            let values: Vec<String> = columns.iter()
-                                .map(|col| format_value_for_sql(obj.get(col).unwrap_or(&serde_json::Value::Null)))
-                                .collect();
+                            let mut values = Vec::new();
+
+                            for col in &columns {
+                                if col == "uuid" {
+                                    // Generate UUID if not provided
+                                    let uuid_value = obj.get("uuid")
+                                        .cloned()
+                                        .unwrap_or_else(|| {
+                                            let uuid = uuid::Uuid::new_v4();
+                                            serde_json::Value::String(uuid.to_string())
+                                        });
+                                    values.push(format_value_for_sql(&uuid_value));
+                                } else {
+                                    values.push(format_value_for_sql(obj.get(col).unwrap_or(&serde_json::Value::Null)));
+                                }
+                            }
+
                             values_clauses.push(format!("({})", values.join(", ")));
                         }
                     }
-                    
+
                     query.push_str(&values_clauses.join(", "));
                     Ok(query)
                 } else {
@@ -925,16 +945,43 @@ fn build_mongodb_filter(conditions: &[WhereCondition]) -> Result<serde_json::Val
     }
 }
 
+fn extract_and_add_uuids_to_dml(dml: &mut DMLQuery) -> Vec<String> {
+    let mut uuids = Vec::new();
+
+    if let Some(serde_json::Value::Array(data_array)) = &mut dml.data {
+        for record in data_array.iter_mut() {
+            if let serde_json::Value::Object(obj) = record {
+                let uuid_value = if let Some(existing_uuid) = obj.get("uuid") {
+                    // Si ya existe un UUID, usarlo
+                    existing_uuid.clone()
+                } else {
+                    // Si no hay UUID, generar uno nuevo y agregarlo al objeto
+                    let new_uuid = uuid::Uuid::new_v4().to_string();
+                    let uuid_value = serde_json::Value::String(new_uuid);
+                    obj.insert("uuid".to_string(), uuid_value.clone());
+                    uuid_value
+                };
+
+                if let serde_json::Value::String(uuid_str) = uuid_value {
+                    uuids.push(uuid_str);
+                }
+            }
+        }
+    }
+
+    uuids
+}
+
 async fn execute_dml_query(dml_json: &str, pool: &DatabasePool) -> Result<QueryResult> {
-    let dml: DMLQuery = serde_json::from_str(dml_json)
+    let mut dml: DMLQuery = serde_json::from_str(dml_json)
         .with_context(|| "Failed to parse DML JSON")?;
-    
+
     println!("📊 Executing {} query on table: {}", dml.query_type, dml.table);
-    
+
     let result = match pool {
-        DatabasePool::MySql(pool) => execute_mysql_query(&dml, pool).await,
-        DatabasePool::Postgres(pool) => execute_postgresql_query(&dml, pool).await,
-        DatabasePool::Sqlite(pool) => execute_sqlite_query(&dml, pool).await,
+        DatabasePool::MySql(pool) => execute_mysql_query(&mut dml, pool).await,
+        DatabasePool::Postgres(pool) => execute_postgresql_query(&mut dml, pool).await,
+        DatabasePool::Sqlite(pool) => execute_sqlite_query(&mut dml, pool).await,
         DatabasePool::MongoDB(db) => execute_mongodb_query(&dml, db).await,
     };
     
@@ -953,15 +1000,15 @@ async fn execute_dml_query(dml_json: &str, pool: &DatabasePool) -> Result<QueryR
     }
 }
 
-async fn execute_mysql_query(dml: &DMLQuery, pool: &Pool<MySql>) -> Result<QueryResult> {
+async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<QueryResult> {
     let query = translate_dml_to_sql(dml, "mysql")?;
     println!("🔍 Generated MySQL query: {}", query);
-    
+
     match dml.query_type.as_str() {
         "select" => {
             let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
-            
+
             for row in rows {
                 let mut record = serde_json::Map::new();
                 for (i, column) in row.columns().iter().enumerate() {
@@ -971,19 +1018,65 @@ async fn execute_mysql_query(dml: &DMLQuery, pool: &Pool<MySql>) -> Result<Query
                 }
                 data.push(serde_json::Value::Object(record));
             }
-            
+
             Ok(QueryResult {
                 success: true,
                 data,
                 message: "Query executed successfully".to_string(),
             })
         }
-        "insert" | "update" | "delete" => {
+        "insert" => {
+            // Extraer y agregar UUIDs al DML
+            let uuids = extract_and_add_uuids_to_dml(dml);
+
             let _result = sqlx::query(&query).execute(pool).await?;
-            
+
+            // Obtener los registros insertados usando los UUIDs
+            if !uuids.is_empty() {
+                let uuid_placeholders: Vec<String> = uuids.iter().map(|_| "?".to_string()).collect();
+                let select_query = format!(
+                    "SELECT * FROM {} WHERE uuid IN ({})",
+                    dml.table,
+                    uuid_placeholders.join(", ")
+                );
+
+                let mut query_builder = sqlx::query(&select_query);
+                for uuid in &uuids {
+                    query_builder = query_builder.bind(uuid);
+                }
+
+                let rows = query_builder.fetch_all(pool).await?;
+                let mut data = Vec::new();
+
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        let column_name = column.name();
+                        let value = convert_mysql_value(&row, i);
+                        record.insert(column_name.to_string(), value);
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+
+                Ok(QueryResult {
+                    success: true,
+                    data,
+                    message: "Records inserted successfully".to_string(),
+                })
+            } else {
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({"affected_rows": "Insert executed successfully"})],
+                    message: "Insert executed successfully".to_string(),
+                })
+            }
+        }
+        "update" | "delete" => {
+            let result = sqlx::query(&query).execute(pool).await?;
+
             Ok(QueryResult {
                 success: true,
-                data: vec![serde_json::json!({"affected_rows": "Query executed successfully"})],
+                data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
                 message: "Query executed successfully".to_string(),
             })
         }
@@ -991,15 +1084,15 @@ async fn execute_mysql_query(dml: &DMLQuery, pool: &Pool<MySql>) -> Result<Query
     }
 }
 
-async fn execute_postgresql_query(dml: &DMLQuery, pool: &Pool<Postgres>) -> Result<QueryResult> {
-    let query = translate_dml_to_sql(dml, "postgresql")?;
-    println!("🔍 Generated PostgreSQL query: {}", query);
-    
+async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> Result<QueryResult> {
+    let mut query = translate_dml_to_sql(dml, "postgresql")?;
+
     match dml.query_type.as_str() {
         "select" => {
+            println!("🔍 Generated PostgreSQL query: {}", query);
             let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
-            
+
             for row in rows {
                 let mut record = serde_json::Map::new();
                 for (i, column) in row.columns().iter().enumerate() {
@@ -1009,19 +1102,47 @@ async fn execute_postgresql_query(dml: &DMLQuery, pool: &Pool<Postgres>) -> Resu
                 }
                 data.push(serde_json::Value::Object(record));
             }
-            
+
             Ok(QueryResult {
                 success: true,
                 data,
                 message: "Query executed successfully".to_string(),
             })
         }
-        "insert" | "update" | "delete" => {
-            let _result = sqlx::query(&query).execute(pool).await?;
-            
+        "insert" => {
+            // Extraer y agregar UUIDs al DML
+            let _uuids = extract_and_add_uuids_to_dml(dml);
+
+            // Para PostgreSQL, modificar query para devolver los registros insertados
+            query.push_str(" RETURNING *");
+            println!("🔍 Generated PostgreSQL query: {}", query);
+
+            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let mut data = Vec::new();
+
+            for row in rows {
+                let mut record = serde_json::Map::new();
+                for (i, column) in row.columns().iter().enumerate() {
+                    let column_name = column.name();
+                    let value = convert_postgresql_value(&row, i);
+                    record.insert(column_name.to_string(), value);
+                }
+                data.push(serde_json::Value::Object(record));
+            }
+
             Ok(QueryResult {
                 success: true,
-                data: vec![serde_json::json!({"affected_rows": "Query executed successfully"})],
+                data,
+                message: "Records inserted successfully".to_string(),
+            })
+        }
+        "update" | "delete" => {
+            println!("🔍 Generated PostgreSQL query: {}", query);
+            let result = sqlx::query(&query).execute(pool).await?;
+
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
                 message: "Query executed successfully".to_string(),
             })
         }
@@ -1029,15 +1150,15 @@ async fn execute_postgresql_query(dml: &DMLQuery, pool: &Pool<Postgres>) -> Resu
     }
 }
 
-async fn execute_sqlite_query(dml: &DMLQuery, pool: &Pool<Sqlite>) -> Result<QueryResult> {
+async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result<QueryResult> {
     let query = translate_dml_to_sql(dml, "sqlite")?;
     println!("🔍 Generated SQLite query: {}", query);
-    
+
     match dml.query_type.as_str() {
         "select" => {
             let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
-            
+
             for row in rows {
                 let mut record = serde_json::Map::new();
                 for (i, column) in row.columns().iter().enumerate() {
@@ -1047,19 +1168,65 @@ async fn execute_sqlite_query(dml: &DMLQuery, pool: &Pool<Sqlite>) -> Result<Que
                 }
                 data.push(serde_json::Value::Object(record));
             }
-            
+
             Ok(QueryResult {
                 success: true,
                 data,
                 message: "Query executed successfully".to_string(),
             })
         }
-        "insert" | "update" | "delete" => {
+        "insert" => {
+            // Extraer y agregar UUIDs al DML
+            let uuids = extract_and_add_uuids_to_dml(dml);
+
             let _result = sqlx::query(&query).execute(pool).await?;
-            
+
+            // Obtener los registros insertados usando los UUIDs
+            if !uuids.is_empty() {
+                let uuid_placeholders: Vec<String> = uuids.iter().map(|_| "?".to_string()).collect();
+                let select_query = format!(
+                    "SELECT * FROM {} WHERE uuid IN ({})",
+                    dml.table,
+                    uuid_placeholders.join(", ")
+                );
+
+                let mut query_builder = sqlx::query(&select_query);
+                for uuid in &uuids {
+                    query_builder = query_builder.bind(uuid);
+                }
+
+                let rows = query_builder.fetch_all(pool).await?;
+                let mut data = Vec::new();
+
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        let column_name = column.name();
+                        let value = convert_sqlite_value(&row, i);
+                        record.insert(column_name.to_string(), value);
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+
+                Ok(QueryResult {
+                    success: true,
+                    data,
+                    message: "Records inserted successfully".to_string(),
+                })
+            } else {
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({"affected_rows": "Insert executed successfully"})],
+                    message: "Insert executed successfully".to_string(),
+                })
+            }
+        }
+        "update" | "delete" => {
+            let result = sqlx::query(&query).execute(pool).await?;
+
             Ok(QueryResult {
                 success: true,
-                data: vec![serde_json::json!({"affected_rows": "Query executed successfully"})],
+                data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
                 message: "Query executed successfully".to_string(),
             })
         }
