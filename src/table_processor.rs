@@ -5,6 +5,14 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 
+// Estructura para representar cambios en el esquema
+#[derive(Debug)]
+struct SchemaChanges {
+    columns_to_add: Vec<(String, FieldProperties)>,
+    columns_to_remove: Vec<String>,
+    columns_to_modify: Vec<(String, FieldProperties)>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DMLAction {
     pub operation: String,
@@ -111,6 +119,11 @@ impl ColumnProcessor {
         // Extraer columnas
         let column = self.extract_columns(content)?;
 
+        // Validar que no exista una columna llamada 'uuid'
+        if column.contains_key("uuid") {
+            return Err("Error: No se puede definir una columna llamada 'uuid'. La columna UUID es generada automáticamente por el sistema.".to_string());
+        }
+
         Ok(ParsedSchema {
             database,
             table,
@@ -155,6 +168,12 @@ impl ColumnProcessor {
 
         for field in fields {
             let field_props = self.extract_field_properties(&field.content)?;
+
+            // Validar nombres de columnas reservados
+            if field.name.to_lowercase() == "uuid" {
+                return Err(format!("Error: No se puede definir una columna llamada '{}'. La columna UUID es generada automáticamente por el sistema.", field.name));
+            }
+
             column.insert(field.name, field_props);
         }
 
@@ -456,6 +475,79 @@ impl ColumnProcessor {
         }
 
         result
+    }
+
+    // Función para detectar si una columna puede ser eliminada de forma segura
+    fn can_remove_column_safely(&self, column_name: &str, field_props: &FieldProperties) -> Result<bool, String> {
+        // No se puede eliminar si es clave primaria
+        if field_props.primary == Some("true".to_string()) {
+            return Ok(false);
+        }
+
+        // No se puede eliminar si tiene foreign key (otras tablas la referencian)
+        // Esta validación se debería hacer consultando la base de datos real
+        // Por ahora, asumimos que si tiene foreign key no se puede eliminar
+        if field_props.foreign.is_some() {
+            return Ok(false);
+        }
+
+        // No se puede eliminar la columna uuid (es requerida por el sistema)
+        if column_name == "uuid" {
+            return Ok(false);
+        }
+
+        Ok(true)
+    }
+
+    // Función para detectar si una columna puede ser agregada de forma segura
+    fn can_add_column_safely(&self, field_props: &FieldProperties) -> Result<bool, String> {
+        // Solo se puede agregar si tiene un valor por defecto o es nullable
+        let has_default = field_props.default_value.is_some();
+        let is_nullable = match &field_props.nullable {
+            Some(nullable) => nullable == "true",
+            None => {
+                // Verificar en opciones si no está explícitamente definido
+                if let Some(options) = &field_props.options {
+                    !options.iter().any(|opt| opt.to_lowercase() == "not null")
+                } else {
+                    true // Por defecto es nullable
+                }
+            }
+        };
+
+        Ok(has_default || is_nullable)
+    }
+
+    // Función para comparar esquemas y detectar cambios
+    fn detect_schema_changes(
+        &self,
+        current_columns: &HashMap<String, FieldProperties>,
+        new_columns: &HashMap<String, FieldProperties>
+    ) -> SchemaChanges {
+        let mut changes = SchemaChanges {
+            columns_to_add: Vec::new(),
+            columns_to_remove: Vec::new(),
+            columns_to_modify: Vec::new(),
+        };
+
+        // Detectar columnas a agregar
+        for (name, props) in new_columns {
+            if !current_columns.contains_key(name) {
+                changes.columns_to_add.push((name.clone(), props.clone()));
+            }
+        }
+
+        // Detectar columnas a eliminar
+        for (name, _props) in current_columns {
+            if !new_columns.contains_key(name) {
+                changes.columns_to_remove.push(name.clone());
+            }
+        }
+
+        // Detectar columnas a modificar (por ahora, solo detectamos pero no implementamos)
+        // Esta funcionalidad se puede agregar en el futuro
+
+        changes
     }
 
     fn generate_refresh_queries_dml(

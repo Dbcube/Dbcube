@@ -105,6 +105,13 @@ impl QueryGenerator {
             "alter_table_drop_column" => {
                 self.generate_alter_table_drop_column(operation, database_type)
             }
+            "get_current_table_schema" => {
+                // Esta operación solo es informativa para el processor
+                Ok(String::new())
+            }
+            "alter_table_smart" => {
+                self.generate_alter_table_smart(operation, database_type)
+            }
             "insert" => self.generate_insert(operation, database_type),
             "delete" => self.generate_delete(operation, database_type),
             _ => {
@@ -162,6 +169,14 @@ impl QueryGenerator {
         let column_name = column.name.as_ref().ok_or_else(|| {
             anyhow::anyhow!("Column name is required for alter table add column operation")
         })?;
+
+        // Validar que no se intente agregar columna UUID
+        if column_name.to_lowercase() == "uuid" {
+            return Err(anyhow::anyhow!(
+                "Cannot add column '{}': UUID column is automatically managed by the system",
+                column_name
+            ));
+        }
 
         // Verificar si la columna ya existe en la tabla trackeada
         if let Some(existing_columns) = self.table_columns.get(&operation.target) {
@@ -356,6 +371,157 @@ impl QueryGenerator {
             Err(anyhow::anyhow!(
                 "No data provided for drop column operation"
             ))
+        }
+    }
+
+    fn generate_alter_table_smart(
+        &mut self,
+        operation: &DmlOperation,
+        database_type: &str,
+    ) -> Result<String> {
+        if let Some(data) = &operation.data {
+            let new_schema = data.get("new_schema")
+                .ok_or_else(|| anyhow::anyhow!("new_schema not provided for alter_table_smart"))?;
+
+            let validation_rules = data.get("validation_rules")
+                .ok_or_else(|| anyhow::anyhow!("validation_rules not provided for alter_table_smart"))?;
+
+            // Parse new schema
+            let table_data: TableData = serde_json::from_value(new_schema.clone())
+                .map_err(|e| anyhow::anyhow!("Failed to parse new schema: {}", e))?;
+
+            // Esta operación generará un comentario explicativo sobre lo que debería hacer
+            // En una implementación real, aquí se haría la comparación con el esquema actual
+            // y se generarían las operaciones ALTER TABLE necesarias
+
+            let mut result = Vec::new();
+            result.push(format!("-- ALTER TABLE SMART for table: {}", operation.target));
+            result.push("-- This operation would:".to_string());
+            result.push("-- 1. Compare current table schema with new schema".to_string());
+            result.push("-- 2. Generate ADD COLUMN for new columns (only if they have default values or are nullable)".to_string());
+            result.push("-- 3. Generate DROP COLUMN for removed columns (only if safe - no primary keys, foreign keys, or system columns)".to_string());
+            result.push("-- 4. Preserve existing data during schema changes".to_string());
+
+            // Mostrar reglas de validación
+            result.push(format!("-- Validation rules: {}", validation_rules));
+
+            // En la implementación real, aquí se generarían las queries ALTER TABLE reales
+            // Por ejemplo:
+            if let Some(cols) = self.get_columns_from_table_data(&table_data) {
+                for (column_key, column) in cols {
+                    let column_name = column.name.as_ref().unwrap_or(column_key);
+
+                    // Simular verificación de si la columna existe
+                    let column_exists = self.table_columns
+                        .get(&operation.target)
+                        .map(|cols| cols.contains(column_name))
+                        .unwrap_or(false);
+
+                    if !column_exists {
+                        // Validar que no se intente agregar columna UUID
+                        if column_name.to_lowercase() == "uuid" {
+                            result.push(format!("-- Cannot add column '{}': UUID column is automatically managed by the system", column_name));
+                            continue;
+                        }
+
+                        // Esta es una nueva columna - verificar si se puede agregar
+                        let has_default = column.default.is_some() && !column.default.as_ref().unwrap().is_null();
+                        let is_nullable = column.nullable.unwrap_or(true);
+
+                        if has_default || is_nullable {
+                            // Generar ADD COLUMN
+                            let col_def = self.build_column_definition_for_alter(column_name, column, database_type)?;
+                            result.push(format!("-- Safe to add: ALTER TABLE {} ADD COLUMN {};", operation.target, col_def));
+                        } else {
+                            result.push(format!("-- Cannot add column '{}': NOT NULL without default value", column_name));
+                        }
+                    }
+                }
+            }
+
+            Ok(result.join("\n"))
+        } else {
+            Err(anyhow::anyhow!("No data provided for alter_table_smart"))
+        }
+    }
+
+    fn build_column_definition_for_alter(
+        &self,
+        column_name: &str,
+        column: &ColumnDefinition,
+        database_type: &str,
+    ) -> Result<String> {
+        match database_type {
+            "sqlite" => {
+                let mut col_def = format!(
+                    "{} {}",
+                    column_name,
+                    self.map_type_to_sqlite(&column.column_type)
+                );
+
+                if let Some(nullable) = column.nullable {
+                    if !nullable {
+                        col_def.push_str(" NOT NULL");
+                    }
+                }
+
+                if let Some(default) = &column.default {
+                    if !default.is_null() {
+                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                    }
+                }
+
+                Ok(col_def)
+            }
+            "mysql" => {
+                let mut col_def = format!(
+                    "{} {}",
+                    column_name,
+                    self.map_type_to_mysql(&column.column_type, &column.length)
+                );
+
+                if let Some(nullable) = column.nullable {
+                    if !nullable {
+                        col_def.push_str(" NOT NULL");
+                    }
+                }
+
+                if let Some(auto_inc) = column.auto_increment {
+                    if auto_inc {
+                        col_def.push_str(" AUTO_INCREMENT");
+                    }
+                }
+
+                if let Some(default) = &column.default {
+                    if !default.is_null() {
+                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                    }
+                }
+
+                Ok(col_def)
+            }
+            "postgresql" => {
+                let mut col_def = format!(
+                    "{} {}",
+                    column_name,
+                    self.map_type_to_postgresql(&column.column_type, &column.length)
+                );
+
+                if let Some(nullable) = column.nullable {
+                    if !nullable {
+                        col_def.push_str(" NOT NULL");
+                    }
+                }
+
+                if let Some(default) = &column.default {
+                    if !default.is_null() {
+                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                    }
+                }
+
+                Ok(col_def)
+            }
+            _ => Err(anyhow::anyhow!("Unsupported database type for column definition: {}", database_type)),
         }
     }
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use uuid::Uuid;
 
 pub struct SeederProcessor {
     database_type: String,
@@ -207,7 +208,17 @@ impl SeederProcessor {
     ) -> Result<String> {
         match self.database_type.as_str() {
             "sqlite" | "mysql" | "postgresql" => {
-                let formatted_values: Vec<String> = values
+                // Preparar campos y valores con UUID automático
+                let mut final_fields = fields.to_vec();
+                let mut final_values = values.to_vec();
+
+                // Agregar UUID al inicio si no existe
+                if !final_fields.contains(&"uuid".to_string()) {
+                    final_fields.insert(0, "uuid".to_string());
+                    final_values.insert(0, Uuid::new_v4().to_string());
+                }
+
+                let formatted_values: Vec<String> = final_values
                     .iter()
                     .map(|v| self.format_value_for_sql(v))
                     .collect();
@@ -215,14 +226,24 @@ impl SeederProcessor {
                 Ok(format!(
                     "INSERT INTO {} ({}) VALUES ({});",
                     table,
-                    fields.join(", "),
+                    final_fields.join(", "),
                     formatted_values.join(", ")
                 ))
             }
             "mongodb" => {
+                // Preparar campos y valores con UUID automático para MongoDB
+                let mut final_fields = fields.to_vec();
+                let mut final_values = values.to_vec();
+
+                // Agregar UUID si no existe
+                if !final_fields.contains(&"uuid".to_string()) {
+                    final_fields.insert(0, "uuid".to_string());
+                    final_values.insert(0, Uuid::new_v4().to_string());
+                }
+
                 // Para MongoDB, crear un documento JSON
                 let mut document_fields = Vec::new();
-                for (field, value) in fields.iter().zip(values.iter()) {
+                for (field, value) in final_fields.iter().zip(final_values.iter()) {
                     document_fields.push(format!(
                         "\"{}\": \"{}\"",
                         field,
@@ -276,6 +297,12 @@ impl SeederProcessor {
 
         match self.database_type.as_str() {
             "sqlite" | "mysql" | "postgresql" => {
+                // Preparar campos con UUID si no existe
+                let mut final_fields = cube_data.fields.clone();
+                if !final_fields.contains(&"uuid".to_string()) {
+                    final_fields.insert(0, "uuid".to_string());
+                }
+
                 // Procesar en lotes
                 for chunk in cube_data.dataset.chunks(batch_size) {
                     let mut values_list = Vec::new();
@@ -289,8 +316,14 @@ impl SeederProcessor {
                             ));
                         }
 
+                        // Preparar valores con UUID si no existe
+                        let mut final_values = row.clone();
+                        if !cube_data.fields.contains(&"uuid".to_string()) {
+                            final_values.insert(0, Uuid::new_v4().to_string());
+                        }
+
                         let formatted_values: Vec<String> =
-                            row.iter().map(|v| self.format_value_for_sql(v)).collect();
+                            final_values.iter().map(|v| self.format_value_for_sql(v)).collect();
 
                         values_list.push(format!("({})", formatted_values.join(", ")));
                     }
@@ -298,7 +331,7 @@ impl SeederProcessor {
                     let batch_query = format!(
                         "INSERT INTO {} ({}) VALUES {};",
                         cube_data.table,
-                        cube_data.fields.join(", "),
+                        final_fields.join(", "),
                         values_list.join(", ")
                     );
 
@@ -306,6 +339,12 @@ impl SeederProcessor {
                 }
             }
             "mongodb" => {
+                // Preparar campos con UUID si no existe para MongoDB
+                let mut final_fields = cube_data.fields.clone();
+                if !final_fields.contains(&"uuid".to_string()) {
+                    final_fields.insert(0, "uuid".to_string());
+                }
+
                 // Para MongoDB, crear inserciones múltiples
                 for chunk in cube_data.dataset.chunks(batch_size) {
                     let mut documents = Vec::new();
@@ -319,8 +358,14 @@ impl SeederProcessor {
                             ));
                         }
 
+                        // Preparar valores con UUID si no existe
+                        let mut final_values = row.clone();
+                        if !cube_data.fields.contains(&"uuid".to_string()) {
+                            final_values.insert(0, Uuid::new_v4().to_string());
+                        }
+
                         let mut document_fields = Vec::new();
-                        for (field, value) in cube_data.fields.iter().zip(row.iter()) {
+                        for (field, value) in final_fields.iter().zip(final_values.iter()) {
                             document_fields.push(format!(
                                 "\"{}\": \"{}\"",
                                 field,
@@ -445,9 +490,10 @@ mod tests {
         let queries = seeder.execute_seeder(file_path.to_str().unwrap()).unwrap();
 
         assert_eq!(queries.len(), 1);
-        assert_eq!(
-            queries[0],
-            "INSERT INTO users (name, age) VALUES ('John', '25');"
-        );
+        // Verificar que la query contiene UUID, name y age
+        assert!(queries[0].contains("INSERT INTO users (uuid, name, age) VALUES"));
+        assert!(queries[0].contains("'John', '25'"));
+        // El UUID será generado automáticamente, así que solo verificamos que existe
+        assert!(queries[0].starts_with("INSERT INTO users (uuid, name, age) VALUES ('"));
     }
 }
