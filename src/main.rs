@@ -10,7 +10,8 @@ use std::time::Duration;
 use tokio::time::timeout;
 use std::sync::atomic::{AtomicU32, AtomicBool, AtomicU64, Ordering};
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use tokio::sync::Mutex;
+use std::sync::Mutex as StdMutex;
 use std::cell::RefCell;
 use sqlx::pool::PoolConnection;
 use std::time::{Instant, Duration as StdDuration};
@@ -19,6 +20,43 @@ use tokio::signal;
 
 use sqlx::{Pool, MySql, Postgres, Sqlite, Row, Column};
 use mongodb::{Client, Database};
+use lazy_static::lazy_static;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+// Almacén global de conexiones persistentes
+lazy_static! {
+    static ref PERSISTENT_CONNECTIONS: Arc<Mutex<HashMap<String, SmartDatabasePools>>> = Arc::new(Mutex::new(HashMap::new()));
+}
+
+// Funciones para manejar conexiones persistentes
+async fn store_persistent_connection(connection_id: String, pools: SmartDatabasePools) {
+    let mut connections = PERSISTENT_CONNECTIONS.lock().await;
+    connections.insert(connection_id, pools);
+    println!("🔗 Conexión persistente almacenada");
+}
+
+async fn get_persistent_connection(connection_id: &str) -> Option<SmartDatabasePools> {
+    let connections = PERSISTENT_CONNECTIONS.lock().await;
+    connections.get(connection_id).cloned()
+}
+
+async fn remove_persistent_connection(connection_id: &str) -> Option<SmartDatabasePools> {
+    let mut connections = PERSISTENT_CONNECTIONS.lock().await;
+    if let Some(pools) = connections.remove(connection_id) {
+        println!("🔒 Cerrando conexión persistente");
+        drop(connections); // Release the lock before awaiting
+        pools.close().await;
+        Some(pools)
+    } else {
+        None
+    }
+}
+
+async fn list_persistent_connections() -> Vec<String> {
+    let connections = PERSISTENT_CONNECTIONS.lock().await;
+    connections.keys().cloned().collect()
+}
 
 // Circuit Breaker para fail-fast
 #[derive(Debug)]
@@ -82,25 +120,19 @@ impl CircuitBreaker {
     }
 }
 
-// Pools separados por tipo de operación
+// Pool único por motor de base de datos
 #[derive(Clone)]
 pub enum SmartDatabasePools {
     MySql {
-        read_pool: Arc<Pool<MySql>>,
-        write_pool: Arc<Pool<MySql>>,
-        critical_pool: Arc<Pool<MySql>>,
+        pool: Arc<Pool<MySql>>,
         circuit_breaker: Arc<CircuitBreaker>,
     },
     Postgres {
-        read_pool: Arc<Pool<Postgres>>,
-        write_pool: Arc<Pool<Postgres>>,
-        critical_pool: Arc<Pool<Postgres>>,
+        pool: Arc<Pool<Postgres>>,
         circuit_breaker: Arc<CircuitBreaker>,
     },
     Sqlite {
-        read_pool: Arc<Pool<Sqlite>>,
-        write_pool: Arc<Pool<Sqlite>>,
-        critical_pool: Arc<Pool<Sqlite>>,
+        pool: Arc<Pool<Sqlite>>,
         circuit_breaker: Arc<CircuitBreaker>,
     },
     MongoDB {
@@ -131,41 +163,18 @@ impl SmartDatabasePools {
                     args.database
                 );
 
-                // Read pool - optimizado para SELECTs rápidos
-                let read_pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(30)  // Más conexiones para lecturas
-                    .min_connections(10)
-                    .acquire_timeout(Duration::from_secs(5))  // Timeout corto
+                // Pool único ultra-rápido
+                let pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
+                    .max_connections(1)     // Solo 1 conexión
+                    .min_connections(1)
+                    .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
                     .idle_timeout(Duration::from_secs(300))
-                    .test_before_acquire(false)  // Sin test para velocidad
+                    .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
-                    .with_context(|| "Failed to connect MySQL read pool")?);
-
-                // Write pool - para INSERT/UPDATE con transacciones ligeras
-                let write_pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(20)
-                    .min_connections(5)
-                    .acquire_timeout(Duration::from_secs(10))
-                    .idle_timeout(Duration::from_secs(600))
-                    .test_before_acquire(true)
-                    .connect(&database_url).await
-                    .with_context(|| "Failed to connect MySQL write pool")?);
-
-                // Critical pool - para DELETEs con máxima seguridad
-                let critical_pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(10)
-                    .min_connections(2)
-                    .acquire_timeout(Duration::from_secs(30))
-                    .idle_timeout(Duration::from_secs(1800))
-                    .max_lifetime(Duration::from_secs(3600))
-                    .test_before_acquire(true)
-                    .connect(&database_url).await
-                    .with_context(|| "Failed to connect MySQL critical pool")?);
+                    .with_context(|| "Failed to connect MySQL pool")?);
 
                 Ok(SmartDatabasePools::MySql {
-                    read_pool,
-                    write_pool,
-                    critical_pool,
+                    pool,
                     circuit_breaker,
                 })
             }
@@ -179,75 +188,36 @@ impl SmartDatabasePools {
                     args.database
                 );
 
-                let read_pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(30)
-                    .min_connections(10)
-                    .acquire_timeout(Duration::from_secs(5))
+                // Pool único ultra-rápido
+                let pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)     // Solo 1 conexión
+                    .min_connections(1)
+                    .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
                     .idle_timeout(Duration::from_secs(300))
-                    .test_before_acquire(false)
+                    .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
-                    .with_context(|| "Failed to connect PostgreSQL read pool")?);
-
-                let write_pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(20)
-                    .min_connections(5)
-                    .acquire_timeout(Duration::from_secs(10))
-                    .idle_timeout(Duration::from_secs(600))
-                    .test_before_acquire(true)
-                    .connect(&database_url).await
-                    .with_context(|| "Failed to connect PostgreSQL write pool")?);
-
-                let critical_pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(10)
-                    .min_connections(2)
-                    .acquire_timeout(Duration::from_secs(30))
-                    .idle_timeout(Duration::from_secs(1800))
-                    .max_lifetime(Duration::from_secs(3600))
-                    .test_before_acquire(true)
-                    .connect(&database_url).await
-                    .with_context(|| "Failed to connect PostgreSQL critical pool")?);
+                    .with_context(|| "Failed to connect PostgreSQL pool")?);
 
                 Ok(SmartDatabasePools::Postgres {
-                    read_pool,
-                    write_pool,
-                    critical_pool,
+                    pool,
                     circuit_breaker,
                 })
             }
             "sqlite" => {
                 let database_url = format!("sqlite:{}", args.database);
 
-                let read_pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
-                    .max_connections(15)
-                    .min_connections(3)
-                    .acquire_timeout(Duration::from_secs(5))
-                    .idle_timeout(Duration::from_secs(300))
-                    .test_before_acquire(false)
-                    .connect(&database_url).await
-                    .with_context(|| "Failed to connect SQLite read pool")?);
-
-                let write_pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
-                    .max_connections(8)
-                    .min_connections(2)
-                    .acquire_timeout(Duration::from_secs(10))
-                    .idle_timeout(Duration::from_secs(600))
-                    .test_before_acquire(true)
-                    .connect(&database_url).await
-                    .with_context(|| "Failed to connect SQLite write pool")?);
-
-                let critical_pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
-                    .max_connections(3)
+                // Pool único ultra-rápido
+                let pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
+                    .max_connections(1)     // Solo 1 conexión
                     .min_connections(1)
-                    .acquire_timeout(Duration::from_secs(30))
-                    .idle_timeout(Duration::from_secs(1800))
-                    .test_before_acquire(true)
+                    .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
+                    .idle_timeout(Duration::from_secs(300))
+                    .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
-                    .with_context(|| "Failed to connect SQLite critical pool")?);
+                    .with_context(|| "Failed to connect SQLite pool")?);
 
                 Ok(SmartDatabasePools::Sqlite {
-                    read_pool,
-                    write_pool,
-                    critical_pool,
+                    pool,
                     circuit_breaker,
                 })
             }
@@ -271,31 +241,16 @@ impl SmartDatabasePools {
         }
     }
 
-    // Smart Connection Borrowing - obtener el pool apropiado por tipo de operación
-    pub fn get_pool_for_operation(&self, op_type: OperationType) -> Result<Arc<dyn std::any::Any + Send + Sync>> {
-        match (self, op_type) {
-            (SmartDatabasePools::MySql { read_pool, write_pool, critical_pool, .. }, OperationType::Read) =>
-                Ok(read_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            (SmartDatabasePools::MySql { read_pool, write_pool, critical_pool, .. }, OperationType::Write) =>
-                Ok(write_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            (SmartDatabasePools::MySql { read_pool, write_pool, critical_pool, .. }, OperationType::Critical) =>
-                Ok(critical_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-
-            (SmartDatabasePools::Postgres { read_pool, write_pool, critical_pool, .. }, OperationType::Read) =>
-                Ok(read_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            (SmartDatabasePools::Postgres { read_pool, write_pool, critical_pool, .. }, OperationType::Write) =>
-                Ok(write_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            (SmartDatabasePools::Postgres { read_pool, write_pool, critical_pool, .. }, OperationType::Critical) =>
-                Ok(critical_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-
-            (SmartDatabasePools::Sqlite { read_pool, write_pool, critical_pool, .. }, OperationType::Read) =>
-                Ok(read_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            (SmartDatabasePools::Sqlite { read_pool, write_pool, critical_pool, .. }, OperationType::Write) =>
-                Ok(write_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            (SmartDatabasePools::Sqlite { read_pool, write_pool, critical_pool, .. }, OperationType::Critical) =>
-                Ok(critical_pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-
-            (SmartDatabasePools::MongoDB { database, .. }, _) =>
+    // Pool único - siempre devuelve el mismo pool independientemente del tipo de operación
+    pub fn get_pool_for_operation(&self, _op_type: OperationType) -> Result<Arc<dyn std::any::Any + Send + Sync>> {
+        match self {
+            SmartDatabasePools::MySql { pool, .. } =>
+                Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
+            SmartDatabasePools::Postgres { pool, .. } =>
+                Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
+            SmartDatabasePools::Sqlite { pool, .. } =>
+                Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
+            SmartDatabasePools::MongoDB { database, .. } =>
                 Ok(Arc::new(database.clone()) as Arc<dyn std::any::Any + Send + Sync>),
         }
     }
@@ -321,14 +276,14 @@ impl SmartDatabasePools {
 
         let check_result = timeout(Duration::from_secs(3), async {
             match self {
-                SmartDatabasePools::MySql { read_pool, .. } => {
-                    sqlx::query("SELECT 1").fetch_one(read_pool.as_ref()).await.map(|_| ())
+                SmartDatabasePools::MySql { pool, .. } => {
+                    sqlx::query("SELECT 1").fetch_one(pool.as_ref()).await.map(|_| ())
                 }
-                SmartDatabasePools::Postgres { read_pool, .. } => {
-                    sqlx::query("SELECT 1").fetch_one(read_pool.as_ref()).await.map(|_| ())
+                SmartDatabasePools::Postgres { pool, .. } => {
+                    sqlx::query("SELECT 1").fetch_one(pool.as_ref()).await.map(|_| ())
                 }
-                SmartDatabasePools::Sqlite { read_pool, .. } => {
-                    sqlx::query("SELECT 1").fetch_one(read_pool.as_ref()).await.map(|_| ())
+                SmartDatabasePools::Sqlite { pool, .. } => {
+                    sqlx::query("SELECT 1").fetch_one(pool.as_ref()).await.map(|_| ())
                 }
                 SmartDatabasePools::MongoDB { database, .. } => {
                     database.run_command(mongodb::bson::doc! {"ping": 1}).await
@@ -366,27 +321,21 @@ impl SmartDatabasePools {
     }
 
 
-    // Cerrar todas las conexiones de los pools
+    // Cerrar el pool único
     pub async fn close(&self) {
         match self {
-            SmartDatabasePools::MySql { read_pool, write_pool, critical_pool, .. } => {
-                read_pool.close().await;
-                write_pool.close().await;
-                critical_pool.close().await;
+            SmartDatabasePools::MySql { pool, .. } => {
+                pool.close().await;
             }
-            SmartDatabasePools::Postgres { read_pool, write_pool, critical_pool, .. } => {
-                read_pool.close().await;
-                write_pool.close().await;
-                critical_pool.close().await;
+            SmartDatabasePools::Postgres { pool, .. } => {
+                pool.close().await;
             }
-            SmartDatabasePools::Sqlite { read_pool, write_pool, critical_pool, .. } => {
-                read_pool.close().await;
-                write_pool.close().await;
-                critical_pool.close().await;
+            SmartDatabasePools::Sqlite { pool, .. } => {
+                pool.close().await;
             }
             SmartDatabasePools::MongoDB { .. } => {} // MongoDB client cierra automáticamente
         }
-        println!("🔒 All database connection pools closed");
+        println!("🔒 Database connection pool closed");
     }
 }
 
@@ -1129,8 +1078,8 @@ impl SecurePreparedCache {
 }
 
 // Cache global seguro
-static SECURE_PREPARED_CACHE: std::sync::LazyLock<Arc<Mutex<SecurePreparedCache>>> =
-    std::sync::LazyLock::new(|| Arc::new(Mutex::new(
+static SECURE_PREPARED_CACHE: std::sync::LazyLock<Arc<StdMutex<SecurePreparedCache>>> =
+    std::sync::LazyLock::new(|| Arc::new(StdMutex::new(
         SecurePreparedCache::new(MAX_PREPARED_CACHE_SIZE, PREPARED_CACHE_TTL_SECONDS)
     )));
 
@@ -1680,14 +1629,14 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
 // Función helper para INSERT individual (mantiene código estable)
 async fn execute_single_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Result<QueryResult> {
     match pools {
-        SmartDatabasePools::MySql { write_pool, .. } => {
-            execute_mysql_query(&mut dml.clone(), write_pool.as_ref()).await
+        SmartDatabasePools::MySql { pool, .. } => {
+            execute_mysql_query(&mut dml.clone(), pool.as_ref()).await
         }
-        SmartDatabasePools::Postgres { write_pool, .. } => {
-            execute_postgresql_query(&mut dml.clone(), write_pool.as_ref()).await
+        SmartDatabasePools::Postgres { pool, .. } => {
+            execute_postgresql_query(&mut dml.clone(), pool.as_ref()).await
         }
-        SmartDatabasePools::Sqlite { write_pool, .. } => {
-            execute_sqlite_query(&mut dml.clone(), write_pool.as_ref()).await
+        SmartDatabasePools::Sqlite { pool, .. } => {
+            execute_sqlite_query(&mut dml.clone(), pool.as_ref()).await
         }
         SmartDatabasePools::MongoDB { database, .. } => {
             execute_mongodb_query(dml, database).await
@@ -2051,29 +2000,14 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
     // 6. Ejecutar operación normal con smart pools
     let result = timeout(operation_timeout, async {
         match pools {
-            SmartDatabasePools::MySql { read_pool, write_pool, critical_pool, .. } => {
-                let pool = match operation_type {
-                    OperationType::Read => read_pool.as_ref(),
-                    OperationType::Write => write_pool.as_ref(),
-                    OperationType::Critical => critical_pool.as_ref(),
-                };
-                execute_mysql_query(&mut dml, pool).await
+            SmartDatabasePools::MySql { pool, .. } => {
+                execute_mysql_query(&mut dml, pool.as_ref()).await
             }
-            SmartDatabasePools::Postgres { read_pool, write_pool, critical_pool, .. } => {
-                let pool = match operation_type {
-                    OperationType::Read => read_pool.as_ref(),
-                    OperationType::Write => write_pool.as_ref(),
-                    OperationType::Critical => critical_pool.as_ref(),
-                };
-                execute_postgresql_query(&mut dml, pool).await
+            SmartDatabasePools::Postgres { pool, .. } => {
+                execute_postgresql_query(&mut dml, pool.as_ref()).await
             }
-            SmartDatabasePools::Sqlite { read_pool, write_pool, critical_pool, .. } => {
-                let pool = match operation_type {
-                    OperationType::Read => read_pool.as_ref(),
-                    OperationType::Write => write_pool.as_ref(),
-                    OperationType::Critical => critical_pool.as_ref(),
-                };
-                execute_sqlite_query(&mut dml, pool).await
+            SmartDatabasePools::Sqlite { pool, .. } => {
+                execute_sqlite_query(&mut dml, pool.as_ref()).await
             }
             SmartDatabasePools::MongoDB { database, .. } => {
                 execute_mongodb_query(&dml, database).await
@@ -2545,6 +2479,149 @@ fn kill_process_by_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+async fn find_available_port(start_port: u16) -> Result<u16> {
+    for port in (9900..=start_port).rev() {
+        if is_port_available(port).await {
+            return Ok(port);
+        }
+    }
+    Err(anyhow::anyhow!("No available ports found in range 9900-9944"))
+}
+
+async fn is_port_available(port: u16) -> bool {
+    match TcpListener::bind(format!("127.0.0.1:{}", port)).await {
+        Ok(listener) => {
+            // Si se puede bindear, el puerto está disponible
+            drop(listener);
+            true
+        }
+        Err(_) => false
+    }
+}
+
+async fn start_tcp_server(address: &str, connection_id: String) -> Result<()> {
+    let listener = TcpListener::bind(address).await?;
+    println!("🚀 TCP Server started successfully on {}", address);
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, addr)) => {
+                let conn_id = connection_id.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = handle_tcp_client(stream, conn_id).await {
+                        eprintln!("❌ Error handling client {}: {}", addr, e);
+                    }
+                });
+            }
+            Err(e) => {
+                eprintln!("❌ Failed to accept connection: {}", e);
+            }
+        }
+    }
+}
+
+async fn handle_tcp_client(mut stream: TcpStream, connection_id: String) -> Result<()> {
+    // Configurar socket para máxima velocidad
+    stream.set_nodelay(true)?; // Disable Nagle's algorithm
+
+    let mut buffer = vec![0; 1024 * 64]; // 64KB buffer for large queries
+
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) => break, // Connection closed
+            Ok(n) => {
+                let request = String::from_utf8_lossy(&buffer[..n]);
+
+                // Parse the TCP request (expecting JSON with action and dml)
+                // Handle multiple JSON requests in same buffer
+                let requests: Vec<&str> = request.split('\n').filter(|s| !s.trim().is_empty()).collect();
+
+                for req in requests {
+                    match serde_json::from_str::<serde_json::Value>(req.trim()) {
+                        Ok(parsed_request) => {
+                            let action = parsed_request["action"].as_str().unwrap_or("");
+
+                            match action {
+                                "execute" => {
+                                    if let Some(dml_json) = parsed_request["dml"].as_str() {
+                                        // Get persistent connection
+                                        if let Some(pools) = get_persistent_connection(&connection_id).await {
+                                        match execute_dml_query(dml_json, &pools).await {
+                                            Ok(result) => {
+                                                let response_data = if result.data.is_empty() {
+                                                    serde_json::json!([])
+                                                } else {
+                                                    serde_json::Value::Array(result.data)
+                                                };
+
+                                                let response = ProcessResponse::new(
+                                                    200,
+                                                    "Query executed successfully",
+                                                    Some(response_data)
+                                                );
+
+                                                // Optimización: escritura directa sin allocations
+                                                stream.write_all(b"PROCESS_RESPONSE:").await?;
+                                                let response_json = serde_json::to_string(&response)?;
+                                                stream.write_all(response_json.as_bytes()).await?;
+                                            }
+                                            Err(e) => {
+                                                let response = ProcessResponse::new(
+                                                    500,
+                                                    &format!("Query execution failed: {}", e),
+                                                    None
+                                                );
+                                                // Optimización: escritura directa sin allocations
+                                                stream.write_all(b"PROCESS_RESPONSE:").await?;
+                                                let response_json = serde_json::to_string(&response)?;
+                                                stream.write_all(response_json.as_bytes()).await?;
+                                            }
+                                        }
+                                    } else {
+                                        let response = ProcessResponse::new(
+                                            500,
+                                            "No persistent connection found",
+                                            None
+                                        );
+                                        // Optimización: escritura directa sin allocations
+                                        stream.write_all(b"PROCESS_RESPONSE:").await?;
+                                        let response_json = serde_json::to_string(&response)?;
+                                        stream.write_all(response_json.as_bytes()).await?;
+                                    }
+                                }
+                            }
+                                "disconnect" => {
+                                    remove_persistent_connection(&connection_id).await;
+                                    let response = ProcessResponse::new(200, "Disconnected successfully", None);
+                                    let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
+                                    stream.write_all(response_formatted.as_bytes()).await?;
+                                    return Ok(()); // Cerrar conexión completamente
+                                }
+                                _ => {
+                                    let response = ProcessResponse::new(400, "Unknown action", None);
+                                    let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
+                                    stream.write_all(response_formatted.as_bytes()).await?;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let response = ProcessResponse::new(400, &format!("Invalid JSON: {}", e), None);
+                            let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
+                            stream.write_all(response_formatted.as_bytes()).await?;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("❌ Failed to read from stream: {}", e);
+                break;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -2564,17 +2641,60 @@ async fn main() -> Result<()> {
 
     match args.action.as_str() {
         "connect" => {
-            println!("🔌 Connecting to database...");
-            run_daemon(args).await?;
+            println!("🔌 Creating persistent connection...");
+            let connection_id = format!("{}_{}_{}_{}",
+                args.id,
+                args.motor,
+                args.database,
+                args.host.as_deref().unwrap_or("localhost")
+            );
+
+            // Verificar si ya existe una conexión persistente
+            if get_persistent_connection(&connection_id).await.is_some() {
+                println!("✅ Conexión persistente ya existe para ID: {}", connection_id);
+                return Ok(());
+            }
+
+            // Crear nueva conexión persistente
+            let pools = SmartDatabasePools::connect(&args).await?;
+            store_persistent_connection(connection_id.clone(), pools).await;
+
+            println!("✅ Conexión persistente creada con ID: {}", connection_id);
+            println!("🚀 Listo para recibir consultas ultra-rápidas (<10ms)");
         }
 
         "disconnect" => {
-            println!("🔌 Disconnecting to database...");
-            kill_process_by_id(&args.id)?;
+            println!("🔌 Disconnecting persistent connection...");
+            let connection_id = format!("{}_{}_{}_{}",
+                args.id,
+                args.motor,
+                args.database,
+                args.host.as_deref().unwrap_or("localhost")
+            );
+
+            if let Some(_) = remove_persistent_connection(&connection_id).await {
+                println!("✅ Conexión persistente cerrada: {}", connection_id);
+            } else {
+                println!("⚠️  No se encontró conexión persistente con ID: {}", connection_id);
+            }
         }
         "execute" => {
             if let Some(dml_json) = &args.dml {
-                let pools = SmartDatabasePools::connect(&args).await?;
+                let connection_id = format!("{}_{}_{}_{}",
+                    args.id,
+                    args.motor,
+                    args.database,
+                    args.host.as_deref().unwrap_or("localhost")
+                );
+
+                // Buscar conexión persistente existente
+                let pools = if let Some(persistent_pools) = get_persistent_connection(&connection_id).await {
+                    println!("⚡ Usando conexión persistente (ultra-rápido)");
+                    persistent_pools
+                } else {
+                    println!("⚠️  No hay conexión persistente, creando nueva (lento)");
+                    SmartDatabasePools::connect(&args).await?
+                };
 
                 match execute_dml_query(dml_json, &pools).await {
                     Ok(result) => {
@@ -2603,9 +2723,47 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "server" => {
+            println!("🚀 Starting TCP server mode...");
+            let requested_port = args.port.unwrap_or(9944);
+
+            // Find available port
+            let available_port = find_available_port(requested_port).await?;
+            let address = format!("127.0.0.1:{}", available_port);
+
+            if available_port != requested_port {
+                println!("⚠️  Port {} was busy, using port {} instead", requested_port, available_port);
+            }
+
+            // Create persistent connection first
+            let connection_id = format!("{}_{}_{}_{}",
+                args.id,
+                args.motor,
+                args.database,
+                args.host.as_deref().unwrap_or("localhost")
+            );
+
+            let pools = SmartDatabasePools::connect(&args).await?;
+            store_persistent_connection(connection_id.clone(), pools.clone()).await;
+
+            println!("✅ Database connection established for server mode");
+            println!("🌐 TCP Server listening on {}", address);
+
+            start_tcp_server(&address, connection_id).await?;
+        }
         "list" => {
             println!("📋 Active DBCube processes:");
-            
+
+            // Mostrar conexiones persistentes primero
+            let persistent_conns = list_persistent_connections().await;
+            if !persistent_conns.is_empty() {
+                println!("🔗 Conexiones persistentes activas:");
+                for conn_id in persistent_conns {
+                    println!("   • {}", conn_id);
+                }
+                println!();
+            }
+
             // Limpiar procesos zombies primero
             cleanup_dead_processes()?;
             
