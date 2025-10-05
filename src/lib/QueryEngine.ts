@@ -50,7 +50,6 @@ class QueryEngine {
 
     private isPortAvailable(port: number): Promise<boolean> {
         return new Promise((resolve) => {
-            const net = require('net');
             const tester = net.createServer();
 
             tester.once('error', () => resolve(false));
