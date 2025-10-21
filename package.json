@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/core",
-  "version": "3.0.27",
+  "version": "3.0.38",
   "description": "",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -65,9 +65,9 @@
   },
   "devDependencies": {
     "@types/follow-redirects": "^1.14.4",
-    "@types/node": "^24.6.2",
+    "@types/node": "^24.9.1",
     "@types/unzipper": "^0.10.11",
-    "rollup": "^4.52.4",
+    "rollup": "^4.52.5",
     "tsup": "^8.5.0",
     "typescript": "^5.9.3"
   },
