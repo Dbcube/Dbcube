@@ -1184,7 +1184,7 @@ impl ConnectionReuse {
     async fn get_postgres_connection(pool: &Pool<Postgres>) -> Result<PoolConnection<Postgres>> {
         let reused = POSTGRES_CONN_CACHE.with(|cache| {
             let mut cache_ref = cache.borrow_mut();
-            if let Some(mut safe_conn) = cache_ref.take() {
+            if let Some(safe_conn) = cache_ref.take() {
                 if safe_conn.is_valid() {
                     return Some(safe_conn.connection);
                 }
@@ -1212,7 +1212,7 @@ impl ConnectionReuse {
     async fn get_sqlite_connection(pool: &Pool<Sqlite>) -> Result<PoolConnection<Sqlite>> {
         let reused = SQLITE_CONN_CACHE.with(|cache| {
             let mut cache_ref = cache.borrow_mut();
-            if let Some(mut safe_conn) = cache_ref.take() {
+            if let Some(safe_conn) = cache_ref.take() {
                 if safe_conn.is_valid() {
                     return Some(safe_conn.connection);
                 }
@@ -1432,7 +1432,7 @@ impl NativeQueryEngine {
     }
 
     // INSERT nativo con procesamiento masivo en memoria
-    async fn native_bulk_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Result<QueryResult> {
+    async fn native_bulk_insert(dml: &DMLQuery, _pools: &SmartDatabasePools) -> Result<QueryResult> {
         if let Some(serde_json::Value::Array(data_array)) = &dml.data {
             let total_records = data_array.len();
             let start_time = std::time::Instant::now();
@@ -1639,7 +1639,7 @@ async fn execute_single_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Re
             execute_sqlite_query(&mut dml.clone(), pool.as_ref()).await
         }
         SmartDatabasePools::MongoDB { database, .. } => {
-            execute_mongodb_query(dml, database).await
+            execute_mongodb_query(&mut dml.clone(), database).await
         }
     }
 }
@@ -2010,7 +2010,7 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
                 execute_sqlite_query(&mut dml, pool.as_ref()).await
             }
             SmartDatabasePools::MongoDB { database, .. } => {
-                execute_mongodb_query(&dml, database).await
+                execute_mongodb_query(&mut dml, database).await
             }
         }
     }).await;
@@ -2076,6 +2076,13 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
 }
 
 async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<QueryResult> {
+    // Extract and add UUIDs BEFORE generating the query
+    let uuids = if dml.query_type == "insert" {
+        extract_and_add_uuids_to_dml(dml)
+    } else {
+        Vec::new()
+    };
+
     let query = translate_dml_to_sql(dml, "mysql")?;
     println!("🔍 Generated MySQL query: {}", query);
 
@@ -2086,11 +2093,13 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
 
             let result = match dml.query_type.as_str() {
                 "insert" => {
-                    let _uuids = extract_and_add_uuids_to_dml(dml);
                     let result = sqlx::query(&query).execute(&mut *tx).await?;
                     Ok(QueryResult {
                         success: true,
-                        data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
+                        data: vec![serde_json::json!({
+                            "affected_rows": result.rows_affected(),
+                            "inserted_uuids": uuids
+                        })],
                         message: "Insert executed successfully".to_string(),
                     })
                 }
@@ -2146,6 +2155,13 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
 }
 
 async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> Result<QueryResult> {
+    // Extract and add UUIDs BEFORE generating the query
+    let uuids = if dml.query_type == "insert" {
+        extract_and_add_uuids_to_dml(dml)
+    } else {
+        Vec::new()
+    };
+
     let query = translate_dml_to_sql(dml, "postgresql")?;
 
     match dml.query_type.as_str() {
@@ -2170,6 +2186,18 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
                 message: "Query executed successfully".to_string(),
             })
         }
+        "insert" => {
+            println!("🔍 Generated PostgreSQL query: {}", query);
+            let result = sqlx::query(&query).execute(pool).await?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({
+                    "affected_rows": result.rows_affected(),
+                    "inserted_uuids": uuids
+                })],
+                message: "Insert executed successfully".to_string(),
+            })
+        }
         _ => {
             println!("🔍 Generated PostgreSQL query: {}", query);
             let result = sqlx::query(&query).execute(pool).await?;
@@ -2183,6 +2211,13 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
 }
 
 async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result<QueryResult> {
+    // Extract and add UUIDs BEFORE generating the query
+    let uuids = if dml.query_type == "insert" {
+        extract_and_add_uuids_to_dml(dml)
+    } else {
+        Vec::new()
+    };
+
     let query = translate_dml_to_sql(dml, "sqlite")?;
     println!("🔍 Generated SQLite query: {}", query);
 
@@ -2207,6 +2242,17 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
                 message: "Query executed successfully".to_string(),
             })
         }
+        "insert" => {
+            let result = sqlx::query(&query).execute(pool).await?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({
+                    "affected_rows": result.rows_affected(),
+                    "inserted_uuids": uuids
+                })],
+                message: "Insert executed successfully".to_string(),
+            })
+        }
         _ => {
             let result = sqlx::query(&query).execute(pool).await?;
             Ok(QueryResult {
@@ -2218,7 +2264,7 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
     }
 }
 
-async fn execute_mongodb_query(dml: &DMLQuery, db: &Database) -> Result<QueryResult> {
+async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<QueryResult> {
     let collection = db.collection::<mongodb::bson::Document>(&dml.table);
     
     match dml.query_type.as_str() {
@@ -2228,10 +2274,34 @@ async fn execute_mongodb_query(dml: &DMLQuery, db: &Database) -> Result<QueryRes
             } else {
                 serde_json::json!({})
             };
-            
+
             let filter_doc: mongodb::bson::Document = serde_json::from_str(&filter.to_string())?;
-            let mut cursor = collection.find(filter_doc).await?;
-            
+
+            // Build find options with limit, skip, and sort
+            let mut find_options = mongodb::options::FindOptions::default();
+
+            // Apply limit
+            if let Some(limit) = dml.limit {
+                find_options.limit = Some(limit as i64);
+            }
+
+            // Apply offset (skip)
+            if let Some(offset) = dml.offset {
+                find_options.skip = Some(offset as u64);
+            }
+
+            // Apply orderBy (sort)
+            if !dml.order_by.is_empty() {
+                let mut sort_doc = mongodb::bson::Document::new();
+                for order in &dml.order_by {
+                    let direction = if order.direction.to_uppercase() == "DESC" { -1 } else { 1 };
+                    sort_doc.insert(order.column.clone(), direction);
+                }
+                find_options.sort = Some(sort_doc);
+            }
+
+            let mut cursor = collection.find(filter_doc).with_options(find_options).await?;
+
             let mut data = Vec::new();
             while cursor.advance().await? {
                 let doc = cursor.current();
@@ -2241,14 +2311,207 @@ async fn execute_mongodb_query(dml: &DMLQuery, db: &Database) -> Result<QueryRes
                         .map_err(|e| anyhow::anyhow!("Failed to parse JSON: {}", e)))?;
                 data.push(json_value);
             }
-            
+
+            // Apply distinct if needed (MongoDB distinct requires aggregation pipeline)
+            if dml.distinct && !dml.columns.is_empty() && dml.columns[0] != "*" {
+                // For distinct, we need to use aggregation pipeline
+                // This is a simplified version - in production you'd want to use $group
+                let mut unique_data: Vec<serde_json::Value> = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+
+                for item in data {
+                    if let serde_json::Value::Object(obj) = &item {
+                        let key = dml.columns.iter()
+                            .filter_map(|col| obj.get(col).map(|v| v.to_string()))
+                            .collect::<Vec<_>>()
+                            .join("|");
+
+                        if seen.insert(key) {
+                            unique_data.push(item);
+                        }
+                    }
+                }
+
+                return Ok(QueryResult {
+                    success: true,
+                    data: unique_data,
+                    message: "Query executed successfully".to_string(),
+                });
+            }
+
             Ok(QueryResult {
                 success: true,
                 data,
                 message: "Query executed successfully".to_string(),
             })
         }
-        _ => Err(anyhow::anyhow!("MongoDB operations not fully implemented")),
+        "insert" => {
+            // Generate and add UUIDs to the data (modifies dml in place)
+            let uuids = extract_and_add_uuids_to_dml(dml);
+
+            if let Some(serde_json::Value::Array(data_array)) = &dml.data {
+                // Convert to BSON documents
+                let mut documents = Vec::new();
+                for item in data_array {
+                    let doc_str = serde_json::to_string(item)?;
+                    let doc: mongodb::bson::Document = serde_json::from_str(&doc_str)?;
+                    documents.push(doc);
+                }
+
+                let _result = collection.insert_many(documents).await?;
+
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({
+                        "affected_rows": uuids.len(),
+                        "inserted_uuids": uuids
+                    })],
+                    message: "Insert executed successfully".to_string(),
+                })
+            } else {
+                Err(anyhow::anyhow!("No data provided for insert"))
+            }
+        }
+        "update" => {
+            if let Some(data) = &dml.data {
+                let filter = if !dml.where_conditions.is_empty() {
+                    build_mongodb_filter(&dml.where_conditions)?
+                } else {
+                    serde_json::json!({})
+                };
+
+                let filter_doc: mongodb::bson::Document = serde_json::from_str(&filter.to_string())?;
+                let update_str = serde_json::to_string(&serde_json::json!({"$set": data}))?;
+                let update_doc: mongodb::bson::Document = serde_json::from_str(&update_str)?;
+
+                let result = collection.update_many(filter_doc, update_doc).await?;
+
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({"affected_rows": result.modified_count})],
+                    message: "Update executed successfully".to_string(),
+                })
+            } else {
+                Err(anyhow::anyhow!("No data provided for update"))
+            }
+        }
+        "delete" => {
+            let filter = if !dml.where_conditions.is_empty() {
+                build_mongodb_filter(&dml.where_conditions)?
+            } else {
+                serde_json::json!({})
+            };
+
+            let filter_doc: mongodb::bson::Document = serde_json::from_str(&filter.to_string())?;
+            let result = collection.delete_many(filter_doc).await?;
+
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({"affected_rows": result.deleted_count})],
+                message: "Delete executed successfully".to_string(),
+            })
+        }
+        _ => {
+            // Check if it's an aggregation operation
+            if let Some(ref aggregation) = dml.aggregation {
+                let filter = if !dml.where_conditions.is_empty() {
+                    build_mongodb_filter(&dml.where_conditions)?
+                } else {
+                    serde_json::json!({})
+                };
+
+                let filter_doc: mongodb::bson::Document = serde_json::from_str(&filter.to_string())?;
+
+                match aggregation.agg_type.to_uppercase().as_str() {
+                    "COUNT" => {
+                        let count = collection.count_documents(filter_doc).await?;
+                        Ok(QueryResult {
+                            success: true,
+                            data: vec![serde_json::json!({"count": count})],
+                            message: "Count executed successfully".to_string(),
+                        })
+                    }
+                    "SUM" | "AVG" | "MAX" | "MIN" => {
+                        // Build aggregation pipeline
+                        let mut pipeline = Vec::new();
+
+                        // Match stage (WHERE conditions)
+                        if !dml.where_conditions.is_empty() {
+                            pipeline.push(mongodb::bson::doc! {
+                                "$match": filter_doc.clone()
+                            });
+                        }
+
+                        // Group stage for aggregation
+                        let group_stage = match aggregation.agg_type.to_uppercase().as_str() {
+                            "SUM" => mongodb::bson::doc! {
+                                "$group": {
+                                    "_id": mongodb::bson::Bson::Null,
+                                    "result": { "$sum": format!("${}", aggregation.column) }
+                                }
+                            },
+                            "AVG" => mongodb::bson::doc! {
+                                "$group": {
+                                    "_id": mongodb::bson::Bson::Null,
+                                    "result": { "$avg": format!("${}", aggregation.column) }
+                                }
+                            },
+                            "MAX" => mongodb::bson::doc! {
+                                "$group": {
+                                    "_id": mongodb::bson::Bson::Null,
+                                    "result": { "$max": format!("${}", aggregation.column) }
+                                }
+                            },
+                            "MIN" => mongodb::bson::doc! {
+                                "$group": {
+                                    "_id": mongodb::bson::Bson::Null,
+                                    "result": { "$min": format!("${}", aggregation.column) }
+                                }
+                            },
+                            _ => return Err(anyhow::anyhow!("Unsupported aggregation type: {}", aggregation.agg_type)),
+                        };
+
+                        pipeline.push(group_stage);
+
+                        let mut cursor = collection.aggregate(pipeline).await?;
+
+                        if cursor.advance().await? {
+                            let doc = cursor.current();
+                            if let Ok(Some(result_value)) = doc.get("result") {
+                                let value = match result_value {
+                                    mongodb::bson::RawBsonRef::Int32(v) => serde_json::json!(v),
+                                    mongodb::bson::RawBsonRef::Int64(v) => serde_json::json!(v),
+                                    mongodb::bson::RawBsonRef::Double(v) => serde_json::json!(v),
+                                    _ => serde_json::json!(0),
+                                };
+
+                                let result_key = aggregation.agg_type.to_lowercase();
+                                Ok(QueryResult {
+                                    success: true,
+                                    data: vec![serde_json::json!({result_key: value})],
+                                    message: format!("{} executed successfully", aggregation.agg_type),
+                                })
+                            } else {
+                                Ok(QueryResult {
+                                    success: true,
+                                    data: vec![serde_json::json!({aggregation.agg_type.to_lowercase(): 0})],
+                                    message: format!("{} executed successfully", aggregation.agg_type),
+                                })
+                            }
+                        } else {
+                            Ok(QueryResult {
+                                success: true,
+                                data: vec![serde_json::json!({aggregation.agg_type.to_lowercase(): 0})],
+                                message: format!("{} executed successfully", aggregation.agg_type),
+                            })
+                        }
+                    }
+                    _ => Err(anyhow::anyhow!("Unsupported aggregation type: {}", aggregation.agg_type)),
+                }
+            } else {
+                Err(anyhow::anyhow!("Unsupported MongoDB operation: {}", dml.query_type))
+            }
+        }
     }
 }
 
