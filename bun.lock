@@ -4,8 +4,8 @@
     "": {
       "name": "dbcube",
       "dependencies": {
-        "@dbcube/core": "^3.0.38",
-        "@dbcube/query-builder": "^3.0.36",
+        "@dbcube/core": "^3.2.1",
+        "@dbcube/query-builder": "^3.2.1",
       },
       "devDependencies": {
         "@types/node": "^24.9.1",
@@ -19,9 +19,9 @@
     },
   },
   "packages": {
-    "@dbcube/core": ["@dbcube/core@3.0.38", "", { "dependencies": { "chalk": "^5.6.2", "deasync": "^0.1.30", "follow-redirects": "^1.15.11", "ora": "^9.0.0", "unzipper": "^0.12.3" }, "bin": { "dbcube-core": "dist/bin.cjs" } }, "sha512-xAsTVMXCx3jq84zOfxsjCl8VKaL6p5rNKmPpXPs1p+G4Hxz9DjIxVgwNCmc4wKAvgiH3oBz5o7pdCfRlX+xxvA=="],
+    "@dbcube/core": ["@dbcube/core@3.2.1", "", { "dependencies": { "chalk": "^5.6.2", "deasync": "^0.1.30", "follow-redirects": "^1.15.11", "ora": "^9.0.0", "unzipper": "^0.12.3" }, "bin": { "dbcube-core": "dist/bin.cjs" } }, "sha512-oazJgD2+8iBEkd1NxhnMLR8RO86JjlJuxoeAGxjnXCKCTTtew4KgDhysrg1gIMdOzlSyNmducCKvFD8uYLxvxw=="],
 
-    "@dbcube/query-builder": ["@dbcube/query-builder@3.0.36", "", { "dependencies": { "@dbcube/core": "^3.0.38" } }, "sha512-1oJM9HVUZTRWXbnW2zguat7PiiQlAIHKdDY7a56xsU0530QBNI35wSW9CsBZl5NWnEEJLtEKlhEICDNnXLBAtA=="],
+    "@dbcube/query-builder": ["@dbcube/query-builder@3.2.1", "", { "dependencies": { "@dbcube/core": "^3.2.1" } }, "sha512-V7aqBaA+QMyxNP89FsCA5fnIT4A06RSptX9wUbxY14ZnGWS8Jdhsi7qPa72eOkgIQsZ37E87vZgaPeY4KphkHw=="],
 
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.25.9", "", { "os": "aix", "cpu": "ppc64" }, "sha512-OaGtL73Jck6pBKjNIe24BnFE6agGl+6KxDtTfHhy1HmhthfKouEcOhqpSL64K4/0WCtbKFLOdzD/44cJ4k9opA=="],
 
