@@ -402,10 +402,10 @@ async fn main() -> Result<()> {
         "execute" => {
             let dml_json = args.dml.as_ref().unwrap();
             let mode = args.mode.as_ref().unwrap();
-            
+
             println!("🔄 Executing DML queries...");
             println!("📋 Mode: {}", mode);
-            
+
             // Parsear el JSON del DML
             let execute_dml: ExecuteDML = match serde_json::from_str(dml_json) {
                 Ok(dml) => dml,
@@ -419,11 +419,49 @@ async fn main() -> Result<()> {
                     return Err(anyhow::anyhow!("Failed to parse DML JSON: {}", e));
                 }
             };
-            
+
             let db_manager = DatabaseManager::new();
-            
-            // Filtrar queries regular si el modo es 'create' - excluir DROP TABLE
-            let filtered_regular_queries = if mode == "create" {
+
+            // Si el modo es 'refresh', eliminar y recrear la base de datos completa
+            if mode == "refresh" {
+                println!("\n🗑️  Mode is 'refresh' - dropping and recreating entire database...");
+
+                // Paso 1: Eliminar la base de datos completa (archivo SQLite o DROP DATABASE)
+                match db_manager.drop_database(&args).await {
+                    Ok(()) => {
+                        println!("✅ Database dropped successfully");
+                    }
+                    Err(e) => {
+                        let response = ProcessResponse::new(
+                            500,
+                            &format!("[error] Failed to drop database: {}", e),
+                            None
+                        );
+                        response.print();
+                        return Err(anyhow::anyhow!("Failed to drop database: {}", e));
+                    }
+                }
+
+                // Paso 2: Recrear la base de datos
+                match db_manager.create_database_if_not_exists(&args).await {
+                    Ok(()) => {
+                        println!("✅ Database recreated successfully");
+                    }
+                    Err(e) => {
+                        let response = ProcessResponse::new(
+                            500,
+                            &format!("[error] Failed to recreate database: {}", e),
+                            None
+                        );
+                        response.print();
+                        return Err(anyhow::anyhow!("Failed to recreate database: {}", e));
+                    }
+                }
+            }
+
+            // Filtrar queries según el modo
+            let filtered_regular_queries = if mode == "create" || mode == "refresh" {
+                // Modo create o refresh: excluir DROP TABLE (refresh ya eliminó la base de datos completa)
                 execute_dml.regular_queries.into_iter()
                     .filter(|query| !query.trim().to_uppercase().starts_with("DROP TABLE"))
                     .collect::<Vec<_>>()
@@ -485,7 +523,8 @@ async fn main() -> Result<()> {
                     "config_queries_count": execute_dml.config_queries.len(),
                     "regular_queries_count": filtered_regular_queries.len(),
                     "mode": mode,
-                    "database_type": args.motor
+                    "database_type": args.motor,
+                    "database_dropped_and_recreated": mode == "refresh"
                 }))
             );
             response.print();
