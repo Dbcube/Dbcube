@@ -168,7 +168,6 @@ impl SmartDatabasePools {
                     .max_connections(1)     // Solo 1 conexión
                     .min_connections(1)
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
-                    .idle_timeout(Duration::from_secs(300))
                     .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect MySQL pool")?);
@@ -193,7 +192,6 @@ impl SmartDatabasePools {
                     .max_connections(1)     // Solo 1 conexión
                     .min_connections(1)
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
-                    .idle_timeout(Duration::from_secs(300))
                     .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect PostgreSQL pool")?);
@@ -211,7 +209,6 @@ impl SmartDatabasePools {
                     .max_connections(1)     // Solo 1 conexión
                     .min_connections(1)
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
-                    .idle_timeout(Duration::from_secs(300))
                     .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect SQLite pool")?);
@@ -341,7 +338,7 @@ impl SmartDatabasePools {
 
 #[derive(Parser, Debug)]
 #[command(name = "query-engine")]
-#[command(about = "DBCube Query Engine - Handles database connections and queries")]
+#[command(about = "Dbcube Query Engine - Handles database connections and queries")]
 pub struct Args {
     #[arg(long)]
     action: String,
@@ -2891,7 +2888,7 @@ async fn main() -> Result<()> {
     
     // Validar argumentos basados en el tipo de base de datos
     args.validate()?;
-    println!("🚀 DBCube Query Engine starting...");
+    println!("🚀 Dbcube Query Engine starting...");
     println!("🏷️  Process ID: {}", args.id);
     println!("🗄️  Database name: {}", args.database);
     println!("🔧 Database type: {}", args.motor);
@@ -3015,7 +3012,7 @@ async fn main() -> Result<()> {
             start_tcp_server(&address, connection_id).await?;
         }
         "list" => {
-            println!("📋 Active DBCube processes:");
+            println!("📋 Active Dbcube processes:");
 
             // Mostrar conexiones persistentes primero
             let persistent_conns = list_persistent_connections().await;
