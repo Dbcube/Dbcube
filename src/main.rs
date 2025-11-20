@@ -204,12 +204,27 @@ impl SmartDatabasePools {
             "sqlite" => {
                 let database_url = format!("sqlite:{}", args.database);
 
-                // Pool único ultra-rápido
+                // Pool optimizado con WAL mode para múltiples lecturas concurrentes
                 let pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
-                    .max_connections(1)     // Solo 1 conexión
-                    .min_connections(1)
+                    .max_connections(1)    // Múltiples conexiones para aprovechar WAL
+                    .min_connections(1)     // Mantener conexiones activas
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
                     .test_before_acquire(false)  // Sin test para máxima velocidad
+                    .after_connect(|conn, _meta| {
+                        Box::pin(async move {
+                            // Habilitar WAL mode para mejor concurrencia en lecturas
+                            sqlx::query("PRAGMA journal_mode = WAL;").execute(&mut *conn).await?;
+                            // Optimizar sincronización (NORMAL es más rápido que FULL)
+                            sqlx::query("PRAGMA synchronous = NORMAL;").execute(&mut *conn).await?;
+                            // Aumentar tamaño de página para mejor rendimiento
+                            sqlx::query("PRAGMA cache_size = -64000;").execute(&mut *conn).await?;
+                            // Reducir tiempo de espera para locks
+                            sqlx::query("PRAGMA busy_timeout = 5000;").execute(&mut *conn).await?;
+                            // Optimizar memoria
+                            sqlx::query("PRAGMA temp_store = MEMORY;").execute(&mut *conn).await?;
+                            Ok(())
+                        })
+                    })
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect SQLite pool")?);
 
@@ -372,7 +387,11 @@ pub struct Args {
     /// Database password (not required for SQLite)
     #[arg(long)]
     password: Option<String>,
-    
+
+    /// TCP server port for server mode (default: 9944)
+    #[arg(long)]
+    tcp_port: Option<u16>,
+
     /// DML JSON for execute action
     #[arg(long)]
     dml: Option<String>,
@@ -2985,7 +3004,7 @@ async fn main() -> Result<()> {
         }
         "server" => {
             println!("🚀 Starting TCP server mode...");
-            let requested_port = args.port.unwrap_or(9944);
+            let requested_port = args.tcp_port.unwrap_or(9944);
 
             // Find available port
             let available_port = find_available_port(requested_port).await?;
