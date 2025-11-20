@@ -247,22 +247,26 @@ impl QueryGenerator {
                     self.map_type_to_mysql(&column.column_type, &column.length)
                 );
 
+                // En MySQL, AUTO_INCREMENT requiere que la columna sea NOT NULL
+                let is_auto_increment = column.auto_increment.unwrap_or(false);
+
                 if let Some(nullable) = column.nullable {
-                    if !nullable {
+                    if !nullable || is_auto_increment {
                         col_def.push_str(" NOT NULL");
                     }
+                } else if is_auto_increment {
+                    col_def.push_str(" NOT NULL");
                 }
 
-                if let Some(auto_inc) = column.auto_increment {
-                    if auto_inc {
-                        col_def.push_str(" AUTO_INCREMENT");
-                    }
-                }
-
+                // PRIMARY KEY debe ir antes de AUTO_INCREMENT en MySQL
                 if let Some(primary) = column.primary {
                     if primary {
                         col_def.push_str(" PRIMARY KEY");
                     }
+                }
+
+                if is_auto_increment {
+                    col_def.push_str(" AUTO_INCREMENT");
                 }
 
                 if let Some(default) = &column.default {
@@ -527,9 +531,22 @@ impl QueryGenerator {
 
     fn format_default_value(&self, value: &serde_json::Value) -> String {
         match value {
-            serde_json::Value::String(s) => format!("'{}'", s.replace("'", "''")),
+            serde_json::Value::String(s) => {
+                // Funciones SQL especiales que no deben entrecomillarse
+                let s_upper = s.to_uppercase();
+                match s_upper.as_str() {
+                    "CURRENT_TIMESTAMP" | "NOW()" | "CURRENT_DATE" | "CURRENT_TIME"
+                    | "NULL" | "TRUE" | "FALSE" => s_upper,
+                    _ => format!("'{}'", s.replace("'", "''"))
+                }
+            },
             serde_json::Value::Number(n) => n.to_string(),
-            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Bool(b) => {
+                // Convertir booleanos a formato SQL apropiado
+                // MySQL/SQLite: 0 o 1 para TINYINT/INTEGER
+                // PostgreSQL soporta TRUE/FALSE directamente
+                if *b { "1" } else { "0" }.to_string()
+            },
             serde_json::Value::Null => "NULL".to_string(),
             _ => format!("'{}'", value.to_string().replace("'", "''")),
         }
@@ -717,11 +734,13 @@ impl QueryGenerator {
         table_data: &TableData,
     ) -> Result<String> {
         let columns = self.build_mysql_columns(table_data)?;
-        Ok(format!(
+        let query = format!(
             "CREATE TABLE IF NOT EXISTS {} ({});",
             table_name,
             columns.join(", ")
-        ))
+        );
+        eprintln!("DEBUG MySQL CREATE TABLE query: {}", query);
+        Ok(query)
     }
 
     fn build_mysql_columns(&self, table_data: &TableData) -> Result<Vec<String>> {
@@ -738,22 +757,26 @@ impl QueryGenerator {
                     self.map_type_to_mysql(&column.column_type, &column.length)
                 );
 
+                // En MySQL, AUTO_INCREMENT requiere que la columna sea NOT NULL
+                let is_auto_increment = column.auto_increment.unwrap_or(false);
+
                 if let Some(nullable) = column.nullable {
-                    if !nullable {
+                    if !nullable || is_auto_increment {
                         col_def.push_str(" NOT NULL");
                     }
+                } else if is_auto_increment {
+                    col_def.push_str(" NOT NULL");
                 }
 
-                if let Some(auto_inc) = column.auto_increment {
-                    if auto_inc {
-                        col_def.push_str(" AUTO_INCREMENT");
-                    }
-                }
-
+                // PRIMARY KEY debe ir antes de AUTO_INCREMENT en MySQL
                 if let Some(primary) = column.primary {
                     if primary {
                         col_def.push_str(" PRIMARY KEY");
                     }
+                }
+
+                if is_auto_increment {
+                    col_def.push_str(" AUTO_INCREMENT");
                 }
 
                 if let Some(default) = &column.default {
@@ -763,6 +786,7 @@ impl QueryGenerator {
                     }
                 }
 
+                eprintln!("DEBUG MySQL column definition: {}", col_def);
                 columns.push(col_def);
             }
         }
@@ -900,9 +924,20 @@ impl QueryGenerator {
 
     fn format_value_for_sql(&self, value: &serde_json::Value) -> String {
         match value {
-            serde_json::Value::String(s) => format!("'{}'", s.replace("'", "''")),
+            serde_json::Value::String(s) => {
+                // Funciones SQL especiales que no deben entrecomillarse
+                let s_upper = s.to_uppercase();
+                match s_upper.as_str() {
+                    "CURRENT_TIMESTAMP" | "NOW()" | "CURRENT_DATE" | "CURRENT_TIME"
+                    | "NULL" | "TRUE" | "FALSE" => s_upper,
+                    _ => format!("'{}'", s.replace("'", "''"))
+                }
+            },
             serde_json::Value::Number(n) => n.to_string(),
-            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Bool(b) => {
+                // Convertir booleanos a formato SQL apropiado
+                if *b { "1" } else { "0" }.to_string()
+            },
             serde_json::Value::Null => "NULL".to_string(),
             _ => format!("'{}'", value.to_string().replace("'", "''")),
         }
@@ -955,46 +990,88 @@ impl QueryGenerator {
 
     fn map_type_to_sqlite(&self, column_type: &str) -> &str {
         match column_type.to_uppercase().as_str() {
-            "INTEGER" => "INTEGER",
-            "TEXT" => "TEXT",
-            "REAL" => "REAL",
+            "INT" | "INTEGER" | "BIGINT" => "INTEGER",
+            "TEXT" | "VARCHAR" | "STRING" => "TEXT",
+            "REAL" | "FLOAT" | "DOUBLE" | "DECIMAL" => "REAL",
             "BLOB" => "BLOB",
-            "BOOLEAN" => "INTEGER",
+            "BOOLEAN" | "BOOL" => "INTEGER",
             _ => "TEXT",
         }
     }
 
     fn map_type_to_mysql(&self, column_type: &str, length: &Option<String>) -> String {
-        match column_type.to_uppercase().as_str() {
+        let type_upper = column_type.to_uppercase();
+
+        // Si el tipo ya está en formato MySQL nativo, devolverlo tal cual
+        // Esto evita re-mapear tipos ya procesados por table_processor
+        if type_upper.starts_with("VARCHAR(") ||
+           type_upper.starts_with("DECIMAL(") ||
+           type_upper.starts_with("TINYINT(") ||
+           type_upper == "INT" ||
+           type_upper == "BIGINT" ||
+           type_upper == "TEXT" ||
+           type_upper == "FLOAT" ||
+           type_upper == "DOUBLE" ||
+           type_upper == "BLOB" ||
+           type_upper == "DATE" ||
+           type_upper == "DATETIME" ||
+           type_upper == "TIMESTAMP" ||
+           type_upper == "JSON" {
+            return column_type.to_string();
+        }
+
+        // Si no está mapeado, aplicar mapeo
+        match type_upper.as_str() {
             "INTEGER" => "INT".to_string(),
-            "TEXT" => {
+            "STRING" => {
                 if let Some(len) = length {
                     format!("VARCHAR({})", len)
                 } else {
-                    "TEXT".to_string()
+                    "VARCHAR(255)".to_string()
                 }
             }
-            "REAL" => "DOUBLE".to_string(),
-            "BLOB" => "BLOB".to_string(),
-            "BOOLEAN" => "BOOLEAN".to_string(),
-            _ => "TEXT".to_string(),
+            "REAL" => "FLOAT".to_string(),
+            "BOOLEAN" | "BOOL" => "TINYINT(1)".to_string(),
+            _ => column_type.to_string(), // Mantener tipo original si no se reconoce
         }
     }
 
     fn map_type_to_postgresql(&self, column_type: &str, length: &Option<String>) -> String {
-        match column_type.to_uppercase().as_str() {
-            "INTEGER" => "INTEGER".to_string(),
-            "TEXT" => {
+        let type_upper = column_type.to_uppercase();
+
+        // Si el tipo ya está en formato PostgreSQL nativo, devolverlo tal cual
+        if type_upper.starts_with("VARCHAR(") ||
+           type_upper.starts_with("DECIMAL(") ||
+           type_upper == "INTEGER" ||
+           type_upper == "BIGINT" ||
+           type_upper == "TEXT" ||
+           type_upper == "REAL" ||
+           type_upper.starts_with("DOUBLE") ||
+           type_upper == "BYTEA" ||
+           type_upper == "BOOLEAN" ||
+           type_upper == "DATE" ||
+           type_upper == "TIMESTAMP" ||
+           type_upper == "JSONB" {
+            return column_type.to_string();
+        }
+
+        // Si no está mapeado, aplicar mapeo
+        match type_upper.as_str() {
+            "INT" => "INTEGER".to_string(),
+            "STRING" => {
                 if let Some(len) = length {
                     format!("VARCHAR({})", len)
                 } else {
-                    "TEXT".to_string()
+                    "VARCHAR(255)".to_string()
                 }
             }
-            "REAL" => "REAL".to_string(),
+            "FLOAT" => "REAL".to_string(),
+            "DOUBLE" => "DOUBLE PRECISION".to_string(),
             "BLOB" => "BYTEA".to_string(),
-            "BOOLEAN" => "BOOLEAN".to_string(),
-            _ => "TEXT".to_string(),
+            "BOOL" => "BOOLEAN".to_string(),
+            "DATETIME" => "TIMESTAMP".to_string(),
+            "JSON" => "JSONB".to_string(),
+            _ => column_type.to_string(),
         }
     }
 

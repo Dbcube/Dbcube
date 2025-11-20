@@ -773,8 +773,14 @@ impl ColumnProcessor {
         // Valor por defecto
         if let Some(default_value) = &field_props.default_value {
             // Manejar valores especiales
-            match default_value.as_str() {
-                "CURRENT_TIMESTAMP" => column_def["default"] = json!("CURRENT_TIMESTAMP"),
+            let val_lower = default_value.to_lowercase();
+            match val_lower.as_str() {
+                "current_timestamp" | "now()" | "current_date" | "current_time" => {
+                    column_def["default"] = json!(default_value.to_uppercase())
+                },
+                "true" => column_def["default"] = json!(true),
+                "false" => column_def["default"] = json!(false),
+                "null" => column_def["default"] = json!(null),
                 val if val.parse::<i64>().is_ok() => {
                     column_def["default"] = json!(val.parse::<i64>().unwrap())
                 }

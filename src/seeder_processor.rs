@@ -164,7 +164,9 @@ impl SeederProcessor {
 
         // Agregar query de uso de base de datos si está especificada
         if let Some(database) = &cube_data.database {
-            queries.push(self.generate_use_database_query(database)?);
+            if let Some(use_query) = self.generate_use_database_query(database)? {
+                queries.push(use_query);
+            }
         }
 
         // Generar queries de inserción
@@ -184,15 +186,20 @@ impl SeederProcessor {
         Ok(queries)
     }
 
-    fn generate_use_database_query(&self, database: &str) -> Result<String> {
+    fn generate_use_database_query(&self, database: &str) -> Result<Option<String>> {
         match self.database_type.as_str() {
             "sqlite" => {
-                // SQLite no tiene USE DATABASE, pero podemos incluir un comentario
-                Ok(format!("-- Using database: {}", database))
+                // SQLite no tiene USE DATABASE, retornar None
+                Ok(None)
             }
-            "mysql" => Ok(format!("USE {};", database)),
-            "postgresql" => Ok(format!("\\c {};", database)),
-            "mongodb" => Ok(format!("use {};", database)),
+            "mysql" => {
+                // MySQL no soporta USE en prepared statements
+                // La base de datos debe seleccionarse al conectar
+                // Retornar None para no ejecutar ninguna query
+                Ok(None)
+            }
+            "postgresql" => Ok(Some(format!("\\c {};", database))),
+            "mongodb" => Ok(Some(format!("use {};", database))),
             _ => Err(anyhow::anyhow!(
                 "Unsupported database type: {}",
                 self.database_type
@@ -292,7 +299,9 @@ impl SeederProcessor {
 
         // Agregar query de uso de base de datos si está especificada
         if let Some(database) = &cube_data.database {
-            queries.push(self.generate_use_database_query(database)?);
+            if let Some(use_query) = self.generate_use_database_query(database)? {
+                queries.push(use_query);
+            }
         }
 
         match self.database_type.as_str() {
