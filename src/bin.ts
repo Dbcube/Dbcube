@@ -12,7 +12,7 @@ async function main() {
     switch (command) {
         case 'install':
         case 'download':
-            console.log('🚀 Iniciando descarga de binarios DBCube...');
+            console.log('🚀 Iniciando descarga de binarios Dbcube...');
             try {
                 await Downloader.download();
                 console.log('✅ ¡Todos los binarios descargados exitosamente!');
@@ -32,7 +32,7 @@ async function main() {
             break;
 
         default:
-            console.log('DBCube Binary Manager');
+            console.log('Dbcube Binary Manager');
             console.log('');
             console.log('Comandos disponibles:');
             console.log('  install|download  - Descargar todos los binarios');

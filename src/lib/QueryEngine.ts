@@ -217,7 +217,8 @@ class QueryEngine {
 
         return new Promise((resolve, reject) => {
             // Iniciar el query-engine como servidor TCP
-            const serverArgs = [...this.arguments, '--action', 'server', '--port', this.tcpPort.toString()];
+            // Usar --tcp-port para el servidor TCP (diferente de --port que es para MySQL/PostgreSQL)
+            const serverArgs = [...this.arguments, '--action', 'server', '--tcp-port', this.tcpPort.toString()];
             const serverProcess = spawn(this.binary!['query_engine' as keyof BinaryType], serverArgs);
 
             let started = false;
@@ -465,6 +466,7 @@ class QueryEngine {
                     action: 'execute',
                     dml: dmlJson
                 };
+
                 client.write(JSON.stringify(command));
             });
 

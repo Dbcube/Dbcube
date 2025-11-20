@@ -49,7 +49,7 @@ class Binary{
             const binDir = this.getBinDir();
             await Downloader.download(binDir);
         } catch (error) {
-            console.warn('⚠️ DBCube: Error descargando binarios:', (error as Error).message);
+            console.warn('⚠️ Dbcube: Error descargando binarios:', (error as Error).message);
             console.log('🔧 Los binarios se intentarán descargar en la próxima ejecución');
         }
     }
