@@ -5,7 +5,7 @@ import path from 'path';
 import { createRequire } from 'module';
 
 /**
- * DBCube ORM - Main class for database management
+ * Dbcube ORM - Main class for database management
  * 
  * A lightweight, flexible ORM that supports multiple database engines including 
  * MySQL, PostgreSQL, SQLite, and MongoDB with a fluent query builder interface.
