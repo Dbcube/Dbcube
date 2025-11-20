@@ -3,7 +3,7 @@ const fs = require('fs');
 const { default: chalk } = require('chalk');
 
 /**
- * Muestra la versión actual del CLI de DBCube
+ * Muestra la versión actual del CLI de Dbcube
  */
 async function showVersion() {
     try {
@@ -11,7 +11,7 @@ async function showVersion() {
         const packageJsonPath = path.join(__dirname, '../../package.json');
         const packageData = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
         
-        console.log(`\n${chalk.green('🚀 DBCube CLI')}`);
+        console.log(`\n${chalk.green('🚀 Dbcube CLI')}`);
         console.log(`${chalk.cyan('Versión:')} ${chalk.bold(packageData.version)}`);
         console.log(`${chalk.cyan('Nombre:')} ${packageData.name}`);
         console.log(`${chalk.gray('Licencia:')} ${packageData.license}\n`);
