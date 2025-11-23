@@ -165,9 +165,11 @@ impl SmartDatabasePools {
 
                 // Pool único ultra-rápido
                 let pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(1)     // Solo 1 conexión
-                    .min_connections(1)
+                    .max_connections(5)     // Múltiples conexiones
+                    .min_connections(2)     // Mantener conexiones activas
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
+                    .idle_timeout(None)     // Sin timeout de inactividad - mantener conexiones vivas
+                    .max_lifetime(None)     // Sin tiempo máximo de vida - no cerrar conexiones
                     .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect MySQL pool")?);
@@ -189,9 +191,11 @@ impl SmartDatabasePools {
 
                 // Pool único ultra-rápido
                 let pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(1)     // Solo 1 conexión
-                    .min_connections(1)
+                    .max_connections(5)     // Múltiples conexiones
+                    .min_connections(2)     // Mantener conexiones activas
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
+                    .idle_timeout(None)     // Sin timeout de inactividad - mantener conexiones vivas
+                    .max_lifetime(None)     // Sin tiempo máximo de vida - no cerrar conexiones
                     .test_before_acquire(false)  // Sin test para máxima velocidad
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect PostgreSQL pool")?);
@@ -206,9 +210,11 @@ impl SmartDatabasePools {
 
                 // Pool optimizado con WAL mode para múltiples lecturas concurrentes
                 let pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
-                    .max_connections(1)    // Múltiples conexiones para aprovechar WAL
-                    .min_connections(1)     // Mantener conexiones activas
+                    .max_connections(10)    // Múltiples conexiones para aprovechar WAL
+                    .min_connections(2)     // Mantener conexiones activas
                     .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
+                    .idle_timeout(None)     // Sin timeout de inactividad - mantener conexiones vivas
+                    .max_lifetime(None)     // Sin tiempo máximo de vida - no cerrar conexiones
                     .test_before_acquire(false)  // Sin test para máxima velocidad
                     .after_connect(|conn, _meta| {
                         Box::pin(async move {
