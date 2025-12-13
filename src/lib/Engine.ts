@@ -58,8 +58,14 @@ class Engine {
             // Use __filename for CJS, process.cwd() for ESM
             const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
             const require = createRequire(requireUrl);
-            // Clear require cache to ensure fresh load
-            delete require.cache[require.resolve(configFilePath)];
+            // Clear require cache to ensure fresh load (safe check for bundled environments)
+            if (require.cache && require.resolve) {
+                try {
+                    delete require.cache[require.resolve(configFilePath)];
+                } catch (e) {
+                    // Ignore errors in bundled environments
+                }
+            }
             const configModule = require(configFilePath);
             const configFn = configModule.default || configModule;
 

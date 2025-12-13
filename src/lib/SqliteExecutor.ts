@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import { promisify } from 'util';
 import { Binary } from './Binary';
 import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
+import { dirname } from 'path';
 
 const execAsync = promisify(exec);
 
@@ -28,6 +30,12 @@ export class SqliteExecutor {
     }
 
     private getBinaryPath(): string {
+        // Get __dirname equivalent for ESM
+        const __filename = typeof import.meta !== 'undefined' && import.meta.url
+            ? fileURLToPath(import.meta.url)
+            : '';
+        const __dirname = __filename ? dirname(__filename) : process.cwd();
+
         // Try to find the binary in the new location first
         const possibleDirs = [
             path.resolve(process.cwd(), '.dbcube', 'bin'),
@@ -168,8 +176,11 @@ export class SqliteExecutor {
 
     // Para compatibilidad con better-sqlite3 API sincrona usando deasync si es necesario
     prepareSync(sql: string) {
-        // Use __filename for CJS, process.cwd() for ESM
-        const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
+        // Get __filename equivalent for ESM
+        const __filename = typeof import.meta !== 'undefined' && import.meta.url
+            ? fileURLToPath(import.meta.url)
+            : '';
+        const requireUrl = __filename || import.meta.url;
         const require = createRequire(requireUrl);
         const deasync = require('deasync');
         

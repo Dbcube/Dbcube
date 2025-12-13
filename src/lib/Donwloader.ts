@@ -9,11 +9,21 @@ import * as unzipper from "unzipper";
 import { IncomingMessage } from 'http';
 import ora from "ora";
 import chalk from "chalk";
+import { fileURLToPath } from "url";
+import { dirname } from "path";
 
 interface DownloadProgress {
     downloaded: number;
     total: number;
     percentage: number;
+}
+
+interface BinaryVersion {
+    date_published: string;
+    name: string;
+    version: string;
+    platforms: string[];
+    download_url: string;
 }
 
 class Downloader {
@@ -310,6 +320,12 @@ class Downloader {
     }
 
     private static getDefaultBinDir(): string {
+        // Get __dirname equivalent for ESM
+        const __filename = typeof import.meta !== 'undefined' && import.meta.url
+            ? fileURLToPath(import.meta.url)
+            : '';
+        const __dirname = __filename ? dirname(__filename) : process.cwd();
+
         // Try to find a suitable directory for binaries in order of preference
         const possibleDirs = [
             path.resolve(process.cwd(), '.dbcube', 'bin'),

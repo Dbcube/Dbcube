@@ -4,6 +4,8 @@ import { Downloader } from "./Donwloader";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { fileURLToPath } from "url";
+import { dirname } from "path";
 
 class Binary{
     private static isDownloading = false;
@@ -55,6 +57,12 @@ class Binary{
     }
 
     private static getBinDir(): string {
+        // Get __dirname equivalent for ESM
+        const __filename = typeof import.meta !== 'undefined' && import.meta.url
+            ? fileURLToPath(import.meta.url)
+            : '';
+        const __dirname = __filename ? dirname(__filename) : process.cwd();
+
         // Try to find a suitable directory for binaries in order of preference
         const possibleDirs = [
             path.resolve(process.cwd(), '.dbcube', 'bin'),

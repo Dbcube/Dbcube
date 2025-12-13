@@ -99,7 +99,14 @@ class QueryEngine {
             const configFilePath = path.resolve(process.cwd(), 'dbcube.config.js');
             const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
             const require = createRequire(requireUrl);
-            delete require.cache[require.resolve(configFilePath)];
+            // Clear require cache to ensure fresh load (safe check for bundled environments)
+            if (require.cache && require.resolve) {
+                try {
+                    delete require.cache[require.resolve(configFilePath)];
+                } catch (e) {
+                    // Ignore errors in bundled environments
+                }
+            }
             const configModule = require(configFilePath);
             const configFn = configModule.default || configModule;
 
@@ -427,39 +434,43 @@ class QueryEngine {
 
     private async createPersistentConnection(args: string[]): Promise<ResponseEngine> {
         return new Promise((resolve, reject) => {
-            const client = new net.Socket();
+            // Intentar reutilizar conexión existente
+            let client = globalTcpConnections.get(this.connectionId);
+            let isNewConnection = false;
+
+            if (!client || client.destroyed) {
+                // Crear nueva conexión si no existe o está destruida
+                client = new net.Socket();
+                isNewConnection = true;
+
+                // Configurar socket para máxima velocidad y estabilidad
+                client.setNoDelay(true); // Disable Nagle's algorithm
+                client.setKeepAlive(true, 60000); // Keep connection alive
+                client.setMaxListeners(20); // Aumentar listeners para múltiples requests
+            }
+
             let responseBuffer = '';
             let isResolved = false;
-
-            // Configurar socket para máxima velocidad
-            client.setNoDelay(true); // Disable Nagle's algorithm
-            client.setKeepAlive(true, 60000); // Keep connection alive
 
             const timeout = setTimeout(() => {
                 if (!isResolved) {
                     isResolved = true;
-                    client.destroy();
                     reject(new Error('TCP connection timeout'));
                 }
             }, 5000);
 
-            client.connect(this.tcpPort, '127.0.0.1', () => {
-                clearTimeout(timeout);
-
+            const executeQuery = () => {
                 const dmlIndex = args.findIndex(arg => arg === '--dml');
                 const dmlJson = dmlIndex !== -1 ? args[dmlIndex + 1] : null;
 
                 if (!dmlJson) {
+                    clearTimeout(timeout);
                     if (!isResolved) {
                         isResolved = true;
-                        client.destroy();
                         reject(new Error('No DML found in arguments'));
                     }
                     return;
                 }
-
-                // Guardar conexión para reutilización
-                globalTcpConnections.set(this.connectionId, client);
 
                 // Enviar comando
                 const command = {
@@ -467,42 +478,94 @@ class QueryEngine {
                     dml: dmlJson
                 };
 
-                client.write(JSON.stringify(command));
-            });
+                const commandStr = JSON.stringify(command);
 
-            client.on('data', (data) => {
+                // Manejo de backpressure: verificar si el buffer está lleno
+                const canWrite = client!.write(commandStr);
+                if (!canWrite) {
+                    // Buffer lleno, esperar el evento 'drain'
+                    client!.once('drain', () => {
+                        // Buffer vaciado, listo para más datos
+                    });
+                }
+            };
+
+            // Handler para datos recibidos (temporal para esta request)
+            const dataHandler = (data: Buffer) => {
                 responseBuffer += data.toString();
                 const match = responseBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
                 if (match && !isResolved) {
                     isResolved = true;
+                    clearTimeout(timeout);
 
                     try {
                         const response: ProcessResponse = JSON.parse(match[1]);
+
+                        // Limpiar buffer para próxima request
+                        responseBuffer = '';
+
+                        // Remover listener temporal de data
+                        client!.removeListener('data', dataHandler);
+
                         resolve({
                             status: response.status,
                             message: response.message,
                             data: response.data
                         });
                     } catch (error) {
+                        client!.removeListener('data', dataHandler);
                         reject(new Error('Failed to parse TCP response'));
                     }
                 }
-            });
+            };
 
-            client.on('error', (error) => {
+            // Handler para errores (permanente si es nueva conexión)
+            const errorHandler = (error: Error) => {
                 if (!isResolved) {
                     isResolved = true;
+                    clearTimeout(timeout);
                     globalTcpConnections.delete(this.connectionId);
+                    client!.removeListener('data', dataHandler);
                     reject(error);
                 }
-            });
+            };
 
-            client.on('close', () => {
+            // Handler para cierre de conexión (permanente si es nueva conexión)
+            const closeHandler = () => {
                 globalTcpConnections.delete(this.connectionId);
-                if (!isResolved && !responseBuffer.includes('PROCESS_RESPONSE:')) {
-                    reject(new Error('Connection closed without valid response'));
+                if (!isResolved) {
+                    isResolved = true;
+                    clearTimeout(timeout);
+                    client!.removeListener('data', dataHandler);
+                    reject(new Error('Connection closed unexpectedly'));
                 }
-            });
+            };
+
+            if (isNewConnection) {
+                // Nueva conexión: conectar primero
+                client!.connect(this.tcpPort, '127.0.0.1', () => {
+                    clearTimeout(timeout);
+
+                    // Guardar conexión para reutilización
+                    globalTcpConnections.set(this.connectionId, client!);
+
+                    // Agregar handlers permanentes
+                    client!.on('error', errorHandler);
+                    client!.on('close', closeHandler);
+
+                    // Agregar handler temporal de data para esta request
+                    client!.on('data', dataHandler);
+
+                    executeQuery();
+                });
+            } else {
+                // Conexión existente: usar directamente
+                clearTimeout(timeout);
+
+                // Agregar handler temporal de data para esta request
+                client!.on('data', dataHandler);
+                executeQuery();
+            }
         });
     }
 
