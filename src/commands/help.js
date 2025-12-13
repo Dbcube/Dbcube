@@ -28,10 +28,10 @@ async function showHelp() {
         console.log(`  ${chalk.yellow('run seeder:add')}            ${chalk.white('Add test data from seeder .cube files')}\n`);
 
         console.log(`${chalk.cyan.bold('BINARY MANAGEMENT:')}`);
+        console.log(`  ${chalk.yellow('update')}                    ${chalk.white('Check and update binaries to latest version')}`);
         console.log(`  ${chalk.yellow('run download')}              ${chalk.white('Download binaries interactively')}`);
         console.log(`  ${chalk.yellow('run download <engine>')}     ${chalk.white('Download specific engine (latest version)')}`);
         console.log(`  ${chalk.yellow('run download <engine> <ver>')} ${chalk.white('Download specific engine version')}`);
-        console.log(`  ${chalk.yellow('run upgrade')}               ${chalk.white('Update all binaries to latest version')}`);
         console.log(`  ${chalk.gray('  Engines:')} query-engine, schema-engine, sqlite-engine\n`);
 
         console.log(`${chalk.cyan.bold('UTILITY COMMANDS:')}`);
@@ -58,8 +58,8 @@ async function showHelp() {
         console.log(`  ${chalk.gray('# Download a specific binary version')}`);
         console.log(`  ${chalk.white('npx dbcube run download query-engine v3.1.1')}\n`);
 
-        console.log(`  ${chalk.gray('# Upgrade all binaries to latest version')}`);
-        console.log(`  ${chalk.white('npx dbcube run upgrade')}\n`);
+        console.log(`  ${chalk.gray('# Check and update binaries if needed')}`);
+        console.log(`  ${chalk.white('npx dbcube update')}\n`);
         
         console.log(`${chalk.cyan.bold('CONFIGURATION:')}`);
         console.log(`  ${chalk.white('Create a')} ${chalk.yellow('dbcube.config.js')} ${chalk.white('file in your project root:')}`);

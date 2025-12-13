@@ -47,7 +47,9 @@ const commandMap = {
   'run:database:create:physical': '../src/commands/run/database/create/createDatabase.js',
 
   'run:download': '../src/commands/run/download.js',
-  'run:upgrade': '../src/commands/run/upgrade.js',
+  'run:update': '../src/commands/run/update.js',
+
+  'update': '../src/commands/update.js',
 
   '--version': '../src/commands/version.js',
   '-v': '../src/commands/version.js',
