@@ -29,8 +29,118 @@ interface BinaryVersion {
 class Downloader {
     private static mainSpinner: any = null;
     private static currentSpinner: any = null;
+    private static readonly VERSION_URLS = {
+        query: 'https://raw.githubusercontent.com/Dbcube/binaries/main/query-engines.json',
+        schema: 'https://raw.githubusercontent.com/Dbcube/binaries/main/schema-engines.json',
+        sqlite: 'https://raw.githubusercontent.com/Dbcube/binaries/main/sqlite-engines.json'
+    };
 
-    static get(prefix: string): BinaryType & { name: string; url: string } {
+    /**
+     * Fetch latest version from GitHub
+     */
+    private static async fetchLatestVersion(prefix: 'query' | 'schema' | 'sqlite'): Promise<string> {
+        const url = this.VERSION_URLS[prefix];
+
+        return new Promise((resolve, reject) => {
+            https.get(url, (response: IncomingMessage) => {
+                let data = '';
+
+                response.on('data', (chunk) => {
+                    data += chunk;
+                });
+
+                response.on('end', () => {
+                    try {
+                        const versions: BinaryVersion[] = JSON.parse(data);
+                        if (versions && versions.length > 0) {
+                            // Get the latest version (first in array)
+                            resolve(versions[0].version);
+                        } else {
+                            reject(new Error('No versions found'));
+                        }
+                    } catch (error) {
+                        reject(error);
+                    }
+                });
+
+                response.on('error', reject);
+            }).on('error', reject);
+        });
+    }
+
+    /**
+     * Extract version from binary filename
+     * Example: schema-engine-v1.0.0-windows-x64.exe -> v1.0.0
+     */
+    private static extractVersionFromFilename(filename: string): string | null {
+        const match = filename.match(/-(v\d+\.\d+\.\d+)-/);
+        return match ? match[1] : null;
+    }
+
+    /**
+     * Get local version of installed binary
+     */
+    private static getLocalVersion(binDir: string, prefix: string): string | null {
+        try {
+            const files = fs.readdirSync(binDir);
+            const binaryPattern = new RegExp(`^${prefix}-engine-v`);
+            const binaryFile = files.find(f => binaryPattern.test(f));
+
+            if (binaryFile) {
+                return this.extractVersionFromFilename(binaryFile);
+            }
+        } catch (error) {
+            // Directory doesn't exist or can't read
+        }
+        return null;
+    }
+
+    /**
+     * Compare versions (returns true if remote is newer)
+     */
+    private static isNewerVersion(localVersion: string | null, remoteVersion: string): boolean {
+        if (!localVersion) return true; // No local version, download
+
+        // Remove 'v' prefix if exists
+        const cleanLocal = localVersion.replace(/^v/, '');
+        const cleanRemote = remoteVersion.replace(/^v/, '');
+
+        const localParts = cleanLocal.split('.').map(Number);
+        const remoteParts = cleanRemote.split('.').map(Number);
+
+        for (let i = 0; i < 3; i++) {
+            if (remoteParts[i] > localParts[i]) return true;
+            if (remoteParts[i] < localParts[i]) return false;
+        }
+
+        return false; // Versions are equal
+    }
+
+    /**
+     * Delete old binary files
+     */
+    private static deleteOldBinary(binDir: string, prefix: string): void {
+        try {
+            const files = fs.readdirSync(binDir);
+            const binaryPattern = new RegExp(`^${prefix}-engine-`);
+
+            files.forEach(file => {
+                if (binaryPattern.test(file)) {
+                    const filePath = path.join(binDir, file);
+                    try {
+                        fs.unlinkSync(filePath);
+                        console.log(`🗑️  Deleted old binary: ${file}`);
+                    } catch (err) {
+                        console.warn(`⚠️  Could not delete: ${file}`);
+                    }
+                }
+            });
+        } catch (error) {
+            // Ignore errors
+        }
+    }
+
+    static get(prefix: string): BinaryType & { name: string; url: string; version: string } {
         const arch = new Arquitecture();
         const platform = arch.getPlatform();
         const architecture = arch.getArchitecture();
@@ -50,6 +160,8 @@ class Downloader {
         const archSuffix = archMap[architecture];
 
         if (plat && archSuffix) {
+            // Note: This is a sync method, version will be "latest" placeholder
+            // The actual version will be resolved during download
             const baseName = `${prefix}-engine-${plat}-${archSuffix}`;
             const binaryName = platform === "windows" ? `${baseName}.exe` : baseName;
 
@@ -57,6 +169,7 @@ class Downloader {
             return {
                 name: binaryName,
                 url,
+                version: "latest",
                 query_engine: binaryName,
                 schema_engine: `${prefix}-engine-${plat}-${archSuffix}${platform === "windows" ? ".exe" : ""}`
             };
@@ -65,75 +178,144 @@ class Downloader {
         return {
             name: "",
             url: "",
+            version: "",
+            query_engine: "",
+            schema_engine: ""
+        };
+    }
+
+    /**
+     * Get binary info with actual version from GitHub
+     */
+    static async getWithVersion(prefix: 'query' | 'schema' | 'sqlite'): Promise<BinaryType & { name: string; url: string; version: string }> {
+        const arch = new Arquitecture();
+        const platform = arch.getPlatform();
+        const architecture = arch.getArchitecture();
+
+        const platformMap: Record<string, string> = {
+            windows: "windows",
+            linux: "linux",
+            darwin: "macos"
+        };
+
+        const archMap: Record<string, string> = {
+            x86_64: "x64",
+            aarch64: "arm64"
+        };
+
+        const plat = platformMap[platform];
+        const archSuffix = archMap[architecture];
+
+        if (plat && archSuffix) {
+            // Fetch latest version from GitHub
+            const version = await this.fetchLatestVersion(prefix);
+
+            const baseName = `${prefix}-engine-${version}-${plat}-${archSuffix}`;
+            const binaryName = platform === "windows" ? `${baseName}.exe` : baseName;
+
+            const url = `https://github.com/Dbcube/binaries/releases/download/${prefix}-engine/${prefix}-engine-${version}-${plat}-${archSuffix}.zip`;
+            return {
+                name: binaryName,
+                url,
+                version,
+                query_engine: binaryName,
+                schema_engine: binaryName
+            };
+        }
+
+        return {
+            name: "",
+            url: "",
+            version: "",
             query_engine: "",
             schema_engine: ""
         };
     }
 
     static async download(targetDir?: string): Promise<void> {
-        const binaries = ['schema', 'query', 'sqlite'];
         const binDir = targetDir || this.getDefaultBinDir();
         fs.mkdirSync(binDir, { recursive: true });
 
         // Initialize main spinner
         this.mainSpinner = ora({
-            text: chalk.blue('Descargando binarios necesarios...'),
+            text: chalk.blue('Verificando versiones de binarios...'),
             spinner: 'dots12'
         }).start();
 
-        // Check which binaries need to be downloaded
-        const binariesToDownload = [];
-        let existingCount = 0;
+        const binariesToProcess: Array<{ prefix: 'query' | 'schema' | 'sqlite'; needsUpdate: boolean; localVersion: string | null; remoteVersion: string }> = [];
 
-        for (const prefix of binaries) {
-            const binaryInfo = this.get(prefix);
-            if (!binaryInfo.name || !binaryInfo.url) {
-                throw new Error(`Plataforma o arquitectura no soportada para ${prefix}`);
+        // Check versions for all engines
+        for (const prefix of ['query', 'schema', 'sqlite'] as const) {
+            try {
+                const localVersion = this.getLocalVersion(binDir, prefix);
+                const remoteVersion = await this.fetchLatestVersion(prefix);
+                const needsUpdate = this.isNewerVersion(localVersion, remoteVersion);
+
+                binariesToProcess.push({
+                    prefix,
+                    needsUpdate,
+                    localVersion,
+                    remoteVersion
+                });
+
+                if (needsUpdate) {
+                    console.log(`\n📦 ${prefix}-engine: ${localVersion || 'not installed'} → ${remoteVersion}`);
+                } else if (localVersion) {
+                    console.log(`\n✅ ${prefix}-engine: ${localVersion} (up to date)`);
+                }
+            } catch (error) {
+                console.warn(`⚠️  Could not check version for ${prefix}-engine, will attempt download`);
+                binariesToProcess.push({
+                    prefix,
+                    needsUpdate: true,
+                    localVersion: null,
+                    remoteVersion: 'latest'
+                });
             }
-
-            const finalBinaryPath = path.join(binDir, binaryInfo.name);
-            if (fs.existsSync(finalBinaryPath)) {
-                existingCount++;
-                continue;
-            }
-
-            binariesToDownload.push({
-                prefix,
-                binaryInfo,
-                tempZipPath: path.join(os.tmpdir(), `dbcube-${prefix}-${Date.now()}.zip`),
-                finalBinaryPath
-            });
         }
 
+        const binariesToDownload = binariesToProcess.filter(b => b.needsUpdate);
+
         if (binariesToDownload.length === 0) {
-            this.mainSpinner.succeed(chalk.green('Todos los binarios ya están descargados'));
+            this.mainSpinner.succeed(chalk.green('All binaries are up to date'));
             return;
         }
 
-        // Show initial progress
-        this.updateMainProgress('paralelo', existingCount, binaries.length, 'downloading');
+        // Show update progress
+        this.mainSpinner.text = chalk.blue(`Updating ${binariesToDownload.length} binary(ies)...`);
 
         try {
-            // Download all binaries in parallel
-            await Promise.all(binariesToDownload.map(async (binary, index) => {
+            // Download and update binaries in parallel
+            await Promise.all(binariesToDownload.map(async (binary) => {
                 const maxRetries = 3;
                 let attempt = 0;
 
                 while (attempt <= maxRetries) {
                     try {
+                        // Get binary info with version
+                        const binaryInfo = await this.getWithVersion(binary.prefix);
+
+                        if (!binaryInfo.name || !binaryInfo.url) {
+                            throw new Error(`Platform or architecture not supported for ${binary.prefix}`);
+                        }
+
+                        const tempZipPath = path.join(os.tmpdir(), `dbcube-${binary.prefix}-${Date.now()}.zip`);
+                        const finalBinaryPath = path.join(binDir, binaryInfo.name);
+
+                        // Delete old binary first
+                        this.deleteOldBinary(binDir, binary.prefix);
+
                         // Download
-                        await this.downloadFileWithProgress(binary.binaryInfo.url, binary.tempZipPath, binary.prefix);
+                        await this.downloadFileWithProgress(binaryInfo.url, tempZipPath, binary.prefix);
 
                         // Extract
-                        await this.extractBinary(binary.tempZipPath, binary.finalBinaryPath, binary.prefix);
+                        await this.extractBinary(tempZipPath, finalBinaryPath, binary.prefix);
 
-                        // Update progress
-                        const completed = existingCount + index + 1;
-                        this.updateMainProgress(binary.prefix, completed, binaries.length, 'completed');
+                        console.log(`✅ ${binary.prefix}-engine updated to ${binary.remoteVersion}`);
                         break;
 
                     } catch (error: unknown) {
-                        const errorMessage = error instanceof Error ? error.message : 'Error desconocido';
+                        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
 
                         if (attempt < maxRetries && (
                             errorMessage.includes('ECONNRESET') ||
@@ -142,20 +324,20 @@ class Downloader {
                             errorMessage.includes('ENOTFOUND')
                         )) {
                             attempt++;
-                            this.updateMainProgress(binary.prefix, existingCount, binaries.length, 'retrying', attempt);
-                            await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 1000)); // Random delay to avoid conflicts
+                            console.log(`🔄 Retrying ${binary.prefix}-engine (${attempt}/${maxRetries})...`);
+                            await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 1000));
                         } else {
-                            throw new Error(`Error descargando ${binary.prefix}: ${errorMessage}`);
+                            throw new Error(`Error downloading ${binary.prefix}: ${errorMessage}`);
                         }
                     }
                 }
             }));
 
             // Complete successfully
-            this.mainSpinner.succeed(chalk.green('Binarios descargados correctamente'));
+            this.mainSpinner.succeed(chalk.green('Binaries updated successfully'));
         } catch (error: unknown) {
-            const errorMessage = error instanceof Error ? error.message : 'Error desconocido';
-            this.mainSpinner.fail(chalk.red(`Error en descarga paralela: ${errorMessage}`));
+            const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+            this.mainSpinner.fail(chalk.red(`Error updating binaries: ${errorMessage}`));
             throw error;
         }
     }

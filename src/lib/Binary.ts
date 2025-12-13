@@ -10,6 +10,7 @@ import { dirname } from "path";
 class Binary{
     private static isDownloading = false;
     private static downloadPromise: Promise<void> | null = null;
+    private static cachedBinaries: { [key: string]: string } = {};
 
     static async ensureBinariesExist(): Promise<void> {
         if (this.isDownloading && this.downloadPromise) {
@@ -18,25 +19,12 @@ class Binary{
         }
 
         const binDir = this.getBinDir();
-        const binaries = ['schema', 'query', 'sqlite'];
-        
-        // Check if all binaries exist
-        const allExist = binaries.every(prefix => {
-            const binaryInfo = Downloader.get(prefix);
-            if (!binaryInfo.name) return false;
-            const binaryPath = path.join(binDir, binaryInfo.name);
-            return fs.existsSync(binaryPath);
-        });
 
-        if (allExist) {
-            return;
-        }
-
-        // Download if not exists
+        // Always check and download/update binaries
         if (!this.isDownloading) {
             this.isDownloading = true;
             this.downloadPromise = this.downloadBinaries();
-            
+
             try {
                 await this.downloadPromise;
             } finally {
@@ -92,63 +80,65 @@ class Binary{
     }
 
 
+    private static findVersionedBinary(binDir: string, prefix: string, platform: string, arch: string): string {
+        // Check cache first
+        const cacheKey = `${prefix}-${platform}-${arch}`;
+        if (this.cachedBinaries[cacheKey]) {
+            const cachedPath = path.join(binDir, this.cachedBinaries[cacheKey]);
+            if (fs.existsSync(cachedPath)) {
+                return cachedPath;
+            }
+        }
+
+        try {
+            const files = fs.readdirSync(binDir);
+            const extension = platform === 'windows' ? '.exe' : '';
+            const pattern = new RegExp(`^${prefix}-engine-v\\d+\\.\\d+\\.\\d+-${platform}-${arch}${extension.replace('.', '\\.')}$`);
+
+            const matchingFile = files.find(f => pattern.test(f));
+
+            if (matchingFile) {
+                this.cachedBinaries[cacheKey] = matchingFile;
+                return path.join(binDir, matchingFile);
+            }
+        } catch (error) {
+            // Directory doesn't exist or can't read
+        }
+
+        // Fallback to non-versioned name (for backwards compatibility)
+        const fallbackName = `${prefix}-engine-${platform}-${arch}${platform === 'windows' ? '.exe' : ''}`;
+        return path.join(binDir, fallbackName);
+    }
+
     static async get(): Promise<BinaryType> {
         await this.ensureBinariesExist();
-        
+
         const arch = new Arquitecture();
-        const platform = arch.getPlatform(); 
-        const architecture = arch.getArchitecture(); 
+        const platform = arch.getPlatform();
+        const architecture = arch.getArchitecture();
         const binDir = this.getBinDir();
-        
-        const getFullPath = (binaryName: string) => {
-            return path.join(binDir, binaryName);
+
+        const platformMap: Record<string, string> = {
+            windows: "windows",
+            linux: "linux",
+            darwin: "macos"
         };
-        
-        switch(platform){
-            case "windows":
-                if(architecture=="x86_64"){
-                    return {
-                        query_engine: getFullPath("query-engine-windows-x64.exe"),
-                        schema_engine: getFullPath("schema-engine-windows-x64.exe")
-                    };
-                }
-                if(architecture=="aarch64"){
-                    return {
-                        query_engine: getFullPath("query-engine-windows-arm64.exe"),
-                        schema_engine: getFullPath("schema-engine-windows-arm64.exe")
-                    };
-                }
-                break;
-            case "linux":
-                if(architecture=="x86_64"){
-                    return {
-                        query_engine: getFullPath("query-engine-linux-x64"),
-                        schema_engine: getFullPath("schema-engine-linux-x64")
-                    };
-                }
-                if(architecture=="aarch64"){
-                    return {
-                        query_engine: getFullPath("query-engine-linux-arm64"),
-                        schema_engine: getFullPath("schema-engine-linux-arm64")
-                    };
-                }
-                break;
-            case "macos":
-                if(architecture=="x86_64"){
-                    return {
-                        query_engine: getFullPath("query-engine-macos-x64"),
-                        schema_engine: getFullPath("schema-engine-macos-x64")
-                    };
-                }
-                if(architecture=="aarch64"){
-                    return {
-                        query_engine: getFullPath("query-engine-macos-arm64"),
-                        schema_engine: getFullPath("schema-engine-macos-arm64")
-                    };
-                }
-                break;
+
+        const archMap: Record<string, string> = {
+            x86_64: "x64",
+            aarch64: "arm64"
+        };
+
+        const plat = platformMap[platform];
+        const archSuffix = archMap[architecture];
+
+        if (plat && archSuffix) {
+            return {
+                query_engine: this.findVersionedBinary(binDir, 'query', plat, archSuffix),
+                schema_engine: this.findVersionedBinary(binDir, 'schema', plat, archSuffix)
+            };
         }
-        
+
         return {
             query_engine: "",
             schema_engine: ""
