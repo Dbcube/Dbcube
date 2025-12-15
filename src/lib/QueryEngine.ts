@@ -384,9 +384,13 @@ class QueryEngine {
             const timeout = setTimeout(() => {
                 if (!isResolved) {
                     isResolved = true;
+                    connection.off('data', onData);
+                    connection.off('error', onError);
+                    // Don't destroy - let it timeout naturally for reuse
+                    globalTcpConnections.delete(this.connectionId);
                     reject(new Error('TCP request timeout'));
                 }
-            }, 100); // Timeout ultra-corto para detectar conexiones muertas
+            }, this.timeout); // Use instance timeout (default 30s)
 
             const onData = (data: Buffer) => {
                 responseBuffer += data.toString();
@@ -455,9 +459,11 @@ class QueryEngine {
             const timeout = setTimeout(() => {
                 if (!isResolved) {
                     isResolved = true;
+                    client!.removeListener('data', dataHandler);
+                    globalTcpConnections.delete(this.connectionId);
                     reject(new Error('TCP connection timeout'));
                 }
-            }, 5000);
+            }, this.timeout);
 
             const executeQuery = () => {
                 const dmlIndex = args.findIndex(arg => arg === '--dml');
