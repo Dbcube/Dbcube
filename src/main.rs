@@ -163,14 +163,22 @@ impl SmartDatabasePools {
                     args.database
                 );
 
-                // Pool único ultra-rápido
+                // Pool con auto-reconexión y validación
                 let pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
                     .max_connections(5)     // Múltiples conexiones
                     .min_connections(2)     // Mantener conexiones activas
-                    .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
-                    .idle_timeout(None)     // Sin timeout de inactividad - mantener conexiones vivas
-                    .max_lifetime(None)     // Sin tiempo máximo de vida - no cerrar conexiones
-                    .test_before_acquire(false)  // Sin test para máxima velocidad
+                    .acquire_timeout(Duration::from_secs(3))  // 3s timeout para adquirir
+                    .idle_timeout(Some(Duration::from_secs(3600)))  // Cerrar conexiones inactivas >1 hora
+                    .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
+                    .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
+                    .after_connect(|conn, _meta| {
+                        Box::pin(async move {
+                            // Enable TCP keep-alive to detect dead connections
+                            sqlx::query("SET SESSION wait_timeout = 28800").execute(&mut *conn).await?;
+                            sqlx::query("SET SESSION interactive_timeout = 28800").execute(&mut *conn).await?;
+                            Ok(())
+                        })
+                    })
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect MySQL pool")?);
 
@@ -189,14 +197,21 @@ impl SmartDatabasePools {
                     args.database
                 );
 
-                // Pool único ultra-rápido
+                // Pool con auto-reconexión y validación
                 let pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
                     .max_connections(5)     // Múltiples conexiones
                     .min_connections(2)     // Mantener conexiones activas
-                    .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
-                    .idle_timeout(None)     // Sin timeout de inactividad - mantener conexiones vivas
-                    .max_lifetime(None)     // Sin tiempo máximo de vida - no cerrar conexiones
-                    .test_before_acquire(false)  // Sin test para máxima velocidad
+                    .acquire_timeout(Duration::from_secs(3))  // 3s timeout para adquirir
+                    .idle_timeout(Some(Duration::from_secs(3600)))  // Cerrar conexiones inactivas >1 hora
+                    .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
+                    .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
+                    .after_connect(|conn, _meta| {
+                        Box::pin(async move {
+                            // Set statement timeout to prevent hung queries
+                            sqlx::query("SET statement_timeout = '30s'").execute(&mut *conn).await?;
+                            Ok(())
+                        })
+                    })
                     .connect(&database_url).await
                     .with_context(|| "Failed to connect PostgreSQL pool")?);
 
@@ -211,11 +226,11 @@ impl SmartDatabasePools {
                 // Pool optimizado con WAL mode para múltiples lecturas concurrentes
                 let pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
                     .max_connections(10)    // Múltiples conexiones para aprovechar WAL
-                    .min_connections(2)     // Mantener conexiones activas
-                    .acquire_timeout(Duration::from_millis(500))  // 500ms timeout
-                    .idle_timeout(None)     // Sin timeout de inactividad - mantener conexiones vivas
-                    .max_lifetime(None)     // Sin tiempo máximo de vida - no cerrar conexiones
-                    .test_before_acquire(false)  // Sin test para máxima velocidad
+                    .min_connections(1)     // SQLite solo necesita 1 conexión mínima
+                    .acquire_timeout(Duration::from_secs(3))  // 3s timeout para adquirir
+                    .idle_timeout(Some(Duration::from_secs(3600)))  // Cerrar conexiones inactivas >1 hora
+                    .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
+                    .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
                     .after_connect(|conn, _meta| {
                         Box::pin(async move {
                             // Habilitar WAL mode para mejor concurrencia en lecturas
@@ -627,17 +642,127 @@ fn format_database_error(error: &anyhow::Error, motor: &str) -> String {
     }
 }
 
+// Determina si un error es de sistema (conectividad) o de usuario (SQL)
+fn is_system_error(error: &anyhow::Error, motor: &str) -> bool {
+    let error_string = error.to_string().to_lowercase();
+
+    // Errores de sistema comunes en todos los motores
+    let system_error_patterns = [
+        "connection",
+        "timeout",
+        "network",
+        "broken pipe",
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "pool timed out",
+        "too many connections",
+        "max_connections",
+        "server has gone away",
+        "lost connection",
+        "unable to connect",
+        "could not connect",
+        "io error",
+        "connection pool",
+    ];
+
+    // Primero verificar patrones generales de sistema
+    for pattern in &system_error_patterns {
+        if error_string.contains(pattern) {
+            return true;
+        }
+    }
+
+    // Códigos de error específicos por motor
+    match motor {
+        "mysql" => {
+            // Códigos de error de MySQL que son de SISTEMA
+            // 2002: Can't connect to server
+            // 2003: Can't connect to MySQL server
+            // 2006: MySQL server has gone away
+            // 2013: Lost connection to MySQL server
+            // 1040: Too many connections
+            // 1203: User already has more than 'max_user_connections'
+            if error_string.contains("(42s02)") || // Table doesn't exist
+               error_string.contains("1146") ||     // Table doesn't exist
+               error_string.contains("1054") ||     // Unknown column
+               error_string.contains("1064") ||     // SQL syntax error
+               error_string.contains("1452") ||     // Foreign key constraint
+               error_string.contains("1062") {      // Duplicate entry
+                return false; // Errores de usuario/SQL
+            }
+            if error_string.contains("2002") ||
+               error_string.contains("2003") ||
+               error_string.contains("2006") ||
+               error_string.contains("2013") ||
+               error_string.contains("1040") ||
+               error_string.contains("1203") {
+                return true; // Errores de sistema
+            }
+        }
+        "postgresql" => {
+            // Códigos de error de PostgreSQL que son de USUARIO
+            // 42P01: undefined_table
+            // 42703: undefined_column
+            // 42601: syntax_error
+            // 23505: unique_violation
+            // 23503: foreign_key_violation
+            if error_string.contains("42p01") || // Table doesn't exist
+               error_string.contains("42703") || // Column doesn't exist
+               error_string.contains("42601") || // Syntax error
+               error_string.contains("23505") || // Unique violation
+               error_string.contains("23503") {  // Foreign key violation
+                return false; // Errores de usuario/SQL
+            }
+            // 08000-08006: Connection errors
+            // 53000-53400: Insufficient resources
+            if error_string.contains("08000") ||
+               error_string.contains("08003") ||
+               error_string.contains("08006") ||
+               error_string.contains("53") {
+                return true; // Errores de sistema
+            }
+        }
+        "sqlite" => {
+            // SQLite: errores de usuario comunes
+            if error_string.contains("no such table") ||
+               error_string.contains("no such column") ||
+               error_string.contains("syntax error") ||
+               error_string.contains("constraint failed") {
+                return false; // Errores de usuario/SQL
+            }
+            // SQLite: errores de sistema
+            if error_string.contains("database is locked") ||
+               error_string.contains("disk i/o error") ||
+               error_string.contains("database disk image is malformed") {
+                return true; // Errores de sistema
+            }
+        }
+        "mongodb" => {
+            // MongoDB: errores de usuario
+            if error_string.contains("collection") && error_string.contains("not found") {
+                return false;
+            }
+        }
+        _ => {}
+    }
+
+    // Por defecto, si no podemos determinar, asumimos que NO es error de sistema
+    // Esto evita que errores de SQL activen el circuit breaker
+    false
+}
+
 fn get_process_registry_path() -> Result<std::path::PathBuf> {
     #[cfg(unix)]
     let home_dir = std::env::var("HOME")
         .with_context(|| "Failed to get HOME environment variable")?;
-    
+
     #[cfg(windows)]
     let home_dir = std::env::var("USERPROFILE")
         .with_context(|| "Failed to get USERPROFILE environment variable")?;
-    
+
     let dbcube_dir = std::path::Path::new(&home_dir).join(".dbcube");
-    
+
     if !dbcube_dir.exists() {
         fs::create_dir_all(&dbcube_dir)
             .with_context(|| "Failed to create .dbcube directory")?;
@@ -2044,40 +2169,52 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
             Ok(query_result)
         }
         Ok(Err(e)) => {
-            // Record failure in circuit breaker
-            match pools {
-                SmartDatabasePools::MySql { circuit_breaker, .. } => {
-                    circuit_breaker.record_failure();
-                }
-                SmartDatabasePools::Postgres { circuit_breaker, .. } => {
-                    circuit_breaker.record_failure();
-                }
-                SmartDatabasePools::Sqlite { circuit_breaker, .. } => {
-                    circuit_breaker.record_failure();
-                }
-                SmartDatabasePools::MongoDB { circuit_breaker, .. } => {
-                    circuit_breaker.record_failure();
-                }
-            }
-
-            // Lazy Health Check - solo después de errores
-            if matches!(operation_type, OperationType::Critical) {
-                if !pools.lazy_health_check().await.unwrap_or(false) {
-                    eprintln!("⚠️  Critical: Connection pool may be corrupted after {} operation", dml.query_type);
-                }
-            }
-
             let motor = match pools {
                 SmartDatabasePools::MySql { .. } => "mysql",
                 SmartDatabasePools::Postgres { .. } => "postgresql",
                 SmartDatabasePools::Sqlite { .. } => "sqlite",
                 SmartDatabasePools::MongoDB { .. } => "mongodb",
             };
+
+            // Solo registrar fallo en circuit breaker si es un error de SISTEMA (conectividad)
+            // NO registrar si es un error de SQL (tabla no existe, syntax error, etc.)
+            if is_system_error(&e, motor) {
+                match pools {
+                    SmartDatabasePools::MySql { circuit_breaker, .. } => {
+                        circuit_breaker.record_failure();
+                        eprintln!("🔴 System error detected - Circuit breaker failure recorded");
+                    }
+                    SmartDatabasePools::Postgres { circuit_breaker, .. } => {
+                        circuit_breaker.record_failure();
+                        eprintln!("🔴 System error detected - Circuit breaker failure recorded");
+                    }
+                    SmartDatabasePools::Sqlite { circuit_breaker, .. } => {
+                        circuit_breaker.record_failure();
+                        eprintln!("🔴 System error detected - Circuit breaker failure recorded");
+                    }
+                    SmartDatabasePools::MongoDB { circuit_breaker, .. } => {
+                        circuit_breaker.record_failure();
+                        eprintln!("🔴 System error detected - Circuit breaker failure recorded");
+                    }
+                }
+
+                // Lazy Health Check - solo después de errores de sistema
+                if matches!(operation_type, OperationType::Critical) {
+                    if !pools.lazy_health_check().await.unwrap_or(false) {
+                        eprintln!("⚠️  Critical: Connection pool may be corrupted after {} operation", dml.query_type);
+                    }
+                }
+            } else {
+                // Es un error de SQL/usuario - NO activar circuit breaker
+                // Solo registrar el éxito para resetear el contador si había fallos previos
+                pools.record_success();
+            }
+
             let formatted_error = format_database_error(&e, motor);
             Err(anyhow::anyhow!(formatted_error))
         }
         Err(_) => {
-            // Record timeout failure in circuit breaker
+            // Timeout es SIEMPRE un error de sistema
             match pools {
                 SmartDatabasePools::MySql { circuit_breaker, .. } => {
                     circuit_breaker.record_failure();
@@ -2092,6 +2229,7 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
                     circuit_breaker.record_failure();
                 }
             }
+            eprintln!("🔴 Timeout error - Circuit breaker failure recorded");
             Err(anyhow::anyhow!("Operation timed out after {} seconds", operation_timeout.as_secs()))
         }
     }
@@ -2579,14 +2717,30 @@ fn convert_sqlite_value(row: &sqlx::sqlite::SqliteRow, index: usize) -> serde_js
 // Función para convertir valores de MySQL
 fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json::Value {
     use sqlx::Row;
-    
+    use chrono::{NaiveDateTime, DateTime, Utc};
+
+    // Try DateTime types first (TIMESTAMP, DATETIME)
+    if let Ok(value) = row.try_get::<Option<NaiveDateTime>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<DateTime<Utc>>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.to_rfc3339()),
+            None => serde_json::Value::Null,
+        };
+    }
+
     if let Ok(value) = row.try_get::<Option<i64>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::Number(v.into()),
             None => serde_json::Value::Null,
         };
     }
-    
+
     if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
         return match value {
             Some(v) => serde_json::Number::from_f64(v)
@@ -2595,35 +2749,51 @@ fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json:
             None => serde_json::Value::Null,
         };
     }
-    
+
     if let Ok(value) = row.try_get::<Option<String>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::String(v),
             None => serde_json::Value::Null,
         };
     }
-    
+
     if let Ok(value) = row.try_get::<Option<bool>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::Bool(v),
             None => serde_json::Value::Null,
         };
     }
-    
+
     serde_json::Value::Null
 }
 
 // Función para convertir valores de PostgreSQL
 fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_json::Value {
     use sqlx::Row;
-    
+    use chrono::{NaiveDateTime, DateTime, Utc};
+
+    // Try DateTime types first (TIMESTAMP, TIMESTAMPTZ)
+    if let Ok(value) = row.try_get::<Option<NaiveDateTime>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<DateTime<Utc>>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.to_rfc3339()),
+            None => serde_json::Value::Null,
+        };
+    }
+
     if let Ok(value) = row.try_get::<Option<i64>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::Number(v.into()),
             None => serde_json::Value::Null,
         };
     }
-    
+
     if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
         return match value {
             Some(v) => serde_json::Number::from_f64(v)
@@ -2632,21 +2802,21 @@ fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_
             None => serde_json::Value::Null,
         };
     }
-    
+
     if let Ok(value) = row.try_get::<Option<String>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::String(v),
             None => serde_json::Value::Null,
         };
     }
-    
+
     if let Ok(value) = row.try_get::<Option<bool>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::Bool(v),
             None => serde_json::Value::Null,
         };
     }
-    
+
     serde_json::Value::Null
 }
 
@@ -2794,12 +2964,32 @@ async fn start_tcp_server(address: &str, connection_id: String) -> Result<()> {
                 let conn_id = connection_id.clone();
                 tokio::spawn(async move {
                     if let Err(e) = handle_tcp_client(stream, conn_id).await {
-                        eprintln!("❌ Error handling client {}: {}", addr, e);
+                        // Ignore "Broken pipe" errors - they're normal when clients disconnect
+                        if e.to_string().contains("Broken pipe") || e.to_string().contains("os error 32") {
+                            // Silent: client disconnected normally
+                        } else {
+                            eprintln!("❌ Error handling client {}: {}", addr, e);
+                        }
                     }
                 });
             }
             Err(e) => {
                 eprintln!("❌ Failed to accept connection: {}", e);
+            }
+        }
+    }
+}
+
+// Helper function to safely write to stream, ignoring broken pipe errors
+async fn safe_write(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
+    match stream.write_all(data).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // Ignore "Broken pipe" errors - client disconnected
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                Ok(())
+            } else {
+                Err(e.into())
             }
         }
     }
@@ -2846,9 +3036,9 @@ async fn handle_tcp_client(mut stream: TcpStream, connection_id: String) -> Resu
                                                 );
 
                                                 // Optimización: escritura directa sin allocations
-                                                stream.write_all(b"PROCESS_RESPONSE:").await?;
+                                                safe_write(&mut stream, b"PROCESS_RESPONSE:").await?;
                                                 let response_json = serde_json::to_string(&response)?;
-                                                stream.write_all(response_json.as_bytes()).await?;
+                                                safe_write(&mut stream, response_json.as_bytes()).await?;
                                             }
                                             Err(e) => {
                                                 let response = ProcessResponse::new(
@@ -2857,9 +3047,9 @@ async fn handle_tcp_client(mut stream: TcpStream, connection_id: String) -> Resu
                                                     None
                                                 );
                                                 // Optimización: escritura directa sin allocations
-                                                stream.write_all(b"PROCESS_RESPONSE:").await?;
+                                                safe_write(&mut stream, b"PROCESS_RESPONSE:").await?;
                                                 let response_json = serde_json::to_string(&response)?;
-                                                stream.write_all(response_json.as_bytes()).await?;
+                                                safe_write(&mut stream, response_json.as_bytes()).await?;
                                             }
                                         }
                                     } else {
@@ -2869,9 +3059,9 @@ async fn handle_tcp_client(mut stream: TcpStream, connection_id: String) -> Resu
                                             None
                                         );
                                         // Optimización: escritura directa sin allocations
-                                        stream.write_all(b"PROCESS_RESPONSE:").await?;
+                                        safe_write(&mut stream, b"PROCESS_RESPONSE:").await?;
                                         let response_json = serde_json::to_string(&response)?;
-                                        stream.write_all(response_json.as_bytes()).await?;
+                                        safe_write(&mut stream, response_json.as_bytes()).await?;
                                     }
                                 }
                             }
@@ -2879,20 +3069,20 @@ async fn handle_tcp_client(mut stream: TcpStream, connection_id: String) -> Resu
                                     remove_persistent_connection(&connection_id).await;
                                     let response = ProcessResponse::new(200, "Disconnected successfully", None);
                                     let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
-                                    stream.write_all(response_formatted.as_bytes()).await?;
+                                    safe_write(&mut stream, response_formatted.as_bytes()).await?;
                                     return Ok(()); // Cerrar conexión completamente
                                 }
                                 _ => {
                                     let response = ProcessResponse::new(400, "Unknown action", None);
                                     let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
-                                    stream.write_all(response_formatted.as_bytes()).await?;
+                                    safe_write(&mut stream, response_formatted.as_bytes()).await?;
                                 }
                             }
                         }
                         Err(e) => {
                             let response = ProcessResponse::new(400, &format!("Invalid JSON: {}", e), None);
                             let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
-                            stream.write_all(response_formatted.as_bytes()).await?;
+                            safe_write(&mut stream, response_formatted.as_bytes()).await?;
                         }
                     }
                 }
