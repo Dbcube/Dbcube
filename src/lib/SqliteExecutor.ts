@@ -29,6 +29,27 @@ export class SqliteExecutor {
         this.binaryPath = this.getBinaryPath();
     }
 
+    private findVersionedBinary(binDir: string, platform: string): string | null {
+        try {
+            const files = fs.readdirSync(binDir);
+            const extension = platform === 'win32' ? '.exe' : '';
+            const platformName = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux';
+
+            // Pattern to match versioned binaries: sqlite-engine-v1.0.0-windows-x64.exe
+            const pattern = new RegExp(`^sqlite-engine-v\\d+\\.\\d+\\.\\d+-${platformName}-x64${extension.replace('.', '\\.')}$`);
+
+            const matchingFile = files.find(f => pattern.test(f));
+
+            if (matchingFile) {
+                return path.join(binDir, matchingFile);
+            }
+        } catch (error) {
+            // Directory doesn't exist or can't read
+        }
+
+        return null;
+    }
+
     private getBinaryPath(): string {
         // Get __dirname equivalent for ESM
         const __filename = typeof import.meta !== 'undefined' && import.meta.url
@@ -45,8 +66,18 @@ export class SqliteExecutor {
 
         const platform = process.platform;
         const extension = platform === 'win32' ? '.exe' : '';
-        const binaryName = `sqlite-engine-${platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux'}-x64${extension}`;
+        const platformName = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux';
 
+        // First, try to find versioned binary in all possible directories
+        for (const dir of possibleDirs) {
+            const versionedPath = this.findVersionedBinary(dir, platform);
+            if (versionedPath && fs.existsSync(versionedPath)) {
+                return versionedPath;
+            }
+        }
+
+        // Fallback to non-versioned name
+        const binaryName = `sqlite-engine-${platformName}-x64${extension}`;
         for (const dir of possibleDirs) {
             const fullPath = path.join(dir, binaryName);
             if (fs.existsSync(fullPath)) {
@@ -62,7 +93,7 @@ export class SqliteExecutor {
                 return fullPath;
             }
         }
-        
+
         // If nothing found, return the preferred path (will trigger download)
         return path.join(possibleDirs[0], binaryName);
     }

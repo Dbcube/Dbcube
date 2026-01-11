@@ -11,6 +11,14 @@ import { spawn, ChildProcess } from "child_process";
 const globalTcpServers = new Map<string, { port: number, process: ChildProcess | null }>();
 const globalTcpConnections = new Map<string, net.Socket | null>();
 
+// Cola de peticiones para cada conexión (evita race conditions)
+const connectionQueues = new Map<string, Array<{
+    args: string[],
+    resolve: (value: any) => void,
+    reject: (reason: any) => void
+}>>();
+const connectionProcessing = new Map<string, boolean>();
+
 // Query Cache para evitar JSON.parse repetido
 const queryCache = new Map<string, any>();
 let cacheSize = 0;
@@ -30,7 +38,7 @@ class QueryEngine {
         this.config = this.setConfig(name);
         this.arguments = this.setArguments();
         this.timeout = timeout;
-        this.connectionId = `${name}_${this.config.type}_${this.config.config.DATABASE}_${this.config.config.HOST || 'localhost'}`;
+        this.connectionId = `${name}_query_engine_${this.config.type}_${this.config.config.DATABASE}_${this.config.config.HOST || 'localhost'}`;
         this.tcpPort = this.generatePort();
     }
 
@@ -130,15 +138,16 @@ class QueryEngine {
     }
 
     async run(binary: string, args: string[]): Promise<ResponseEngine> {
-        // Detectar si es una acción execute
+        // Detectar si es una acción execute de query_engine
         const actionIndex = args.findIndex(arg => arg === '--action');
         const isExecuteAction = actionIndex !== -1 && args[actionIndex + 1] === 'execute';
+        const isQueryEngine = binary === 'query_engine';
 
-        if (isExecuteAction) {
-            // Para consultas execute, usar servidor TCP
+        if (isQueryEngine && isExecuteAction) {
+            // Solo query_engine con execute usa servidor TCP con cola
             return this.executeWithTcpServer(args);
         } else {
-            // Para otras acciones (connect, disconnect, list), usar método normal
+            // Para otras acciones, usar método normal
             return this.createProcess(binary, args);
         }
     }
@@ -153,7 +162,7 @@ class QueryEngine {
             await this.waitForServerReady();
         }
 
-        // Enviar consulta via TCP (sin verificaciones adicionales para máxima velocidad)
+        // Enviar consulta via TCP con sistema de cola
         return this.sendTcpRequestFast(args);
     }
 
@@ -161,8 +170,13 @@ class QueryEngine {
         const maxRetries = 10;
         const retryDelay = 500; // 500ms entre intentos
 
+        const serverInfo = globalTcpServers.get(this.connectionId);
+        if (!serverInfo) {
+            throw new Error('Server not found');
+        }
+
         for (let i = 0; i < maxRetries; i++) {
-            if (await this.isServerResponding()) {
+            if (await this.isServerResponding(serverInfo.port)) {
                 return;
             }
             await this.sleep(retryDelay);
@@ -170,7 +184,7 @@ class QueryEngine {
         throw new Error('TCP server failed to become ready within timeout');
     }
 
-    private async isServerResponding(): Promise<boolean> {
+    private async isServerResponding(port: number): Promise<boolean> {
         return new Promise((resolve) => {
             const client = new net.Socket();
             const timeout = setTimeout(() => {
@@ -178,7 +192,7 @@ class QueryEngine {
                 resolve(false);
             }, 1000);
 
-            client.connect(this.tcpPort, '127.0.0.1', () => {
+            client.connect(port, '127.0.0.1', () => {
                 clearTimeout(timeout);
                 client.destroy();
                 resolve(true);
@@ -223,8 +237,7 @@ class QueryEngine {
         this.tcpPort = await this.findAvailablePort(this.tcpPort);
 
         return new Promise((resolve, reject) => {
-            // Iniciar el query-engine como servidor TCP
-            // Usar --tcp-port para el servidor TCP (diferente de --port que es para MySQL/PostgreSQL)
+            // Iniciar el query_engine como servidor TCP
             const serverArgs = [...this.arguments, '--action', 'server', '--tcp-port', this.tcpPort.toString()];
             const serverProcess = spawn(this.binary!['query_engine' as keyof BinaryType], serverArgs);
 
@@ -254,7 +267,7 @@ class QueryEngine {
             });
 
             serverProcess.stderr.on('data', (data) => {
-                console.error(`[TCP Server Error] ${data.toString().trim()}`);
+                console.error(`[query_engine TCP Server Error] ${data.toString().trim()}`);
             });
 
             serverProcess.on('close', (code) => {
@@ -270,112 +283,108 @@ class QueryEngine {
         });
     }
 
-    private async sendTcpRequest(args: string[]): Promise<ResponseEngine> {
+    private async sendTcpRequestFast(args: string[]): Promise<ResponseEngine> {
+        // Usar sistema de cola para serializar peticiones y evitar race conditions
+        return new Promise((resolve, reject) => {
+            // Agregar petición a la cola
+            let queue = connectionQueues.get(this.connectionId);
+            if (!queue) {
+                queue = [];
+                connectionQueues.set(this.connectionId, queue);
+            }
+
+            queue.push({ args, resolve, reject });
+
+            // Procesar cola si no se está procesando
+            this.processQueue();
+        });
+    }
+
+    private async processQueue(): Promise<void> {
+        // Si ya se está procesando esta cola, salir
+        if (connectionProcessing.get(this.connectionId)) {
+            return;
+        }
+
+        const queue = connectionQueues.get(this.connectionId);
+        if (!queue || queue.length === 0) {
+            return;
+        }
+
+        // Marcar como procesando
+        connectionProcessing.set(this.connectionId, true);
+
+        try {
+            // Obtener información del servidor
+            const serverInfo = globalTcpServers.get(this.connectionId);
+            if (!serverInfo) {
+                throw new Error('Server not initialized');
+            }
+
+            // Procesar peticiones de forma secuencial
+            while (queue.length > 0) {
+                const request = queue.shift();
+                if (!request) break;
+
+                try {
+                    // Verificar si hay conexión persistente
+                    let connection = globalTcpConnections.get(this.connectionId);
+
+                    if (!connection || connection.destroyed || connection.readyState !== 'open') {
+                        // Crear nueva conexión si no existe
+                        connection = await this.createNewConnection(serverInfo.port);
+                        globalTcpConnections.set(this.connectionId, connection);
+                    }
+
+                    // Ejecutar petición y esperar respuesta
+                    const result = await this.executeOnConnection(connection, request.args);
+                    request.resolve(result);
+                } catch (error) {
+                    // Si hay error, limpiar conexión y rechazar
+                    globalTcpConnections.delete(this.connectionId);
+                    request.reject(error);
+                }
+            }
+        } finally {
+            // Marcar como no procesando
+            connectionProcessing.set(this.connectionId, false);
+        }
+    }
+
+    private async createNewConnection(port: number): Promise<net.Socket> {
         return new Promise((resolve, reject) => {
             const client = new net.Socket();
-            let responseBuffer = '';
-            let isResolved = false;
+            client.setNoDelay(true);
+            client.setKeepAlive(true, 60000);
 
             const timeout = setTimeout(() => {
-                if (!isResolved) {
-                    isResolved = true;
-                    client.destroy();
-                    reject(new Error('TCP request timeout'));
-                }
-            }, this.timeout * 2); // Doble timeout para TCP requests
+                client.destroy();
+                reject(new Error('Connection timeout'));
+            }, 5000);
 
-            client.connect(this.tcpPort, '127.0.0.1', () => {
-                // Extraer el DML de los argumentos
-                const dmlIndex = args.findIndex(arg => arg === '--dml');
-                const dmlJson = dmlIndex !== -1 ? args[dmlIndex + 1] : null;
-
-                if (!dmlJson) {
-                    if (!isResolved) {
-                        isResolved = true;
-                        clearTimeout(timeout);
-                        client.destroy();
-                        reject(new Error('No DML found in arguments'));
-                    }
-                    return;
-                }
-
-                // Enviar comando con el formato correcto que espera el servidor TCP
-                const command = {
-                    action: 'execute',
-                    dml: dmlJson
-                };
-                client.write(JSON.stringify(command));
-            });
-
-            client.on('data', (data) => {
-                responseBuffer += data.toString();
-
-                // Buscar respuesta con formato PROCESS_RESPONSE: igual que en Engine
-                const match = responseBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match && !isResolved) {
-                    isResolved = true;
-                    clearTimeout(timeout);
-                    client.destroy();
-
-                    try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
-                        resolve({
-                            status: response.status,
-                            message: response.message,
-                            data: response.data
-                        });
-                    } catch (error) {
-                        reject(new Error('Failed to parse TCP response'));
-                    }
-                }
+            client.connect(port, '127.0.0.1', () => {
+                clearTimeout(timeout);
+                resolve(client);
             });
 
             client.on('error', (error) => {
-                if (!isResolved) {
-                    isResolved = true;
-                    clearTimeout(timeout);
-                    reject(error);
-                }
-            });
-
-            client.on('close', () => {
-                if (!isResolved) {
-                    clearTimeout(timeout);
-                    // Solo rechazar si no hay una respuesta válida
-                    if (!responseBuffer.includes('PROCESS_RESPONSE:')) {
-                        reject(new Error('Connection closed without valid response'));
-                    }
-                }
+                clearTimeout(timeout);
+                reject(error);
             });
         });
     }
 
-    private async sendTcpRequestFast(args: string[]): Promise<ResponseEngine> {
-        // Intentar usar conexión persistente primero
-        const existingConnection = globalTcpConnections.get(this.connectionId);
-
-        if (existingConnection && existingConnection.readyState === 'open') {
-            try {
-                return await this.sendOnExistingConnection(existingConnection, args);
-            } catch (error) {
-                // Si falla, remover y crear nueva conexión
-                globalTcpConnections.delete(this.connectionId);
-                existingConnection.destroy();
-            }
-        }
-
-        // Crear nueva conexión persistente
-        return await this.createPersistentConnection(args);
-    }
-
-    private async sendOnExistingConnection(connection: net.Socket, args: string[]): Promise<ResponseEngine> {
+    private async executeOnConnection(connection: net.Socket, args: string[]): Promise<ResponseEngine> {
         return new Promise((resolve, reject) => {
-            const dmlIndex = args.findIndex(arg => arg === '--dml');
-            const dmlJson = dmlIndex !== -1 ? args[dmlIndex + 1] : null;
+            // Convertir args en un objeto de comando
+            const command: any = {};
 
-            if (!dmlJson) {
-                reject(new Error('No DML found in arguments'));
-                return;
+            for (let i = 0; i < args.length; i += 2) {
+                if (args[i].startsWith('--')) {
+                    const key = args[i].substring(2); // Remover '--'
+                    const value = args[i + 1];
+                    command[key] = value;
+                }
             }
 
             let responseBuffer = '';
@@ -384,13 +393,11 @@ class QueryEngine {
             const timeout = setTimeout(() => {
                 if (!isResolved) {
                     isResolved = true;
-                    connection.off('data', onData);
-                    connection.off('error', onError);
-                    // Don't destroy - let it timeout naturally for reuse
-                    globalTcpConnections.delete(this.connectionId);
-                    reject(new Error('TCP request timeout'));
+                    connection.removeListener('data', onData);
+                    connection.removeListener('error', onError);
+                    reject(new Error('Request timeout'));
                 }
-            }, this.timeout); // Use instance timeout (default 30s)
+            }, this.timeout);
 
             const onData = (data: Buffer) => {
                 responseBuffer += data.toString();
@@ -398,8 +405,8 @@ class QueryEngine {
                 if (match && !isResolved) {
                     isResolved = true;
                     clearTimeout(timeout);
-                    connection.off('data', onData);
-                    connection.off('error', onError);
+                    connection.removeListener('data', onData);
+                    connection.removeListener('error', onError);
 
                     try {
                         const response: ProcessResponse = JSON.parse(match[1]);
@@ -409,7 +416,7 @@ class QueryEngine {
                             data: response.data
                         });
                     } catch (error) {
-                        reject(new Error('Failed to parse TCP response'));
+                        reject(new Error('Failed to parse response'));
                     }
                 }
             };
@@ -418,8 +425,8 @@ class QueryEngine {
                 if (!isResolved) {
                     isResolved = true;
                     clearTimeout(timeout);
-                    connection.off('data', onData);
-                    connection.off('error', onError);
+                    connection.removeListener('data', onData);
+                    connection.removeListener('error', onError);
                     reject(error);
                 }
             };
@@ -427,151 +434,8 @@ class QueryEngine {
             connection.on('data', onData);
             connection.on('error', onError);
 
-            // Enviar comando
-            const command = {
-                action: 'execute',
-                dml: dmlJson
-            };
+            // Enviar comando como JSON
             connection.write(JSON.stringify(command));
-        });
-    }
-
-    private async createPersistentConnection(args: string[]): Promise<ResponseEngine> {
-        return new Promise((resolve, reject) => {
-            // Intentar reutilizar conexión existente
-            let client = globalTcpConnections.get(this.connectionId);
-            let isNewConnection = false;
-
-            if (!client || client.destroyed) {
-                // Crear nueva conexión si no existe o está destruida
-                client = new net.Socket();
-                isNewConnection = true;
-
-                // Configurar socket para máxima velocidad y estabilidad
-                client.setNoDelay(true); // Disable Nagle's algorithm
-                client.setKeepAlive(true, 60000); // Keep connection alive
-                client.setMaxListeners(20); // Aumentar listeners para múltiples requests
-            }
-
-            let responseBuffer = '';
-            let isResolved = false;
-
-            const timeout = setTimeout(() => {
-                if (!isResolved) {
-                    isResolved = true;
-                    client!.removeListener('data', dataHandler);
-                    globalTcpConnections.delete(this.connectionId);
-                    reject(new Error('TCP connection timeout'));
-                }
-            }, this.timeout);
-
-            const executeQuery = () => {
-                const dmlIndex = args.findIndex(arg => arg === '--dml');
-                const dmlJson = dmlIndex !== -1 ? args[dmlIndex + 1] : null;
-
-                if (!dmlJson) {
-                    clearTimeout(timeout);
-                    if (!isResolved) {
-                        isResolved = true;
-                        reject(new Error('No DML found in arguments'));
-                    }
-                    return;
-                }
-
-                // Enviar comando
-                const command = {
-                    action: 'execute',
-                    dml: dmlJson
-                };
-
-                const commandStr = JSON.stringify(command);
-
-                // Manejo de backpressure: verificar si el buffer está lleno
-                const canWrite = client!.write(commandStr);
-                if (!canWrite) {
-                    // Buffer lleno, esperar el evento 'drain'
-                    client!.once('drain', () => {
-                        // Buffer vaciado, listo para más datos
-                    });
-                }
-            };
-
-            // Handler para datos recibidos (temporal para esta request)
-            const dataHandler = (data: Buffer) => {
-                responseBuffer += data.toString();
-                const match = responseBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match && !isResolved) {
-                    isResolved = true;
-                    clearTimeout(timeout);
-
-                    try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
-
-                        // Limpiar buffer para próxima request
-                        responseBuffer = '';
-
-                        // Remover listener temporal de data
-                        client!.removeListener('data', dataHandler);
-
-                        resolve({
-                            status: response.status,
-                            message: response.message,
-                            data: response.data
-                        });
-                    } catch (error) {
-                        client!.removeListener('data', dataHandler);
-                        reject(new Error('Failed to parse TCP response'));
-                    }
-                }
-            };
-
-            // Handler para errores (permanente si es nueva conexión)
-            const errorHandler = (error: Error) => {
-                if (!isResolved) {
-                    isResolved = true;
-                    clearTimeout(timeout);
-                    globalTcpConnections.delete(this.connectionId);
-                    client!.removeListener('data', dataHandler);
-                    reject(error);
-                }
-            };
-
-            // Handler para cierre de conexión (permanente si es nueva conexión)
-            const closeHandler = () => {
-                globalTcpConnections.delete(this.connectionId);
-                if (!isResolved) {
-                    isResolved = true;
-                    clearTimeout(timeout);
-                    client!.removeListener('data', dataHandler);
-                    reject(new Error('Connection closed unexpectedly'));
-                }
-            };
-
-            if (isNewConnection) {
-                // Nueva conexión: conectar primero
-                client!.connect(this.tcpPort, '127.0.0.1', () => {
-                    clearTimeout(timeout);
-
-                    // Guardar conexión para reutilización
-                    globalTcpConnections.set(this.connectionId, client!);
-
-                    // Agregar handlers permanentes
-                    client!.on('error', errorHandler);
-                    client!.on('close', closeHandler);
-
-                    // Agregar handler temporal de data para esta request
-                    client!.on('data', dataHandler);
-
-                    executeQuery();
-                });
-            } else {
-                // Conexión existente: usar directamente
-                clearTimeout(timeout);
-
-                // Agregar handler temporal de data para esta request
-                client!.on('data', dataHandler);
-                executeQuery();
-            }
         });
     }
 
