@@ -1,8 +1,8 @@
-const { default: chalk } = require('chalk');
-const { default: alwait } = require('alwait');
+const chalk = require('chalk');
+const alwait = require('alwait');
 const ConfigFileUtils = require('../../../../utils/ConfigFileUtils');
 const { select, input } = require('@inquirer/prompts');
-const { default: ora } = require('ora');
+const ora = require('ora');
 const { execSync } = require('child_process');
 const path = require('path');
 

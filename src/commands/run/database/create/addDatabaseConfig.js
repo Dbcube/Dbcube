@@ -1,11 +1,11 @@
-const { default: chalk } = require('chalk');
-const { default: alwait } = require('alwait');
+const chalk = require('chalk');
+const alwait = require('alwait');
 const ConfigFileUtils = require('../../../../utils/ConfigFileUtils');
 const path = require('path');
 
 // Importar las funciones de @inquirer/prompts
 const { select, input, password, confirm, Separator } = require('@inquirer/prompts');
-const { default: ora } = require('ora');
+const ora = require('ora');
 const Config = require('../../../../utils/Config');
 
 // Obtener los argumentos pasados al comando

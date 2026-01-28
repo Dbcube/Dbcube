@@ -1,7 +1,7 @@
-const { default: chalk } = require('chalk');
-const { default: alwait } = require('alwait');
-const { default: ora } = require('ora');
-const { default: Schema } = require('@dbcube/schema-builder');
+const chalk = require('chalk');
+const alwait = require('alwait');
+const ora = require('ora');
+const Schema = require('@dbcube/schema-builder');
 
 // Obtener los argumentos pasados al comando
 const args = process.argv.slice(2);

@@ -1,4 +1,4 @@
-const { default: chalk } = require('chalk');
+const chalk = require('chalk');
 
 /**
  * Shows help information with all available Dbcube CLI commands

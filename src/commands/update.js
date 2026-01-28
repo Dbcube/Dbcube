@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-const { default: chalk } = require('chalk');
-const { default: ora } = require('ora');
+const chalk = require('chalk');
+const ora = require('ora');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');

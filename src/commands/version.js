@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { default: chalk } = require('chalk');
+const chalk = require('chalk');
 
 /**
  * Muestra la versión actual del CLI de Dbcube
