@@ -868,7 +868,48 @@ fn remove_process_from_registry(id: &str) -> Result<()> {
 fn format_value_for_sql(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(s) => {
-            // Escapar caracteres especiales para SQL
+            // Detectar y convertir fechas a formato SQL estándar
+            // Formatos soportados:
+            // - Solo fecha: "2024-01-15" o "2004-03-16"
+            // - ISO 8601 con hora: "2024-01-15T10:30:00.000Z" o "2024-01-15T10:30:00Z"
+            // - ISO sin Z: "2024-01-15T10:30:00"
+
+            // Verificar si es formato de fecha YYYY-MM-DD (con o sin hora)
+            if s.len() >= 10 && s.chars().nth(4) == Some('-') && s.chars().nth(7) == Some('-') {
+                // Es formato de fecha válido
+                if s.contains('T') && s.len() >= 19 {
+                    // Tiene hora: "2024-01-15T10:30:00[.ms][Z/+offset]"
+                    let date_part = if s.contains('Z') {
+                        s.split('Z').next().unwrap_or(s)
+                    } else if s.contains('+') {
+                        s.split('+').next().unwrap_or(s)
+                    } else if s.contains('.') {
+                        s.split('.').next().unwrap_or(s)
+                    } else {
+                        s.as_str()
+                    };
+
+                    // Reemplazar 'T' por espacio: "YYYY-MM-DD HH:MM:SS"
+                    let sql_datetime = date_part.replace('T', " ");
+                    return format!("'{}'", sql_datetime);
+                } else if s.len() == 10 {
+                    // Solo fecha sin hora: "YYYY-MM-DD"
+                    // Verificar que los caracteres sean válidos (números y guiones)
+                    let is_valid_date = s.chars().enumerate().all(|(i, c)| {
+                        if i == 4 || i == 7 {
+                            c == '-'
+                        } else {
+                            c.is_ascii_digit()
+                        }
+                    });
+
+                    if is_valid_date {
+                        return format!("'{}'", s);
+                    }
+                }
+            }
+
+            // Si no es fecha, escapar caracteres especiales para SQL
             let escaped = s.replace("'", "''").replace("\\", "\\\\");
             format!("'{}'", escaped)
         }
@@ -879,7 +920,7 @@ fn format_value_for_sql(value: &serde_json::Value) -> String {
             let values: Vec<String> = arr.iter().map(format_value_for_sql).collect();
             format!("({})", values.join(", "))
         }
-        _ => "NULL".to_string(),  // Cambiar * => por _ =>
+        _ => "NULL".to_string(),
     }
 }
 
@@ -1445,18 +1486,26 @@ fn get_or_create_prepared_insert(table: &str, columns: &[String], motor: &str) -
     query
 }
 
+fn quote_identifier(name: &str, motor: &str) -> String {
+    match motor {
+        "mysql" => format!("`{}`", name),
+        _ => format!("\"{}\"", name),
+    }
+}
+
 // Builder optimizado para queries INSERT
 fn build_insert_query(table: &str, columns: &[String], motor: &str) -> String {
+    let quoted_cols: Vec<String> = columns.iter().map(|c| quote_identifier(c, motor)).collect();
     match motor {
         "mysql" | "postgresql" | "sqlite" => {
             let placeholders: Vec<String> = (0..columns.len()).map(|_| "?".to_string()).collect();
             format!("INSERT INTO {} ({}) VALUES ({})",
                 table,
-                columns.join(", "),
+                quoted_cols.join(", "),
                 placeholders.join(", ")
             )
         }
-        _ => format!("INSERT INTO {} ({}) VALUES", table, columns.join(", "))
+        _ => format!("INSERT INTO {} ({}) VALUES", table, quoted_cols.join(", "))
     }
 }
 
@@ -1848,7 +1897,7 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
                         columns.insert(0, "uuid".to_string());
                     }
 
-                    query.push_str(&format!("({}) VALUES ", columns.join(", ")));
+                    query.push_str(&format!("({}) VALUES ", columns.iter().map(|c| quote_identifier(c, motor)).collect::<Vec<_>>().join(", ")));
 
                     let mut values_clauses = Vec::new();
                     for record in data_array {
@@ -1888,7 +1937,7 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
                 let mut query = format!("UPDATE {} SET ", dml.table);
                 
                 let set_clauses: Vec<String> = data_obj.iter()
-                    .map(|(key, value)| format!("{} = {}", key, format_value_for_sql(value)))
+                    .map(|(key, value)| format!("{} = {}", quote_identifier(key, motor), format_value_for_sql(value)))
                     .collect();
                 
                 query.push_str(&set_clauses.join(", "));
@@ -2113,7 +2162,7 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
 
     // 2. Determinar tipo de operación para smart pool selection
     let operation_type = match dml.query_type.as_str() {
-        "select" => OperationType::Read,
+        "select" | "columns" => OperationType::Read,
         "insert" | "update" => OperationType::Write,
         "delete" => OperationType::Critical,
         _ => OperationType::Read,
@@ -2243,12 +2292,32 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
         Vec::new()
     };
 
-    let query = translate_dml_to_sql(dml, "mysql")?;
-    println!("🔍 Generated MySQL query: {}", query);
-
     // Para operaciones críticas, usar transacciones automáticas
     match dml.query_type.as_str() {
+        "columns" => {
+            let query = format!("SHOW COLUMNS FROM `{}`", dml.table);
+            println!("🔍 Getting columns for table: {}", dml.table);
+
+            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let mut data = Vec::new();
+
+            for row in rows {
+                let column_name: String = row.try_get("Field")?;
+                data.push(serde_json::json!({
+                    "column_name": column_name
+                }));
+            }
+
+            Ok(QueryResult {
+                success: true,
+                data,
+                message: "Columns retrieved successfully".to_string(),
+            })
+        }
         "insert" | "update" | "delete" => {
+            let query = translate_dml_to_sql(dml, "mysql")?;
+            println!("🔍 Generated MySQL query: {}", query);
+
             let mut tx = pool.begin().await.with_context(|| "Failed to begin MySQL transaction")?;
 
             let result = match dml.query_type.as_str() {
@@ -2291,6 +2360,9 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
             }
         }
         "select" => {
+            let query = translate_dml_to_sql(dml, "mysql")?;
+            println!("🔍 Generated MySQL query: {}", query);
+
             let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
 
@@ -2322,10 +2394,9 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
         Vec::new()
     };
 
-    let query = translate_dml_to_sql(dml, "postgresql")?;
-
     match dml.query_type.as_str() {
         "select" => {
+            let query = translate_dml_to_sql(dml, "postgresql")?;
             println!("🔍 Generated PostgreSQL query: {}", query);
             let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
@@ -2347,6 +2418,7 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
             })
         }
         "insert" => {
+            let query = translate_dml_to_sql(dml, "postgresql")?;
             println!("🔍 Generated PostgreSQL query: {}", query);
             let result = sqlx::query(&query).execute(pool).await?;
             Ok(QueryResult {
@@ -2358,7 +2430,31 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
                 message: "Insert executed successfully".to_string(),
             })
         }
+        "columns" => {
+            let query = format!(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = '{}' ORDER BY ordinal_position",
+                dml.table
+            );
+            println!("🔍 Getting columns for table: {}", dml.table);
+
+            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let mut data = Vec::new();
+
+            for row in rows {
+                let column_name: String = row.try_get("column_name")?;
+                data.push(serde_json::json!({
+                    "column_name": column_name
+                }));
+            }
+
+            Ok(QueryResult {
+                success: true,
+                data,
+                message: "Columns retrieved successfully".to_string(),
+            })
+        }
         _ => {
+            let query = translate_dml_to_sql(dml, "postgresql")?;
             println!("🔍 Generated PostgreSQL query: {}", query);
             let result = sqlx::query(&query).execute(pool).await?;
             Ok(QueryResult {
@@ -2378,11 +2474,10 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
         Vec::new()
     };
 
-    let query = translate_dml_to_sql(dml, "sqlite")?;
-    println!("🔍 Generated SQLite query: {}", query);
-
     match dml.query_type.as_str() {
         "select" => {
+            let query = translate_dml_to_sql(dml, "sqlite")?;
+            println!("🔍 Generated SQLite query: {}", query);
             let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
 
@@ -2403,6 +2498,8 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
             })
         }
         "insert" => {
+            let query = translate_dml_to_sql(dml, "sqlite")?;
+            println!("🔍 Generated SQLite query: {}", query);
             let result = sqlx::query(&query).execute(pool).await?;
             Ok(QueryResult {
                 success: true,
@@ -2413,7 +2510,29 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
                 message: "Insert executed successfully".to_string(),
             })
         }
+        "columns" => {
+            let query = format!("PRAGMA table_info({})", dml.table);
+            println!("🔍 Getting columns for table: {}", dml.table);
+
+            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let mut data = Vec::new();
+
+            for row in rows {
+                let column_name: String = row.try_get("name")?;
+                data.push(serde_json::json!({
+                    "column_name": column_name
+                }));
+            }
+
+            Ok(QueryResult {
+                success: true,
+                data,
+                message: "Columns retrieved successfully".to_string(),
+            })
+        }
         _ => {
+            let query = translate_dml_to_sql(dml, "sqlite")?;
+            println!("🔍 Generated SQLite query: {}", query);
             let result = sqlx::query(&query).execute(pool).await?;
             Ok(QueryResult {
                 success: true,
@@ -2422,6 +2541,27 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
             })
         }
     }
+}
+
+// Función auxiliar para construir estructura jerárquica de columnas MongoDB
+fn build_mongodb_column_structure(doc: &mongodb::bson::Document) -> serde_json::Value {
+    let mut columns = Vec::new();
+    let mut submenu = serde_json::Map::new();
+
+    for (key, value) in doc.iter() {
+        columns.push(key.clone());
+
+        // Si el valor es un documento anidado, procesarlo recursivamente
+        if let mongodb::bson::Bson::Document(nested_doc) = value {
+            let nested_structure = build_mongodb_column_structure(nested_doc);
+            submenu.insert(key.clone(), nested_structure);
+        }
+    }
+
+    serde_json::json!({
+        "columns": columns,
+        "submenu": submenu
+    })
 }
 
 async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<QueryResult> {
@@ -2571,6 +2711,33 @@ async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<Quer
                 message: "Delete executed successfully".to_string(),
             })
         }
+        "columns" => {
+            println!("🔍 Getting columns for collection: {}", dml.table);
+
+            // Obtener un documento de muestra para extraer los campos
+            let sample_doc = collection.find_one(mongodb::bson::doc! {}).await?;
+
+            if let Some(doc) = sample_doc {
+                // Construir estructura jerárquica
+                let structure = build_mongodb_column_structure(&doc);
+
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![structure],
+                    message: "Columns retrieved successfully".to_string(),
+                })
+            } else {
+                // Si no hay documentos, devolver estructura vacía
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({
+                        "columns": [],
+                        "submenu": {}
+                    })],
+                    message: "No documents found in collection".to_string(),
+                })
+            }
+        }
         _ => {
             // Check if it's an aggregation operation
             if let Some(ref aggregation) = dml.aggregation {
@@ -2717,9 +2884,17 @@ fn convert_sqlite_value(row: &sqlx::sqlite::SqliteRow, index: usize) -> serde_js
 // Función para convertir valores de MySQL
 fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json::Value {
     use sqlx::Row;
-    use chrono::{NaiveDateTime, DateTime, Utc};
+    use chrono::{NaiveDateTime, NaiveDate, DateTime, Utc};
 
-    // Try DateTime types first (TIMESTAMP, DATETIME)
+    // Try DATE type first (solo fecha sin hora)
+    if let Ok(value) = row.try_get::<Option<NaiveDate>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d").to_string()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    // Try DateTime types (TIMESTAMP, DATETIME)
     if let Ok(value) = row.try_get::<Option<NaiveDateTime>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string()),
@@ -2770,9 +2945,17 @@ fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json:
 // Función para convertir valores de PostgreSQL
 fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_json::Value {
     use sqlx::Row;
-    use chrono::{NaiveDateTime, DateTime, Utc};
+    use chrono::{NaiveDateTime, NaiveDate, DateTime, Utc};
 
-    // Try DateTime types first (TIMESTAMP, TIMESTAMPTZ)
+    // Try DATE type first (solo fecha sin hora)
+    if let Ok(value) = row.try_get::<Option<NaiveDate>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d").to_string()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    // Try DateTime types (TIMESTAMP, TIMESTAMPTZ)
     if let Ok(value) = row.try_get::<Option<NaiveDateTime>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string()),
