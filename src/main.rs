@@ -178,6 +178,9 @@ impl ProcessResponse {
         println!("PROCESS_RESPONSE:{}", serde_json::to_string(self).unwrap());
         io::stdout().flush().unwrap();
         io::stderr().flush().unwrap();
+
+        // Terminar el proceso inmediatamente después de imprimir la respuesta
+        std::process::exit(if self.status == 200 { 0 } else { 1 });
     }
 }
 

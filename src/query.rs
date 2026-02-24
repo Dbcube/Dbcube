@@ -138,7 +138,14 @@ impl QueryGenerator {
             .unwrap_or(false);
 
         match database_type {
-            "sqlite" | "mysql" | "postgresql" => {
+            "mysql" => {
+                if if_exists {
+                    Ok(format!("DROP TABLE IF EXISTS `{}`;", operation.target))
+                } else {
+                    Ok(format!("DROP TABLE `{}`;", operation.target))
+                }
+            }
+            "sqlite" | "postgresql" => {
                 if if_exists {
                     Ok(format!("DROP TABLE IF EXISTS {};", operation.target))
                 } else {
@@ -279,12 +286,12 @@ impl QueryGenerator {
                 if if_not_exists {
                     // MySQL: generar query condicional usando información del esquema
                     Ok(format!(
-                        "-- Verificar si la columna existe: SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_NAME='{}' AND COLUMN_NAME='{}';\nALTER TABLE {} ADD COLUMN {};",
+                        "-- Verificar si la columna existe: SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_NAME='{}' AND COLUMN_NAME='{}';\nALTER TABLE `{}` ADD COLUMN {};",
                         operation.target, column_name, operation.target, col_def
                     ))
                 } else {
                     Ok(format!(
-                        "ALTER TABLE {} ADD COLUMN {};",
+                        "ALTER TABLE `{}` ADD COLUMN {};",
                         operation.target, col_def
                     ))
                 }
@@ -638,16 +645,35 @@ impl QueryGenerator {
         table_data.columns.as_ref()
     }
 
+    // Función auxiliar para obtener las constraints de TableData
+    fn get_constraints_from_table_data<'a>(
+        &self,
+        table_data: &'a TableData,
+    ) -> Option<&'a serde_json::Value> {
+        if let Some(definition) = &table_data.definition {
+            if let Some(constraints) = &definition.constraints {
+                return Some(constraints);
+            }
+        }
+        table_data.constraints.as_ref()
+    }
+
     fn generate_sqlite_create_table(
         &self,
         table_name: &str,
         table_data: &TableData,
     ) -> Result<String> {
-        let columns = self.build_sqlite_columns(table_data)?;
+        let mut all_parts = self.build_sqlite_columns(table_data)?;
+
+        // Agregar constraints (foreign keys, unique, etc.)
+        if let Some(constraints) = self.get_constraints_from_table_data(table_data) {
+            all_parts.extend(self.build_sqlite_constraints(constraints)?);
+        }
+
         Ok(format!(
             "CREATE TABLE {} ({});",
             table_name,
-            columns.join(", ")
+            all_parts.join(", ")
         ))
     }
 
@@ -656,11 +682,17 @@ impl QueryGenerator {
         table_name: &str,
         table_data: &TableData,
     ) -> Result<String> {
-        let columns = self.build_sqlite_columns(table_data)?;
+        let mut all_parts = self.build_sqlite_columns(table_data)?;
+
+        // Agregar constraints (foreign keys, unique, etc.)
+        if let Some(constraints) = self.get_constraints_from_table_data(table_data) {
+            all_parts.extend(self.build_sqlite_constraints(constraints)?);
+        }
+
         Ok(format!(
             "CREATE TABLE IF NOT EXISTS {} ({});",
             table_name,
-            columns.join(", ")
+            all_parts.join(", ")
         ))
     }
 
@@ -714,17 +746,68 @@ impl QueryGenerator {
         Ok(columns)
     }
 
+    fn build_sqlite_constraints(&self, constraints: &serde_json::Value) -> Result<Vec<String>> {
+        let mut constraint_defs = Vec::new();
+
+        // Procesar foreign keys
+        if let Some(foreign_keys) = constraints.get("foreign_keys").and_then(|v| v.as_array()) {
+            for fk in foreign_keys {
+                if let (Some(column), Some(references)) = (
+                    fk.get("column").and_then(|v| v.as_str()),
+                    fk.get("references").and_then(|v| v.as_object())
+                ) {
+                    if let (Some(ref_table), Some(ref_column)) = (
+                        references.get("table").and_then(|v| v.as_str()),
+                        references.get("column").and_then(|v| v.as_str())
+                    ) {
+                        let mut fk_def = format!(
+                            "FOREIGN KEY ({}) REFERENCES {}({})",
+                            column, ref_table, ref_column
+                        );
+
+                        // Agregar ON DELETE y ON UPDATE si están definidos
+                        if let Some(on_delete) = references.get("onDelete").and_then(|v| v.as_str()) {
+                            fk_def.push_str(&format!(" ON DELETE {}", on_delete.to_uppercase()));
+                        }
+                        if let Some(on_update) = references.get("onUpdate").and_then(|v| v.as_str()) {
+                            fk_def.push_str(&format!(" ON UPDATE {}", on_update.to_uppercase()));
+                        }
+
+                        constraint_defs.push(fk_def);
+                    }
+                }
+            }
+        }
+
+        // Procesar unique constraints
+        if let Some(unique_constraints) = constraints.get("unique_constraints").and_then(|v| v.as_array()) {
+            for unique_col in unique_constraints {
+                if let Some(col_name) = unique_col.as_str() {
+                    constraint_defs.push(format!("UNIQUE ({})", col_name));
+                }
+            }
+        }
+
+        Ok(constraint_defs)
+    }
+
     // [Resto de métodos permanecen igual con los mismos cambios...]
     fn generate_mysql_create_table(
         &self,
         table_name: &str,
         table_data: &TableData,
     ) -> Result<String> {
-        let columns = self.build_mysql_columns(table_data)?;
+        let mut all_parts = self.build_mysql_columns(table_data)?;
+
+        // Agregar constraints (foreign keys, unique, indexes, etc.)
+        if let Some(constraints) = self.get_constraints_from_table_data(table_data) {
+            all_parts.extend(self.build_mysql_constraints(constraints)?);
+        }
+
         Ok(format!(
-            "CREATE TABLE {} ({});",
+            "CREATE TABLE `{}` ({});",
             table_name,
-            columns.join(", ")
+            all_parts.join(", ")
         ))
     }
 
@@ -733,11 +816,17 @@ impl QueryGenerator {
         table_name: &str,
         table_data: &TableData,
     ) -> Result<String> {
-        let columns = self.build_mysql_columns(table_data)?;
+        let mut all_parts = self.build_mysql_columns(table_data)?;
+
+        // Agregar constraints (foreign keys, unique, indexes, etc.)
+        if let Some(constraints) = self.get_constraints_from_table_data(table_data) {
+            all_parts.extend(self.build_mysql_constraints(constraints)?);
+        }
+
         let query = format!(
-            "CREATE TABLE IF NOT EXISTS {} ({});",
+            "CREATE TABLE IF NOT EXISTS `{}` ({});",
             table_name,
-            columns.join(", ")
+            all_parts.join(", ")
         );
         eprintln!("DEBUG MySQL CREATE TABLE query: {}", query);
         Ok(query)
@@ -752,7 +841,7 @@ impl QueryGenerator {
                 let column_name = column.name.as_ref().unwrap_or(column_key);
 
                 let mut col_def = format!(
-                    "{} {}",
+                    "`{}` {}",
                     column_name,
                     self.map_type_to_mysql(&column.column_type, &column.length)
                 );
@@ -798,16 +887,101 @@ impl QueryGenerator {
         Ok(columns)
     }
 
+    fn build_mysql_constraints(&self, constraints: &serde_json::Value) -> Result<Vec<String>> {
+        let mut constraint_defs = Vec::new();
+
+        // Procesar foreign keys
+        if let Some(foreign_keys) = constraints.get("foreign_keys").and_then(|v| v.as_array()) {
+            for fk in foreign_keys {
+                if let (Some(column), Some(references)) = (
+                    fk.get("column").and_then(|v| v.as_str()),
+                    fk.get("references").and_then(|v| v.as_object())
+                ) {
+                    if let (Some(ref_table), Some(ref_column)) = (
+                        references.get("table").and_then(|v| v.as_str()),
+                        references.get("column").and_then(|v| v.as_str())
+                    ) {
+                        let mut fk_def = format!(
+                            "FOREIGN KEY (`{}`) REFERENCES `{}`(`{}`)",
+                            column, ref_table, ref_column
+                        );
+
+                        // Agregar ON DELETE y ON UPDATE si están definidos
+                        if let Some(on_delete) = references.get("onDelete").and_then(|v| v.as_str()) {
+                            fk_def.push_str(&format!(" ON DELETE {}", on_delete.to_uppercase()));
+                        }
+                        if let Some(on_update) = references.get("onUpdate").and_then(|v| v.as_str()) {
+                            fk_def.push_str(&format!(" ON UPDATE {}", on_update.to_uppercase()));
+                        }
+
+                        constraint_defs.push(fk_def);
+                    }
+                }
+            }
+        }
+
+        // Procesar unique constraints
+        if let Some(unique_constraints) = constraints.get("unique_constraints").and_then(|v| v.as_array()) {
+            for unique_col in unique_constraints {
+                if let Some(col_name) = unique_col.as_str() {
+                    constraint_defs.push(format!("UNIQUE (`{}`)", col_name));
+                }
+            }
+        }
+
+        // Procesar indexes (MySQL soporta INDEX en CREATE TABLE)
+        if let Some(indexes) = constraints.get("indexes").and_then(|v| v.as_array()) {
+            for index in indexes {
+                if let Some(index_obj) = index.as_object() {
+                    if let (Some(name), Some(columns)) = (
+                        index_obj.get("name").and_then(|v| v.as_str()),
+                        index_obj.get("columns").and_then(|v| v.as_array())
+                    ) {
+                        let col_names: Vec<&str> = columns
+                            .iter()
+                            .filter_map(|c| c.as_str())
+                            .collect();
+
+                        if !col_names.is_empty() {
+                            let is_unique = index_obj.get("unique")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+
+                            // Escapar nombres de columnas con backticks
+                            let escaped_cols: Vec<String> = col_names.iter()
+                                .map(|col| format!("`{}`", col))
+                                .collect();
+
+                            if is_unique {
+                                constraint_defs.push(format!("UNIQUE INDEX `{}` ({})", name, escaped_cols.join(", ")));
+                            } else {
+                                constraint_defs.push(format!("INDEX `{}` ({})", name, escaped_cols.join(", ")));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(constraint_defs)
+    }
+
     fn generate_postgresql_create_table(
         &self,
         table_name: &str,
         table_data: &TableData,
     ) -> Result<String> {
-        let columns = self.build_postgresql_columns(table_data)?;
+        let mut all_parts = self.build_postgresql_columns(table_data)?;
+
+        // Agregar constraints (foreign keys, unique, indexes, etc.)
+        if let Some(constraints) = self.get_constraints_from_table_data(table_data) {
+            all_parts.extend(self.build_postgresql_constraints(constraints)?);
+        }
+
         Ok(format!(
             "CREATE TABLE {} ({});",
             table_name,
-            columns.join(", ")
+            all_parts.join(", ")
         ))
     }
 
@@ -816,11 +990,17 @@ impl QueryGenerator {
         table_name: &str,
         table_data: &TableData,
     ) -> Result<String> {
-        let columns = self.build_postgresql_columns(table_data)?;
+        let mut all_parts = self.build_postgresql_columns(table_data)?;
+
+        // Agregar constraints (foreign keys, unique, indexes, etc.)
+        if let Some(constraints) = self.get_constraints_from_table_data(table_data) {
+            all_parts.extend(self.build_postgresql_constraints(constraints)?);
+        }
+
         Ok(format!(
             "CREATE TABLE IF NOT EXISTS {} ({});",
             table_name,
-            columns.join(", ")
+            all_parts.join(", ")
         ))
     }
 
@@ -866,6 +1046,54 @@ impl QueryGenerator {
         }
 
         Ok(columns)
+    }
+
+    fn build_postgresql_constraints(&self, constraints: &serde_json::Value) -> Result<Vec<String>> {
+        let mut constraint_defs = Vec::new();
+
+        // Procesar foreign keys
+        if let Some(foreign_keys) = constraints.get("foreign_keys").and_then(|v| v.as_array()) {
+            for fk in foreign_keys {
+                if let (Some(column), Some(references)) = (
+                    fk.get("column").and_then(|v| v.as_str()),
+                    fk.get("references").and_then(|v| v.as_object())
+                ) {
+                    if let (Some(ref_table), Some(ref_column)) = (
+                        references.get("table").and_then(|v| v.as_str()),
+                        references.get("column").and_then(|v| v.as_str())
+                    ) {
+                        let mut fk_def = format!(
+                            "FOREIGN KEY ({}) REFERENCES {}({})",
+                            column, ref_table, ref_column
+                        );
+
+                        // Agregar ON DELETE y ON UPDATE si están definidos
+                        if let Some(on_delete) = references.get("onDelete").and_then(|v| v.as_str()) {
+                            fk_def.push_str(&format!(" ON DELETE {}", on_delete.to_uppercase()));
+                        }
+                        if let Some(on_update) = references.get("onUpdate").and_then(|v| v.as_str()) {
+                            fk_def.push_str(&format!(" ON UPDATE {}", on_update.to_uppercase()));
+                        }
+
+                        constraint_defs.push(fk_def);
+                    }
+                }
+            }
+        }
+
+        // Procesar unique constraints
+        if let Some(unique_constraints) = constraints.get("unique_constraints").and_then(|v| v.as_array()) {
+            for unique_col in unique_constraints {
+                if let Some(col_name) = unique_col.as_str() {
+                    constraint_defs.push(format!("UNIQUE ({})", col_name));
+                }
+            }
+        }
+
+        // Para PostgreSQL, los indexes se crean con CREATE INDEX separado, no en CREATE TABLE
+        // pero podemos incluirlos como comentario o ignorarlos aquí
+
+        Ok(constraint_defs)
     }
 
     fn generate_mongodb_create_collection(

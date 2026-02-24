@@ -581,7 +581,31 @@ impl ColumnProcessor {
             conditions: None,
         });
 
-        // 3. Limpiar metadata
+        // 3. Crear tabla de metadata si no existe
+        dml_actions.push(DMLAction {
+            operation: "create_table_if_not_exists".to_string(),
+            target: "dbcube_metadata_config".to_string(),
+            data: json!({
+                "definition": {
+                    "columns": {
+                        "id": {"type": "INTEGER", "primary": true, "auto_increment": true, "nullable": false},
+                        "name": {"type": "TEXT", "nullable": false},
+                        "description": {"type": "TEXT", "nullable": true},
+                        "database_ref": {"type": "TEXT", "nullable": true},
+                        "type": {"type": "TEXT", "nullable": false}
+                    },
+                    "constraints": {
+                        "primary_keys": ["id"],
+                        "foreign_keys": [],
+                        "unique_constraints": [],
+                        "indexes": []
+                    }
+                }
+            }),
+            conditions: None,
+        });
+
+        // 4. Limpiar metadata
         dml_actions.push(DMLAction {
             operation: "delete".to_string(),
             target: "dbcube_metadata_config".to_string(),
@@ -591,7 +615,7 @@ impl ColumnProcessor {
             })),
         });
 
-        // 4. Registrar en metadata
+        // 5. Registrar en metadata
         dml_actions.push(DMLAction {
             operation: "insert".to_string(),
             target: "dbcube_metadata_config".to_string(),
@@ -604,7 +628,7 @@ impl ColumnProcessor {
             conditions: None,
         });
 
-        // 5. Manejar computes
+        // 6. Manejar computes
         let compute_actions =
             self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
         dml_actions.extend(compute_actions);
@@ -629,6 +653,30 @@ impl ColumnProcessor {
                 "definition": table_definition,
                 "database": schema.database,
                 "description": schema.table_description
+            }),
+            conditions: None,
+        });
+
+        // 2. Crear tabla de metadata si no existe
+        dml_actions.push(DMLAction {
+            operation: "create_table_if_not_exists".to_string(),
+            target: "dbcube_metadata_config".to_string(),
+            data: json!({
+                "definition": {
+                    "columns": {
+                        "id": {"type": "INTEGER", "primary": true, "auto_increment": true, "nullable": false},
+                        "name": {"type": "TEXT", "nullable": false},
+                        "description": {"type": "TEXT", "nullable": true},
+                        "database_ref": {"type": "TEXT", "nullable": true},
+                        "type": {"type": "TEXT", "nullable": false}
+                    },
+                    "constraints": {
+                        "primary_keys": ["id"],
+                        "foreign_keys": [],
+                        "unique_constraints": [],
+                        "indexes": []
+                    }
+                }
             }),
             conditions: None,
         });
