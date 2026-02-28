@@ -1747,7 +1747,7 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
             .map(|chunk| chunk.iter().collect())
             .collect();
 
-        let mut total_affected = 0u64;
+        let mut all_records: Vec<serde_json::Value> = Vec::new();
         let start_time = std::time::Instant::now();
 
         // Ejecutar chunks en paralelo (máximo MAX_PARALLEL_BATCHES a la vez)
@@ -1789,11 +1789,7 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
             for result in results {
                 match result {
                     Ok(Ok(query_result)) => {
-                        if let Some(serde_json::Value::Object(data)) = query_result.data.first() {
-                            if let Some(serde_json::Value::Number(affected)) = data.get("affected_rows") {
-                                total_affected += affected.as_u64().unwrap_or(0);
-                            }
-                        }
+                        all_records.extend(query_result.data);
                     }
                     Ok(Err(e)) => return Err(e),
                     Err(e) => return Err(anyhow::anyhow!("Task failed: {}", e)),
@@ -1809,12 +1805,12 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
         println!("   📈 Records: {} | Time: {:.2}ms | Speed: {:.0} rec/sec", total_records, elapsed.as_millis(), records_per_sec);
         println!("   ⚡ Performance: {:.3}ms per record | Batches: {} | Parallelism: {}x",
                 ms_per_record, chunks.len(), MAX_PARALLEL_BATCHES);
-        println!("   🏆 Prepared cache hits: {}% | Total affected: {}",
-                if ENABLE_PREPARED_CACHE { "~95" } else { "0" }, total_affected);
+        println!("   🏆 Prepared cache hits: {}% | Total inserted: {}",
+                if ENABLE_PREPARED_CACHE { "~95" } else { "0" }, all_records.len());
 
         Ok(QueryResult {
             success: true,
-            data: vec![serde_json::json!({"affected_rows": total_affected})],
+            data: all_records,
             message: format!("Batch insert executed successfully: {} records", total_records),
         })
     } else {
@@ -2322,13 +2318,27 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
 
             let result = match dml.query_type.as_str() {
                 "insert" => {
-                    let result = sqlx::query(&query).execute(&mut *tx).await?;
+                    sqlx::query(&query).execute(&mut *tx).await?;
+                    let uuid_list = uuids.iter()
+                        .map(|u| format!("'{}'", u))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let select_query = format!(
+                        "SELECT * FROM `{}` WHERE uuid IN ({})",
+                        dml.table, uuid_list
+                    );
+                    let rows = sqlx::query(&select_query).fetch_all(&mut *tx).await?;
+                    let mut data = Vec::new();
+                    for row in rows {
+                        let mut record = serde_json::Map::new();
+                        for (i, column) in row.columns().iter().enumerate() {
+                            record.insert(column.name().to_string(), convert_mysql_value(&row, i));
+                        }
+                        data.push(serde_json::Value::Object(record));
+                    }
                     Ok(QueryResult {
                         success: true,
-                        data: vec![serde_json::json!({
-                            "affected_rows": result.rows_affected(),
-                            "inserted_uuids": uuids
-                        })],
+                        data,
                         message: "Insert executed successfully".to_string(),
                     })
                 }
@@ -2420,13 +2430,27 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
         "insert" => {
             let query = translate_dml_to_sql(dml, "postgresql")?;
             println!("🔍 Generated PostgreSQL query: {}", query);
-            let result = sqlx::query(&query).execute(pool).await?;
+            sqlx::query(&query).execute(pool).await?;
+            let uuid_list = uuids.iter()
+                .map(|u| format!("'{}'", u))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let select_query = format!(
+                "SELECT * FROM \"{}\" WHERE uuid IN ({})",
+                dml.table, uuid_list
+            );
+            let rows = sqlx::query(&select_query).fetch_all(pool).await?;
+            let mut data = Vec::new();
+            for row in rows {
+                let mut record = serde_json::Map::new();
+                for (i, column) in row.columns().iter().enumerate() {
+                    record.insert(column.name().to_string(), convert_postgresql_value(&row, i));
+                }
+                data.push(serde_json::Value::Object(record));
+            }
             Ok(QueryResult {
                 success: true,
-                data: vec![serde_json::json!({
-                    "affected_rows": result.rows_affected(),
-                    "inserted_uuids": uuids
-                })],
+                data,
                 message: "Insert executed successfully".to_string(),
             })
         }
@@ -2500,13 +2524,27 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
         "insert" => {
             let query = translate_dml_to_sql(dml, "sqlite")?;
             println!("🔍 Generated SQLite query: {}", query);
-            let result = sqlx::query(&query).execute(pool).await?;
+            sqlx::query(&query).execute(pool).await?;
+            let uuid_list = uuids.iter()
+                .map(|u| format!("'{}'", u))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let select_query = format!(
+                "SELECT * FROM \"{}\" WHERE uuid IN ({})",
+                dml.table, uuid_list
+            );
+            let rows = sqlx::query(&select_query).fetch_all(pool).await?;
+            let mut data = Vec::new();
+            for row in rows {
+                let mut record = serde_json::Map::new();
+                for (i, column) in row.columns().iter().enumerate() {
+                    record.insert(column.name().to_string(), convert_sqlite_value(&row, i));
+                }
+                data.push(serde_json::Value::Object(record));
+            }
             Ok(QueryResult {
                 success: true,
-                data: vec![serde_json::json!({
-                    "affected_rows": result.rows_affected(),
-                    "inserted_uuids": uuids
-                })],
+                data,
                 message: "Insert executed successfully".to_string(),
             })
         }
@@ -2658,14 +2696,25 @@ async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<Quer
                     documents.push(doc);
                 }
 
-                let _result = collection.insert_many(documents).await?;
+                collection.insert_many(documents).await?;
+
+                // Post-insert find to return complete documents
+                let uuid_bson: Vec<mongodb::bson::Bson> = uuids.iter()
+                    .map(|u| mongodb::bson::Bson::String(u.clone()))
+                    .collect();
+                let filter = mongodb::bson::doc! { "uuid": { "$in": uuid_bson } };
+                let mut cursor = collection.find(filter).await?;
+                let mut data = Vec::new();
+                while cursor.advance().await? {
+                    let json_value: serde_json::Value = serde_json::from_str(
+                        &serde_json::to_string(&cursor.current())?
+                    )?;
+                    data.push(json_value);
+                }
 
                 Ok(QueryResult {
                     success: true,
-                    data: vec![serde_json::json!({
-                        "affected_rows": uuids.len(),
-                        "inserted_uuids": uuids
-                    })],
+                    data,
                     message: "Insert executed successfully".to_string(),
                 })
             } else {
