@@ -37,6 +37,7 @@ if (args.length > 0) {
 const commandMap = {
   'run:table:fresh': '../src/commands/run/table/fresh.js',
   'run:table:refresh': '../src/commands/run/table/refresh.js',
+  'run:table:alter': '../src/commands/run/table/alter.js',
 
   'run:trigger:fresh': '../src/commands/run/trigger/fresh.js',
 

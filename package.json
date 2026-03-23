@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/cli",
-  "version": "5.0.4",
+  "version": "5.1.0",
   "main": "index.js",
   "scripts": {
     "dbcube": "node src/index.js"
@@ -13,13 +13,13 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@dbcube/schema-builder": "^5.0.5",
-    "@inquirer/prompts": "^8.2.0",
+    "@dbcube/schema-builder": "^5.0.13",
+    "@inquirer/prompts": "^8.3.0",
     "alwait": "^1.0.0",
     "chalk": "4.1.2",
-    "dotenv": "^17.2.3",
+    "dotenv": "^17.3.1",
     "fs-extra": "^11.3.3",
-    "glob": "^13.0.0",
+    "glob": "^13.0.6",
     "ora": "5.4.1",
     "unzipper": "^0.12.3"
   },

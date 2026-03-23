@@ -1,4 +1,4 @@
-const Schema = require('@dbcube/schema-builder');
+const { Schema } = require('@dbcube/schema-builder');
 const ConfigFileUtils = require('./../../../utils/ConfigFileUtils');
 
 async function main() {

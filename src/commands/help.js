@@ -19,7 +19,8 @@ async function showHelp() {
         
         console.log(`${chalk.cyan.bold('TABLE COMMANDS:')}`);
         console.log(`  ${chalk.yellow('run table:fresh')}           ${chalk.white('Drop and recreate all tables from .cube files')}`);
-        console.log(`  ${chalk.yellow('run table:refresh')}         ${chalk.white('Refresh table structures without dropping data')}\n`);
+        console.log(`  ${chalk.yellow('run table:refresh')}         ${chalk.white('Refresh table structures without dropping data')}`);
+        console.log(`  ${chalk.yellow('run table:alter')}           ${chalk.white('Apply ALTER TABLE changes from .alter.cube files')}\n`);
         
         console.log(`${chalk.cyan.bold('TRIGGER COMMANDS:')}`);
         console.log(`  ${chalk.yellow('run trigger:fresh')}         ${chalk.white('Recreate all database triggers from .cube files')}\n`);
@@ -41,6 +42,7 @@ async function showHelp() {
         console.log(`${chalk.cyan.bold('FILE STRUCTURE:')}`);
         console.log(`  ${chalk.gray('dbcube/')}`);
         console.log(`  ${chalk.gray('├── *.table.cube')}             ${chalk.white('Table schema definitions')}`);
+        console.log(`  ${chalk.gray('├── *.alter.cube')}             ${chalk.white('ALTER TABLE migrations and changes')}`);
         console.log(`  ${chalk.gray('├── *.seeder.cube')}            ${chalk.white('Test data and seeders')}`);
         console.log(`  ${chalk.gray('├── *.trigger.cube')}           ${chalk.white('Database triggers')}`);
         console.log(`  ${chalk.gray('└── dbcube.config.js')}         ${chalk.white('Database configuration file')}\n`);
@@ -52,6 +54,9 @@ async function showHelp() {
         console.log(`  ${chalk.gray('# Recreate all tables')}`);
         console.log(`  ${chalk.white('npx dbcube run table:fresh')}\n`);
         
+        console.log(`  ${chalk.gray('# Apply ALTER TABLE changes (.alter.cube)')}`);
+        console.log(`  ${chalk.white('npx dbcube run table:alter')}\n`);
+
         console.log(`  ${chalk.gray('# Add seed data')}`);
         console.log(`  ${chalk.white('npx dbcube run seeder:add')}\n`);
 
