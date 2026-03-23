@@ -88,6 +88,18 @@ impl ColumnProcessor {
         }
     }
 
+    /// Método público para que AlterProcessor pueda parsear definiciones de columnas sin contexto de archivo completo.
+    /// Recibe el contenido interno de los campos (sin @columns({...})) y devuelve el mapa de columnas.
+    pub fn parse_columns_from_definition(&self, content: &str) -> Result<HashMap<String, FieldProperties>, String> {
+        let fields = self.extract_fields(content)?;
+        let mut column = HashMap::new();
+        for field in fields {
+            let field_props = self.extract_field_properties(&field.content)?;
+            column.insert(field.name, field_props);
+        }
+        Ok(column)
+    }
+
     pub fn parse_column_from_file(&self, file_path: &str) -> Result<ParsedSchema, String> {
         let content = fs::read_to_string(file_path)
             .map_err(|e| format!("Error leyendo archivo {}: {}", file_path, e))?;

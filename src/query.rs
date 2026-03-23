@@ -112,6 +112,12 @@ impl QueryGenerator {
             "alter_table_smart" => {
                 self.generate_alter_table_smart(operation, database_type)
             }
+            "rename_table" => self.generate_rename_table(operation, database_type),
+            "rename_column" => self.generate_rename_column(operation, database_type),
+            "alter_table_modify_column" => self.generate_alter_table_modify_column(operation, database_type),
+            "alter_table_change_default" => self.generate_alter_table_change_default(operation, database_type),
+            "alter_table_modify_options" => self.generate_alter_table_modify_options(operation, database_type),
+            "alter_table_change_enum" => self.generate_alter_table_change_enum(operation, database_type),
             "insert" => self.generate_insert(operation, database_type),
             "delete" => self.generate_delete(operation, database_type),
             _ => {
@@ -1300,6 +1306,264 @@ impl QueryGenerator {
             "DATETIME" => "TIMESTAMP".to_string(),
             "JSON" => "JSONB".to_string(),
             _ => column_type.to_string(),
+        }
+    }
+
+    // =========================================================================
+    // NUEVAS OPERACIONES PARA .alter.cube
+    // =========================================================================
+
+    fn generate_rename_table(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No se proporcionaron datos para rename_table"))?;
+        let old_name = data.get("last").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta la propiedad 'last' en rename_table"))?;
+        let new_name = data.get("new").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta la propiedad 'new' en rename_table"))?;
+
+        match database_type {
+            "mysql" => Ok(format!("RENAME TABLE `{}` TO `{}`;", old_name, new_name)),
+            "postgresql" | "sqlite" => Ok(format!("ALTER TABLE {} RENAME TO {};", old_name, new_name)),
+            "mongodb" => Ok(format!("db.{}.renameCollection(\"{}\");", old_name, new_name)),
+            _ => Err(anyhow::anyhow!("Motor de base de datos no soportado: {}", database_type)),
+        }
+    }
+
+    fn generate_rename_column(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No se proporcionaron datos para rename_column"))?;
+        let old_col = data.get("last").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta la propiedad 'last' en rename_column"))?;
+        let new_col = data.get("new").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta la propiedad 'new' en rename_column"))?;
+        let table = &operation.target;
+
+        match database_type {
+            "mysql" => Ok(format!("ALTER TABLE `{}` RENAME COLUMN `{}` TO `{}`;", table, old_col, new_col)),
+            "postgresql" => Ok(format!("ALTER TABLE {} RENAME COLUMN {} TO {};", table, old_col, new_col)),
+            "sqlite" => Ok(format!("ALTER TABLE {} RENAME COLUMN {} TO {};", table, old_col, new_col)),
+            "mongodb" => Ok(format!(
+                "db.{}.updateMany({{}}, {{$rename: {{\"{}\":\"{}\"}}}});",
+                table, old_col, new_col
+            )),
+            _ => Err(anyhow::anyhow!("Motor de base de datos no soportado: {}", database_type)),
+        }
+    }
+
+    fn generate_alter_table_modify_column(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No se proporcionaron datos para alter_table_modify_column"))?;
+        let col_name = data.get("column_name").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta 'column_name' en alter_table_modify_column"))?;
+        let change = data.get("change").and_then(|v| v.as_str()).unwrap_or("type");
+        let new_val = data.get("new").and_then(|v| v.as_str()).unwrap_or("");
+        let table = &operation.target;
+
+        match database_type {
+            "mysql" => {
+                let type_expr = if change == "length" {
+                    // Para cambio de longitud necesitaríamos conocer el tipo base
+                    // Generamos con VARCHAR como ejemplo documentado
+                    format!("VARCHAR({})", new_val)
+                } else {
+                    self.map_cube_type_to_mysql(new_val)
+                };
+                Ok(format!("ALTER TABLE `{}` MODIFY COLUMN `{}` {};", table, col_name, type_expr))
+            }
+            "postgresql" => {
+                let type_expr = if change == "length" {
+                    format!("VARCHAR({})", new_val)
+                } else {
+                    self.map_cube_type_to_postgresql(new_val)
+                };
+                Ok(format!("ALTER TABLE {} ALTER COLUMN {} TYPE {};", table, col_name, type_expr))
+            }
+            "sqlite" => {
+                Ok(format!(
+                    "-- SQLite no soporta MODIFY COLUMN directamente.\n-- Para cambiar {} de la columna '{}' en '{}' recrea la tabla con el nuevo esquema.",
+                    change, col_name, table
+                ))
+            }
+            "mongodb" => Ok(format!(
+                "-- MongoDB no tiene tipos de columna fijos. Actualiza los documentos manualmente si es necesario."
+            )),
+            _ => Err(anyhow::anyhow!("Motor de base de datos no soportado: {}", database_type)),
+        }
+    }
+
+    fn generate_alter_table_change_default(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No se proporcionaron datos para alter_table_change_default"))?;
+        let col_name = data.get("column_name").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta 'column_name' en alter_table_change_default"))?;
+        let new_val = data.get("new").and_then(|v| v.as_str()).unwrap_or("");
+        let table = &operation.target;
+
+        // Si new es vacío o "null", se elimina el default
+        let is_drop = new_val.is_empty() || new_val == "null";
+
+        match database_type {
+            "mysql" => {
+                if is_drop {
+                    Ok(format!("ALTER TABLE `{}` ALTER COLUMN `{}` DROP DEFAULT;", table, col_name))
+                } else {
+                    Ok(format!("ALTER TABLE `{}` ALTER COLUMN `{}` SET DEFAULT '{}';", table, col_name, new_val))
+                }
+            }
+            "postgresql" => {
+                if is_drop {
+                    Ok(format!("ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT;", table, col_name))
+                } else {
+                    Ok(format!("ALTER TABLE {} ALTER COLUMN {} SET DEFAULT '{}';", table, col_name, new_val))
+                }
+            }
+            "sqlite" => {
+                Ok(format!(
+                    "-- SQLite no soporta ALTER COLUMN SET DEFAULT directamente.\n-- Para cambiar el default de '{}' en '{}' recrea la tabla con el nuevo esquema.",
+                    col_name, table
+                ))
+            }
+            "mongodb" => Ok(format!(
+                "-- MongoDB no tiene defaults de columna. Maneja los defaults en tu aplicación."
+            )),
+            _ => Err(anyhow::anyhow!("Motor de base de datos no soportado: {}", database_type)),
+        }
+    }
+
+    fn generate_alter_table_modify_options(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No se proporcionaron datos para alter_table_modify_options"))?;
+        let col_name = data.get("column_name").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta 'column_name' en alter_table_modify_options"))?;
+        let table = &operation.target;
+
+        let add_opts: Vec<String> = data.get("add")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let remove_opts: Vec<String> = data.get("remove")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+
+        let mut queries = Vec::new();
+
+        // Procesar adiciones de opciones
+        for opt in &add_opts {
+            let query = match opt.as_str() {
+                "unique" => match database_type {
+                    "mysql" => format!("ALTER TABLE `{}` ADD UNIQUE INDEX `idx_{}_{}`(`{}`);", table, table, col_name, col_name),
+                    "postgresql" => format!("ALTER TABLE {} ADD CONSTRAINT uq_{}_{} UNIQUE ({});", table, table, col_name, col_name),
+                    "sqlite" => format!("CREATE UNIQUE INDEX IF NOT EXISTS idx_{}_{} ON {}({});", table, col_name, table, col_name),
+                    _ => format!("-- ADD UNIQUE para '{}' en '{}'", col_name, table),
+                },
+                "index" => match database_type {
+                    "mysql" => format!("ALTER TABLE `{}` ADD INDEX `idx_{}_{}`(`{}`);", table, table, col_name, col_name),
+                    "postgresql" => format!("CREATE INDEX IF NOT EXISTS idx_{}_{} ON {}({});", table, col_name, table, col_name),
+                    "sqlite" => format!("CREATE INDEX IF NOT EXISTS idx_{}_{} ON {}({});", table, col_name, table, col_name),
+                    _ => format!("-- ADD INDEX para '{}' en '{}'", col_name, table),
+                },
+                other => format!("-- La opción '{}' requiere MODIFY/ALTER COLUMN con el tipo completo de la columna '{}'", other, col_name),
+            };
+            queries.push(query);
+        }
+
+        // Procesar eliminaciones de opciones
+        for opt in &remove_opts {
+            let query = match opt.as_str() {
+                "unique" => match database_type {
+                    "mysql" => format!("ALTER TABLE `{}` DROP INDEX `idx_{}_{}`;\n-- O bien: ALTER TABLE `{}` DROP INDEX <nombre_real_del_indice>;", table, table, col_name, table),
+                    "postgresql" => format!("ALTER TABLE {} DROP CONSTRAINT uq_{}_{};", table, table, col_name),
+                    "sqlite" => format!("DROP INDEX IF EXISTS idx_{}_{};", table, col_name),
+                    _ => format!("-- DROP UNIQUE para '{}' en '{}'", col_name, table),
+                },
+                "index" => match database_type {
+                    "mysql" => format!("ALTER TABLE `{}` DROP INDEX `idx_{}_{}`;\n-- O bien: ALTER TABLE `{}` DROP INDEX <nombre_real_del_indice>;", table, table, col_name, table),
+                    "postgresql" | "sqlite" => format!("DROP INDEX IF EXISTS idx_{}_{};", table, col_name),
+                    _ => format!("-- DROP INDEX para '{}' en '{}'", col_name, table),
+                },
+                other => format!("-- Eliminar la opción '{}' de '{}' requiere MODIFY/ALTER COLUMN con el tipo completo", other, col_name),
+            };
+            queries.push(query);
+        }
+
+        if queries.is_empty() {
+            Ok(format!("-- No se especificaron cambios de opciones para la columna '{}' en '{}'", col_name, table))
+        } else {
+            Ok(queries.join("\n"))
+        }
+    }
+
+    fn generate_alter_table_change_enum(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No se proporcionaron datos para alter_table_change_enum"))?;
+        let col_name = data.get("column_name").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Falta 'column_name' en alter_table_change_enum"))?;
+        let values: Vec<String> = data.get("values")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let table = &operation.target;
+
+        let enum_values_sql = values.iter()
+            .map(|v| format!("'{}'", v))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        match database_type {
+            "mysql" => Ok(format!(
+                "ALTER TABLE `{}` MODIFY COLUMN `{}` ENUM({});",
+                table, col_name, enum_values_sql
+            )),
+            "postgresql" => Ok(format!(
+                "-- PostgreSQL: Para cambiar valores de ENUM, actualiza el tipo personalizado:\n-- ALTER TYPE <nombre_del_tipo_enum> ADD VALUE 'nuevo_valor';\n-- Para reemplazar completamente: recrea el tipo y altera la columna.\n-- Valores deseados: {}\nALTER TABLE {} ALTER COLUMN {} TYPE TEXT;\n-- Después vuelve a aplicar el ENUM con el nuevo tipo si es necesario.",
+                enum_values_sql, table, col_name
+            )),
+            "sqlite" => Ok(format!(
+                "-- SQLite no soporta ENUM de forma nativa.\n-- Para la columna '{}' en '{}', usa CHECK constraint:\n-- Recrear la tabla con: {} TEXT CHECK({} IN ({})) NOT NULL",
+                col_name, table, col_name, col_name, enum_values_sql
+            )),
+            "mongodb" => Ok(format!(
+                "-- MongoDB no tiene tipos ENUM. Valida los valores en tu aplicación o usa validación de esquema:\n-- db.runCommand({{collMod: '{}', validator: {{$jsonSchema: {{properties: {{'{}': {{enum: [{}]}}}}}}}}}})",
+                table, col_name,
+                values.iter().map(|v| format!("\"{}\"", v)).collect::<Vec<_>>().join(", ")
+            )),
+            _ => Err(anyhow::anyhow!("Motor de base de datos no soportado: {}", database_type)),
+        }
+    }
+
+    // Mapeo de tipos cube → MySQL para alter operations
+    fn map_cube_type_to_mysql(&self, cube_type: &str) -> String {
+        match cube_type.to_lowercase().as_str() {
+            "varchar" => "VARCHAR(255)".to_string(),
+            "int" => "INT".to_string(),
+            "text" => "TEXT".to_string(),
+            "boolean" => "TINYINT(1)".to_string(),
+            "date" => "DATE".to_string(),
+            "datetime" => "DATETIME".to_string(),
+            "timestamp" => "TIMESTAMP".to_string(),
+            "decimal" => "DECIMAL(10,2)".to_string(),
+            "float" => "FLOAT".to_string(),
+            "double" => "DOUBLE".to_string(),
+            "json" => "JSON".to_string(),
+            other => other.to_uppercase(),
+        }
+    }
+
+    // Mapeo de tipos cube → PostgreSQL para alter operations
+    fn map_cube_type_to_postgresql(&self, cube_type: &str) -> String {
+        match cube_type.to_lowercase().as_str() {
+            "varchar" => "VARCHAR(255)".to_string(),
+            "int" => "INTEGER".to_string(),
+            "text" => "TEXT".to_string(),
+            "boolean" => "BOOLEAN".to_string(),
+            "date" => "DATE".to_string(),
+            "datetime" | "timestamp" => "TIMESTAMP".to_string(),
+            "decimal" => "DECIMAL(10,2)".to_string(),
+            "float" => "REAL".to_string(),
+            "double" => "DOUBLE PRECISION".to_string(),
+            "json" => "JSONB".to_string(),
+            other => other.to_uppercase(),
         }
     }
 

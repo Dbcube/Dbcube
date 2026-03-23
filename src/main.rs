@@ -14,6 +14,8 @@ mod seeder_processor;
 use seeder_processor::SeederProcessor;
 mod trigger_processor;
 use trigger_processor::TriggerProcessor;
+mod alter_processor;
+use alter_processor::AlterProcessor;
 
 #[derive(Parser, Debug)]
 #[command(name = "create-database")]
@@ -132,8 +134,8 @@ impl Args {
                     return Err(anyhow::anyhow!("--mode is required for execute action"));
                 }
                 match self.mode.as_ref().unwrap().as_str() {
-                    "refresh" | "fresh" => {}
-                    _ => return Err(anyhow::anyhow!("--mode must be 'refresh' or 'fresh'"))
+                    "refresh" | "fresh" | "alter" => {}
+                    _ => return Err(anyhow::anyhow!("--mode must be 'refresh', 'fresh', or 'alter'"))
                 }
             }
             "seeder" => {
@@ -146,8 +148,19 @@ impl Args {
                     return Err(anyhow::anyhow!("--schema-path is required for trigger action"));
                 }
             }
+            "parse_alter" => {
+                if self.schema_path.is_none() {
+                    return Err(anyhow::anyhow!("--schema-path is required for parse_alter action"));
+                }
+                if let Some(path) = &self.schema_path {
+                    let path_obj = Path::new(path);
+                    if !path_obj.exists() {
+                        return Err(anyhow::anyhow!("Alter schema file not found: {}", path));
+                    }
+                }
+            }
             _ => {
-                return Err(anyhow::anyhow!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', or 'execute'", self.action));
+                return Err(anyhow::anyhow!("Unknown action: {}. Use 'create_database', 'parse_table', 'parse_alter', 'generate', or 'execute'", self.action));
             }
         }
         
@@ -532,6 +545,51 @@ async fn main() -> Result<()> {
             );
             response.print();
         }
+        "parse_alter" => {
+            let schema_path = args.schema_path.as_ref().unwrap();
+            println!("📄 Alter schema file: {}", schema_path);
+
+            println!("🔍 Parsing alter schema...");
+            let processor = AlterProcessor::new();
+            match processor.process(schema_path, &args.motor, &args.database_ref) {
+                Ok(dml_actions) => {
+                    println!("✅ Alter schema parsing completed successfully");
+                    println!("📊 Generated {} DML actions", dml_actions.len());
+
+                    for (i, action) in dml_actions.iter().enumerate() {
+                        println!("📝 Action {}: {}", i + 1, action);
+                    }
+
+                    let table_name = args.schema_path.as_ref()
+                        .and_then(|p| std::path::Path::new(p).file_stem())
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.replace(".alter", ""))
+                        .unwrap_or_else(|| "unknown_table".to_string());
+
+                    let response = ProcessResponse::new(
+                        200,
+                        "[success] Alter schema parsed successfully",
+                        Some(serde_json::json!({
+                            "actions_count": dml_actions.len(),
+                            "actions": dml_actions,
+                            "database": args.database_ref,
+                            "motor": args.motor,
+                            "table": table_name
+                        }))
+                    );
+                    response.print();
+                }
+                Err(e) => {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Failed to parse alter schema: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(anyhow::anyhow!("Failed to parse alter schema: {}", e));
+                }
+            }
+        }
         "seeder" => {
             let seeder_path = args.schema_path.as_ref().unwrap();
             let motor = args.motor.clone();
@@ -630,7 +688,7 @@ async fn main() -> Result<()> {
         _ => {
             let response = ProcessResponse::new(
                 400,
-                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'generate', 'trigger', 'seeder', or 'execute'", args.action),
+                &format!("Unknown action: {}. Use 'create_database', 'parse_table', 'parse_alter', 'generate', 'trigger', 'seeder', or 'execute'", args.action),
                 None
             );
             response.print();
