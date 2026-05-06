@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/query-builder",
-  "version": "5.1.1",
+  "version": "5.1.3",
   "description": "The Dbcube Query Builder is a lightweight, flexible, and fluent library for building queries across multiple database engines, including MySQL, PostgreSQL, SQLite, and MongoDB, using JavaScript/Node.js. \nIts agnostic design allows you to generate data manipulation (DML) and data definition (DDL) operations with a clean, chainable syntax—without sacrificing power or expressiveness.\nIt’s designed to work seamlessly in both SQL and NoSQL environments, providing a consistent abstraction layer across different storage technologies while still leveraging the native capabilities of each engine.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -10,7 +10,7 @@
     "require": "./dist/index.cjs"
   },
   "scripts": {
-    "build": "tsup"
+    "build": "tsup && bunx dts-bundle-generator --no-banner -o dist/index.d.ts src/index.ts && node -e \"const fs=require('fs');fs.copyFileSync('dist/index.d.ts','dist/index.d.mts')\""
   },
   "keywords": [
     "dbcube",
@@ -54,16 +54,17 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/core": "^5.1.4"
+    "@dbcube/core": "^5.1.11"
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/Dbcube/query-builder"
   },
   "devDependencies": {
-    "@types/node": "^25.5.0",
-    "rollup": "^4.60.0",
+    "@types/node": "^25.6.0",
+    "dts-bundle-generator": "^9.5.1",
+    "rollup": "^4.60.2",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3"
+    "typescript": "^6.0.3"
   }
 }
