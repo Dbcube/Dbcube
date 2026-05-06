@@ -21,6 +21,7 @@ pub struct ColumnDefinition {
     pub length: Option<String>,
     pub primary: Option<bool>,
     pub auto_increment: Option<bool>,
+    pub enum_values: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -118,6 +119,7 @@ impl QueryGenerator {
             "alter_table_change_default" => self.generate_alter_table_change_default(operation, database_type),
             "alter_table_modify_options" => self.generate_alter_table_modify_options(operation, database_type),
             "alter_table_change_enum" => self.generate_alter_table_change_enum(operation, database_type),
+            "create_index" => self.generate_create_index(operation, database_type),
             "insert" => self.generate_insert(operation, database_type),
             "delete" => self.generate_delete(operation, database_type),
             _ => {
@@ -707,14 +709,23 @@ impl QueryGenerator {
 
         if let Some(cols) = self.get_columns_from_table_data(table_data) {
             for (column_key, column) in cols {
-                // Usar el name del campo si existe, sino usar la key del HashMap
                 let column_name = column.name.as_ref().unwrap_or(column_key);
 
-                let mut col_def = format!(
-                    "{} {}",
-                    column_name,
-                    self.map_type_to_sqlite(&column.column_type)
-                );
+                let base_type = self.map_type_to_sqlite(&column.column_type);
+                let mut col_def = format!("{} {}", column_name, base_type);
+
+                // ENUM → TEXT CHECK(col IN ('val1', 'val2'))
+                if column.column_type.to_uppercase() == "ENUM" || column.column_type.to_uppercase() == "TEXT" {
+                    if let Some(enum_values) = &column.enum_values {
+                        if !enum_values.is_empty() {
+                            let vals = enum_values.iter()
+                                .map(|v| format!("'{}'", v.replace("'", "''")))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            col_def.push_str(&format!(" CHECK({} IN ({}))", column_name, vals));
+                        }
+                    }
+                }
 
                 if let Some(primary) = column.primary {
                     if primary {
@@ -843,16 +854,29 @@ impl QueryGenerator {
 
         if let Some(cols) = self.get_columns_from_table_data(table_data) {
             for (column_key, column) in cols {
-                // Usar el name del campo si existe, sino usar la key del HashMap
                 let column_name = column.name.as_ref().unwrap_or(column_key);
 
-                let mut col_def = format!(
-                    "`{}` {}",
-                    column_name,
+                // Para ENUM con valores, generar ENUM('val1', 'val2')
+                let type_str = if column.column_type.to_uppercase() == "ENUM" {
+                    if let Some(enum_values) = &column.enum_values {
+                        if !enum_values.is_empty() {
+                            let vals = enum_values.iter()
+                                .map(|v| format!("'{}'", v.replace("'", "''")))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            format!("ENUM({})", vals)
+                        } else {
+                            self.map_type_to_mysql(&column.column_type, &column.length)
+                        }
+                    } else {
+                        self.map_type_to_mysql(&column.column_type, &column.length)
+                    }
+                } else {
                     self.map_type_to_mysql(&column.column_type, &column.length)
-                );
+                };
 
-                // En MySQL, AUTO_INCREMENT requiere que la columna sea NOT NULL
+                let mut col_def = format!("`{}` {}", column_name, type_str);
+
                 let is_auto_increment = column.auto_increment.unwrap_or(false);
 
                 if let Some(nullable) = column.nullable {
@@ -863,7 +887,6 @@ impl QueryGenerator {
                     col_def.push_str(" NOT NULL");
                 }
 
-                // PRIMARY KEY debe ir antes de AUTO_INCREMENT en MySQL
                 if let Some(primary) = column.primary {
                     if primary {
                         col_def.push_str(" PRIMARY KEY");
@@ -881,7 +904,6 @@ impl QueryGenerator {
                     }
                 }
 
-                eprintln!("DEBUG MySQL column definition: {}", col_def);
                 columns.push(col_def);
             }
         }
@@ -1015,14 +1037,24 @@ impl QueryGenerator {
 
         if let Some(cols) = self.get_columns_from_table_data(table_data) {
             for (column_key, column) in cols {
-                // Usar el name del campo si existe, sino usar la key del HashMap
                 let column_name = column.name.as_ref().unwrap_or(column_key);
 
-                let mut col_def = format!(
-                    "{} {}",
-                    column_name,
-                    self.map_type_to_postgresql(&column.column_type, &column.length)
-                );
+                // PostgreSQL: ENUM → TEXT con CHECK constraint
+                let base_type = self.map_type_to_postgresql(&column.column_type, &column.length);
+                let mut col_def = format!("{} {}", column_name, base_type);
+
+                // Agregar CHECK constraint si hay enum_values
+                if column.column_type.to_uppercase() == "ENUM" || base_type == "TEXT" {
+                    if let Some(enum_values) = &column.enum_values {
+                        if !enum_values.is_empty() {
+                            let vals = enum_values.iter()
+                                .map(|v| format!("'{}'", v.replace("'", "''")))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            col_def.push_str(&format!(" CHECK({} IN ({}))", column_name, vals));
+                        }
+                    }
+                }
 
                 if let Some(nullable) = column.nullable {
                     if !nullable {
@@ -1538,6 +1570,7 @@ impl QueryGenerator {
             "varchar" => "VARCHAR(255)".to_string(),
             "int" => "INT".to_string(),
             "text" => "TEXT".to_string(),
+            "tinyint" => "TINYINT".to_string(),
             "boolean" => "TINYINT(1)".to_string(),
             "date" => "DATE".to_string(),
             "datetime" => "DATETIME".to_string(),
@@ -1556,6 +1589,7 @@ impl QueryGenerator {
             "varchar" => "VARCHAR(255)".to_string(),
             "int" => "INTEGER".to_string(),
             "text" => "TEXT".to_string(),
+            "tinyint" => "SMALLINT".to_string(),
             "boolean" => "BOOLEAN".to_string(),
             "date" => "DATE".to_string(),
             "datetime" | "timestamp" => "TIMESTAMP".to_string(),
@@ -1564,6 +1598,71 @@ impl QueryGenerator {
             "double" => "DOUBLE PRECISION".to_string(),
             "json" => "JSONB".to_string(),
             other => other.to_uppercase(),
+        }
+    }
+
+    fn generate_create_index(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        let data = operation.data.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No data provided for create_index operation"))?;
+
+        let index_name = data.get("name").and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Missing 'name' in create_index data"))?;
+
+        let columns: Vec<&str> = data.get("columns")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|c| c.as_str()).collect())
+            .unwrap_or_default();
+
+        if columns.is_empty() {
+            return Err(anyhow::anyhow!("create_index requires at least one column"));
+        }
+
+        let is_unique = data.get("unique")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let table = &operation.target;
+        let unique_kw = if is_unique { "UNIQUE " } else { "" };
+
+        match database_type {
+            "mysql" => {
+                let escaped_cols: Vec<String> = columns.iter()
+                    .map(|c| format!("`{}`", c))
+                    .collect();
+                Ok(format!(
+                    "CREATE {}INDEX IF NOT EXISTS `{}` ON `{}`({});",
+                    unique_kw, index_name, table, escaped_cols.join(", ")
+                ))
+            }
+            "postgresql" => {
+                let cols_str = columns.join(", ");
+                Ok(format!(
+                    "CREATE {}INDEX IF NOT EXISTS {} ON {}({});",
+                    unique_kw, index_name, table, cols_str
+                ))
+            }
+            "sqlite" => {
+                let cols_str = columns.join(", ");
+                Ok(format!(
+                    "CREATE {}INDEX IF NOT EXISTS {} ON {}({});",
+                    unique_kw, index_name, table, cols_str
+                ))
+            }
+            "mongodb" => {
+                let doc: Vec<String> = columns.iter()
+                    .map(|c| format!("\"{}\": 1", c))
+                    .collect();
+                let opts = if is_unique {
+                    format!(", {{unique: true, name: \"{}\"}}", index_name)
+                } else {
+                    format!(", {{name: \"{}\"}}", index_name)
+                };
+                Ok(format!(
+                    "db.{}.createIndex({{{}}}{});",
+                    table, doc.join(", "), opts
+                ))
+            }
+            _ => Err(anyhow::anyhow!("Unsupported database type: {}", database_type)),
         }
     }
 

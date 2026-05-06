@@ -57,6 +57,7 @@ pub struct ParsedSchema {
     pub table: String,
     pub column: HashMap<String, FieldProperties>,
     pub table_description: String,
+    pub indexes: Vec<serde_json::Value>,
 }
 
 pub struct ColumnProcessor {
@@ -136,12 +137,80 @@ impl ColumnProcessor {
             return Err("Error: No se puede definir una columna llamada 'uuid'. La columna UUID es generada automáticamente por el sistema.".to_string());
         }
 
+        // Extraer indexes definidos con @indexes({...})
+        let indexes = self.parse_indexes(content);
+
         Ok(ParsedSchema {
             database,
             table,
             column,
             table_description,
+            indexes,
         })
+    }
+
+    fn parse_indexes(&self, content: &str) -> Vec<serde_json::Value> {
+        let mut indexes = Vec::new();
+
+        let indexes_start = match content.find("@indexes({") {
+            Some(pos) => pos,
+            None => return indexes,
+        };
+
+        let mut open_braces = 0;
+        let mut indexes_content = String::new();
+        let mut i = indexes_start + 10; // after '@indexes({'
+
+        let chars: Vec<char> = content.chars().collect();
+        while i < chars.len() {
+            match chars[i] {
+                '{' => open_braces += 1,
+                '}' => {
+                    if open_braces == 0 {
+                        break;
+                    }
+                    open_braces -= 1;
+                }
+                _ => {}
+            }
+            indexes_content.push(chars[i]);
+            i += 1;
+        }
+
+        let fields = match self.extract_fields(&indexes_content) {
+            Ok(f) => f,
+            Err(_) => return indexes,
+        };
+
+        for field in fields {
+            let columns = self.extract_index_columns(&field.content);
+            let unique = self.extract_index_unique(&field.content);
+
+            indexes.push(json!({
+                "name": field.name,
+                "columns": columns,
+                "unique": unique,
+                "type": "BTREE"
+            }));
+        }
+
+        indexes
+    }
+
+    fn extract_index_columns(&self, content: &str) -> Vec<String> {
+        let col_regex = Regex::new(r#"columns\s*:\s*(\[[^\]]*\])"#).unwrap();
+        if let Some(cap) = col_regex.captures(content) {
+            return self.parse_array_value(&cap[1]);
+        }
+        Vec::new()
+    }
+
+    fn extract_index_unique(&self, content: &str) -> bool {
+        let unique_regex = Regex::new(r#"unique\s*:\s*(true|false)"#).unwrap();
+        if let Some(cap) = unique_regex.captures(content) {
+            return &cap[1] == "true";
+        }
+        false
     }
 
     fn extract_columns(&self, content: &str) -> Result<HashMap<String, FieldProperties>, String> {
@@ -640,7 +709,17 @@ impl ColumnProcessor {
             conditions: None,
         });
 
-        // 6. Manejar computes
+        // 6. Crear indexes definidos con @indexes
+        for index in &schema.indexes {
+            dml_actions.push(DMLAction {
+                operation: "create_index".to_string(),
+                target: schema.table.clone(),
+                data: index.clone(),
+                conditions: None,
+            });
+        }
+
+        // 7. Manejar computes
         let compute_actions =
             self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
         dml_actions.extend(compute_actions);
@@ -716,7 +795,17 @@ impl ColumnProcessor {
             conditions: None,
         });
 
-        // 3. Actualizar computes
+        // 3. Crear indexes definidos con @indexes
+        for index in &schema.indexes {
+            dml_actions.push(DMLAction {
+                operation: "create_index".to_string(),
+                target: schema.table.clone(),
+                data: index.clone(),
+                conditions: None,
+            });
+        }
+
+        // 4. Actualizar computes
         let compute_actions =
             self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
         dml_actions.extend(compute_actions);
@@ -1002,6 +1091,7 @@ impl TypeMapper {
                     "DECIMAL(10,2)".to_string()
                 }
             }
+            "tinyint" => "TINYINT".to_string(),
             "boolean" | "bool" => "TINYINT(1)".to_string(),
             "date" => "DATE".to_string(),
             "datetime" => "DATETIME".to_string(),
@@ -1027,6 +1117,7 @@ impl TypeMapper {
                     "DECIMAL(10,2)".to_string()
                 }
             }
+            "tinyint" => "SMALLINT".to_string(),
             "boolean" | "bool" => "BOOLEAN".to_string(),
             "date" => "DATE".to_string(),
             "datetime" => "TIMESTAMP".to_string(),
@@ -1040,7 +1131,7 @@ impl TypeMapper {
     fn map_sqlite_type(&self, type_name: &str, _length: Option<&str>) -> String {
         match type_name.to_lowercase().as_str() {
             "string" | "varchar" | "text" => "TEXT".to_string(),
-            "int" | "integer" | "bigint" => "INTEGER".to_string(),
+            "int" | "integer" | "bigint" | "tinyint" => "INTEGER".to_string(),
             "float" | "double" | "decimal" => "REAL".to_string(),
             "boolean" | "bool" => "INTEGER".to_string(),
             "date" | "datetime" | "timestamp" => "TEXT".to_string(),
@@ -1053,7 +1144,7 @@ impl TypeMapper {
     fn map_mongodb_type(&self, type_name: &str, _length: Option<&str>) -> String {
         match type_name.to_lowercase().as_str() {
             "string" | "varchar" | "text" => "String".to_string(),
-            "int" | "integer" => "Int32".to_string(),
+            "int" | "integer" | "tinyint" => "Int32".to_string(),
             "bigint" => "Int64".to_string(),
             "float" | "double" => "Double".to_string(),
             "decimal" => "Decimal128".to_string(),
