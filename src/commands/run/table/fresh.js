@@ -3,12 +3,17 @@ const ConfigFileUtils = require('./../../../utils/ConfigFileUtils');
 
 async function main() {
   try {
+    const args = process.argv.slice(2);
+    const runSeeders = args.includes('--seeder');
+
     const configuredDatabases = await ConfigFileUtils.getConfiguredDatabases();
 
-    // Recorrer cada archivo y mostrar su contenido
     for (const config of configuredDatabases) {
       const schema = new Schema(config.name);
       await schema.freshTables();
+      if (runSeeders) {
+        await schema.executeSeeders();
+      }
     }
   } catch (error) {
     if (error.message.includes("reading 'init'")) {
