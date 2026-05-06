@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/core",
-  "version": "5.1.4",
+  "version": "5.1.12",
   "description": "",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -13,7 +13,7 @@
     "dbcube-core": "dist/bin.cjs"
   },
   "scripts": {
-    "build": "tsup"
+    "build": "tsup && bunx dts-bundle-generator --no-banner -o dist/index.d.ts src/index.ts && node -e \"const fs=require('fs');fs.copyFileSync('dist/index.d.ts','dist/index.d.mts')\""
   },
   "keywords": [
     "dbcube",
@@ -65,16 +65,17 @@
   },
   "devDependencies": {
     "@types/follow-redirects": "^1.14.4",
-    "@types/node": "^25.5.0",
+    "@types/node": "^25.6.0",
     "@types/unzipper": "^0.10.11",
-    "rollup": "^4.60.0",
+    "dts-bundle-generator": "^9.5.1",
+    "rollup": "^4.60.3",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3"
+    "typescript": "^6.0.3"
   },
   "dependencies": {
     "chalk": "4.1.2",
     "deasync": "^0.1.31",
-    "follow-redirects": "^1.15.11",
+    "follow-redirects": "^1.16.0",
     "ora": "5.4.1",
     "unzipper": "^0.12.3"
   },

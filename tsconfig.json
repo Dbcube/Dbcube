@@ -1,16 +1,18 @@
 {
     "compilerOptions": {
       "target": "ESNext",
-      "module": "ESNext", 
-      "declaration": true, // Generar archivos .d.ts
+      "module": "ESNext",
+      "declaration": true,
       "declarationDir": "./dist",
-      "outDir": "./dist", // Directorio de salida
-      "moduleResolution": "node",
+      "outDir": "./dist",
+      "rootDir": ".",
+      "moduleResolution": "bundler",
       "esModuleInterop": true,
       "skipLibCheck": true,
       "strict": true,
-      "allowSyntheticDefaultImports": true
+      "allowSyntheticDefaultImports": true,
+      "types": ["node"]
     },
-    "include": ["src/**/*", "checkEnv.js"], // Incluye los archivos TypeScript
+    "include": ["src/**/*", "checkEnv.js"],
     "exclude": ["node_modules", "dist"]
   }

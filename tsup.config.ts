@@ -1,14 +1,14 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/install.ts', 'src/bin.ts'], // Punto de entrada
-  format: ['cjs', 'esm'], // Genera CommonJS y ES Modules
-  dts: true, // Genera archivos de tipos
-  clean: true, // Limpia el directorio de salida
-  outDir: 'dist', // Directorio de salida
-  splitting: false, // Desactiva la división de código
-  sourcemap: true, // Genera sourcemaps
-  outExtension: ({ format }) => ({ // Forzar extensiones personalizadas
+  entry: ['src/index.ts', 'src/install.ts', 'src/bin.ts'],
+  format: ['cjs', 'esm'],
+  dts: false,
+  clean: true,
+  outDir: 'dist',
+  splitting: false,
+  sourcemap: true,
+  outExtension: ({ format }) => ({
     js: format === 'cjs' ? '.cjs' : '.js',
   }),
 });
