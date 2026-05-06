@@ -157,7 +157,16 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
             this.createSuggestion('@afterUpdate', 'afterUpdate', 'After update trigger', 'afterUpdate({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
             this.createSuggestion('@beforeDelete', 'beforeDelete', 'Before delete trigger', 'beforeDelete({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
             this.createSuggestion('@afterDelete', 'afterDelete', 'After delete trigger', 'afterDelete({\n    name: "${1:trigger_name}";\n    function: (${2:params})=>{\n        ${3:// trigger logic}\n    };\n});'),
-            this.createSuggestion('@compute', 'compute', 'Computed value', 'compute: @compute(()=>{\n    ${1:// computation logic}\n    return ${2:value};\n});')
+            this.createSuggestion('@compute', 'compute', 'Computed value', 'compute: @compute(()=>{\n    ${1:// computation logic}\n    return ${2:value};\n});'),
+            this.createSuggestion('@changeName', 'changeName', 'Rename the table', 'changeName({last: "${1:oldTableName}"; new: "${2:newTableName}"});'),
+            this.createSuggestion('@addColumn', 'addColumn', 'Add a new column', 'addColumn({\n    ${1:column_name}: {\n        type: "${2:varchar}";\n        ${3:length: "255";}\n        options: ["${4:not null}"];\n    };\n});'),
+            this.createSuggestion('@deleteColumn', 'deleteColumn', 'Delete a column', 'deleteColumn("${1:column_name}");'),
+            this.createSuggestion('@renameColumn', 'renameColumn', 'Rename a column', 'renameColumn({last: "${1:oldColumnName}"; new: "${2:newColumnName}"});'),
+            this.createSuggestion('@changeType', 'changeType', 'Change column type', 'changeType({${1:column_name}: {last: "${2:varchar}"; new: "${3:text}"}});'),
+            this.createSuggestion('@changeLength', 'changeLength', 'Change column length', 'changeLength({${1:column_name}: {last: "${2:255}"; new: "${3:500}"}});'),
+            this.createSuggestion('@changeDefault', 'changeDefault', 'Change column default value', 'changeDefault({${1:column_name}: {last: "${2:oldDefault}"; new: "${3:newDefault}"}});'),
+            this.createSuggestion('@changeOptions', 'changeOptions', 'Add or remove column options', 'changeOptions({${1:column_name}: {add: ["${2:unique}"]; remove: ["${3:not null}"]}});'),
+            this.createSuggestion('@changeEnumValues', 'changeEnumValues', 'Change enum values of a column', 'changeEnumValues({${1:column_name}: {values: ["${2:val1}", "${3:val2}", "${4:val3}"]}});')
         ];
     }
 
@@ -180,7 +189,16 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
             this.createSuggestion('afterUpdate', 'afterUpdate', 'After update trigger', 'afterUpdate({${1:trigger_config}})'),
             this.createSuggestion('beforeDelete', 'beforeDelete', 'Before delete trigger', 'beforeDelete({${1:trigger_config}})'),
             this.createSuggestion('afterDelete', 'afterDelete', 'After delete trigger', 'afterDelete({${1:trigger_config}})'),
-            this.createSuggestion('compute', 'compute', 'Computed value', 'compute: @compute(()=>{${1:logic}})')
+            this.createSuggestion('compute', 'compute', 'Computed value', 'compute: @compute(()=>{${1:logic}})'),
+            this.createSuggestion('changeName', 'changeName', 'Rename the table', 'changeName({last: "${1:oldName}"; new: "${2:newName}"})'),
+            this.createSuggestion('addColumn', 'addColumn', 'Add a new column', 'addColumn({${1:column_definitions}})'),
+            this.createSuggestion('deleteColumn', 'deleteColumn', 'Delete a column', 'deleteColumn("${1:column_name}")'),
+            this.createSuggestion('renameColumn', 'renameColumn', 'Rename a column', 'renameColumn({last: "${1:oldName}"; new: "${2:newName}"})'),
+            this.createSuggestion('changeType', 'changeType', 'Change column type', 'changeType({${1:column_name}: {last: "${2:oldType}"; new: "${3:newType}"}})'),
+            this.createSuggestion('changeLength', 'changeLength', 'Change column length', 'changeLength({${1:column_name}: {last: "${2:oldLength}"; new: "${3:newLength}"}})'),
+            this.createSuggestion('changeDefault', 'changeDefault', 'Change column default', 'changeDefault({${1:column_name}: {last: "${2:oldDefault}"; new: "${3:newDefault}"}})'),
+            this.createSuggestion('changeOptions', 'changeOptions', 'Modify column options', 'changeOptions({${1:column_name}: {add: ["${2:option}"]; remove: ["${3:option}"]}})'),
+            this.createSuggestion('changeEnumValues', 'changeEnumValues', 'Change enum values', 'changeEnumValues({${1:column_name}: {values: ["${2:val1}", "${3:val2}"]}})')
         ];
     }
 

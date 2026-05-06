@@ -62,7 +62,7 @@
       "patterns": [
         {
           "name": "meta.annotation.cube",
-          "match": "(@)(database|table|meta|columns|fields|dataset|beforeAdd|afterAdd|beforeUpdate|afterUpdate|beforeDelete|afterDelete|compute|column)\\b",
+          "match": "(@)(database|table|meta|columns|indexes|fields|dataset|beforeAdd|afterAdd|beforeUpdate|afterUpdate|beforeDelete|afterDelete|compute|column|changeName|addColumn|deleteColumn|renameColumn|changeType|changeLength|changeDefault|changeOptions|changeEnumValues)\\b",
           "captures": {
             "1": {
               "name": "punctuation.definition.annotation.cube"
@@ -82,7 +82,7 @@
       "patterns": [
         {
           "name": "entity.other.attribute-name.cube",
-          "match": "\\b(name|description|type|length|options|value|defaultValue|function|foreign|enumValues)\\s*(?=:)"
+          "match": "\\b(name|description|type|length|options|value|defaultValue|function|foreign|enumValues|columns|unique)\\s*(?=:)"
         }
       ]
     },
@@ -143,157 +143,320 @@
           "contentName": "meta.embedded.block.javascript",
           "patterns": [
             {
-              "name": "storage.type.var.js",
-              "match": "\\b(const|let|var)\\b"
-            },
-            {
-              "name": "keyword.control.js",
-              "match": "\\b(return|if|else|for|while|function)\\b"
-            },
-            {
-              "name": "variable.other.js",
-              "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*=)",
-              "captures": {
-                "1": {
-                  "name": "variable.other.js"
-                }
-              }
-            },
-            {
-              "name": "keyword.other.annotation.cube",
-              "match": "(@column)\\b",
-              "captures": {
-                "1": {
-                  "name": "keyword.other.annotation.cube"
-                }
-              }
-            },
-            {
-              "name": "string.quoted.double.js",
-              "begin": "\"",
-              "end": "\"",
-              "patterns": [
-                {
-                  "name": "constant.character.escape.js",
-                  "match": "\\\\."
-                }
-              ]
-            },
-            {
-              "name": "string.quoted.single.js",
-              "begin": "'",
-              "end": "'",
-              "patterns": [
-                {
-                  "name": "constant.character.escape.js",
-                  "match": "\\\\."
-                }
-              ]
-            },
-            {
-              "name": "keyword.operator.arithmetic.js",
-              "match": "\\+|\\-|\\*|\\/|%"
-            },
-            {
-              "name": "keyword.operator.assignment.js",
-              "match": "="
-            },
-            {
-              "name": "punctuation.terminator.statement.js",
-              "match": ";"
-            },
-            {
-              "name": "meta.brace.curly.js",
-              "match": "[{}]"
-            },
-            {
-              "name": "meta.brace.round.js",
-              "match": "[()]"
-            },
-            {
-              "name": "variable.other.js",
-              "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+              "include": "#js-code"
             }
           ]
         },
         {
           "name": "meta.trigger.function.cube",
-          "begin": "(function)\\s*:\\s*\\([^)]*\\)\\s*=>\\s*\\{",
+          "begin": "(function)\\s*:\\s*\\(\\{([^}]*)\\}\\)\\s*=>\\s*\\{",
           "end": "\\}\\s*;",
           "beginCaptures": {
             "1": {
               "name": "entity.other.attribute-name.cube"
+            },
+            "2": {
+              "patterns": [
+                {
+                  "name": "variable.parameter.js",
+                  "match": "\\b(db|oldData|newData|gdb)\\b"
+                }
+              ]
             }
           },
           "contentName": "meta.embedded.block.javascript",
           "patterns": [
             {
-              "name": "storage.type.var.js",
-              "match": "\\b(const|let|var)\\b"
-            },
-            {
-              "name": "keyword.control.js",
-              "match": "\\b(return|if|else|for|while|function)\\b"
-            },
-            {
-              "name": "variable.other.js",
-              "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*=)"
-            },
-            {
-              "name": "entity.name.function.js",
-              "match": "\\b(console)\\b"
-            },
-            {
-              "name": "support.function.js",
-              "match": "\\b(log|error|warn|info)\\b"
-            },
-            {
-              "name": "string.quoted.double.js",
-              "begin": "\"",
-              "end": "\"",
-              "patterns": [
-                {
-                  "name": "constant.character.escape.js",
-                  "match": "\\\\."
-                }
-              ]
-            },
-            {
-              "name": "string.quoted.single.js",
-              "begin": "'",
-              "end": "'",
-              "patterns": [
-                {
-                  "name": "constant.character.escape.js",
-                  "match": "\\\\."
-                }
-              ]
-            },
-            {
-              "name": "keyword.operator.arithmetic.js",
-              "match": "\\+|\\-|\\*|\\/|%"
-            },
-            {
-              "name": "keyword.operator.assignment.js",
-              "match": "="
-            },
-            {
-              "name": "punctuation.terminator.statement.js",
-              "match": ";"
-            },
-            {
-              "name": "meta.brace.curly.js",
-              "match": "[{}]"
-            },
-            {
-              "name": "meta.brace.round.js",
-              "match": "[()]"
-            },
-            {
-              "name": "variable.other.js",
-              "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+              "include": "#js-code"
             }
           ]
+        }
+      ]
+    },
+    "js-code": {
+      "patterns": [
+        {
+          "include": "#js-comments"
+        },
+        {
+          "include": "#js-keywords"
+        },
+        {
+          "include": "#js-storage"
+        },
+        {
+          "include": "#js-operators"
+        },
+        {
+          "include": "#js-support"
+        },
+        {
+          "include": "#js-strings"
+        },
+        {
+          "include": "#js-numbers"
+        },
+        {
+          "include": "#js-regexp"
+        },
+        {
+          "include": "#js-constants"
+        },
+        {
+          "include": "#js-db-methods"
+        },
+        {
+          "include": "#js-function-calls"
+        },
+        {
+          "include": "#js-variables"
+        },
+        {
+          "include": "#js-punctuation"
+        }
+      ]
+    },
+    "js-comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.js",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.js",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "js-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.js",
+          "match": "\\b(if|else|switch|case|default|break|continue|return|throw|try|catch|finally|while|do|for|await|async)\\b"
+        },
+        {
+          "name": "keyword.control.flow.js",
+          "match": "\\b(yield|in|of|instanceof|typeof|void|delete)\\b"
+        },
+        {
+          "name": "keyword.other.js",
+          "match": "\\b(this|super|extends|implements|class|interface|enum)\\b"
+        }
+      ]
+    },
+    "js-storage": {
+      "patterns": [
+        {
+          "name": "storage.type.js",
+          "match": "\\b(const|let|var|function|async|static|public|private|protected)\\b"
+        },
+        {
+          "name": "storage.modifier.js",
+          "match": "\\b(new)\\b"
+        }
+      ]
+    },
+    "js-operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.js",
+          "match": "=(?!=)"
+        },
+        {
+          "name": "keyword.operator.comparison.js",
+          "match": "(===|!==|==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.logical.js",
+          "match": "(&&|\\|\\||!)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.js",
+          "match": "(\\+\\+|--|\\+|-|\\*|\\/|%)"
+        },
+        {
+          "name": "keyword.operator.other.js",
+          "match": "(=>|\\?|:|\\.\\.\\.|\\?\\.|&&=|\\|\\|=|\\?\\?=|\\*\\*)"
+        }
+      ]
+    },
+    "js-support": {
+      "patterns": [
+        {
+          "name": "support.class.builtin.js",
+          "match": "\\b(Array|Object|String|Number|Boolean|Date|RegExp|Error|Promise|Map|Set|WeakMap|WeakSet|JSON|Math|console|require|process|global)\\b"
+        },
+        {
+          "name": "support.function.js",
+          "match": "\\b(log|error|warn|info|debug|trace|assert|table|time|timeEnd|count|clear)\\b(?=\\()"
+        },
+        {
+          "name": "support.function.builtin.js",
+          "match": "\\b(forEach|map|filter|reduce|find|findIndex|some|every|includes|indexOf|push|pop|shift|unshift|slice|splice|concat|join|toString|toLowerCase|toUpperCase|trim|replace|split|match|search|test)\\b(?=\\()"
+        }
+      ]
+    },
+    "js-strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.js",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.js",
+              "match": "\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\}|[0-2][0-7]{0,2}|3[0-6][0-7]?|37[0-7]?|[4-7][0-7]?|.)"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.js",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.js",
+              "match": "\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\}|[0-2][0-7]{0,2}|3[0-6][0-7]?|37[0-7]?|[4-7][0-7]?|.)"
+            }
+          ]
+        },
+        {
+          "name": "string.template.js",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            {
+              "name": "meta.template.expression.js",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.definition.template-expression.begin.js"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.definition.template-expression.end.js"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#js-code"
+                }
+              ]
+            },
+            {
+              "name": "constant.character.escape.js",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "js-numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.js",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|\\d+\\.?\\d*(?:[eE][+-]?\\d+)?|\\d*\\.\\d+(?:[eE][+-]?\\d+)?)\\b"
+        }
+      ]
+    },
+    "js-regexp": {
+      "patterns": [
+        {
+          "name": "string.regexp.js",
+          "begin": "(?<=[=(:,\\[!&|\\?\\{;]|^|return|=>)\\s*(/)(?![/*+{}?])",
+          "end": "(/)[gimsuy]*",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.js"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.end.js"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.js",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "js-constants": {
+      "patterns": [
+        {
+          "name": "constant.language.js",
+          "match": "\\b(true|false|null|undefined|NaN|Infinity)\\b"
+        }
+      ]
+    },
+    "js-db-methods": {
+      "patterns": [
+        {
+          "name": "variable.language.js",
+          "match": "\\b(db|gdb|oldData|newData)\\b"
+        },
+        {
+          "name": "support.function.db.js",
+          "match": "\\.(database|table|where|first|get|find|insert|update|delete|count|sum|avg|min|max|select|join|leftJoin|rightJoin|orderBy|groupBy|limit|page|distinct|whereBetween|whereIn|whereNull|whereNotNull|whereGroup|or|and)\\b"
+        }
+      ]
+    },
+    "js-function-calls": {
+      "patterns": [
+        {
+          "name": "meta.function-call.js",
+          "match": "([a-zA-Z_$][\\w$]*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.js"
+            }
+          }
+        }
+      ]
+    },
+    "js-variables": {
+      "patterns": [
+        {
+          "name": "variable.other.property.js",
+          "match": "(?<=\\.)([a-zA-Z_$][\\w$]*)\\b(?!\\()"
+        },
+        {
+          "name": "variable.other.constant.js",
+          "match": "\\b([A-Z_][A-Z0-9_]*)\\b"
+        },
+        {
+          "name": "variable.other.readwrite.js",
+          "match": "\\b([a-zA-Z_$][\\w$]*)\\b"
+        }
+      ]
+    },
+    "js-punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.terminator.statement.js",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.comma.js",
+          "match": ","
+        },
+        {
+          "name": "meta.brace.curly.js",
+          "match": "[{}]"
+        },
+        {
+          "name": "meta.brace.round.js",
+          "match": "[()]"
+        },
+        {
+          "name": "meta.brace.square.js",
+          "match": "[\\[\\]]"
         }
       ]
     },
@@ -363,7 +526,7 @@
         },
         {
           "name": "keyword.other.type.cube",
-          "match": "\\b(varchar|int|string|text|boolean|date|datetime|timestamp|decimal|float|double)\\b"
+          "match": "\\b(varchar|int|tinyint|bigint|string|text|boolean|date|datetime|timestamp|decimal|float|double|enum|json)\\b"
         },
         {
           "name": "keyword.other.constraint.cube",

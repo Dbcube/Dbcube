@@ -3,9 +3,9 @@
   "displayName": "Cube Language Support",
   "description": "Comprehensive language support for .cube files with intelligent validation, contextual auto-completion, and advanced syntax highlighting",
   "version": "1.0.0",
-  "publisher": "DBCube",
+  "publisher": "Dbcube",
   "author": {
-    "name": "DBCube Team",
+    "name": "Dbcube Team",
     "email": "support@dbcube.com"
   },
   "repository": {
@@ -61,8 +61,9 @@
         "filenamePatterns": [
           "*.cube",
           "*.table.cube",
-          "*.seeder.cube", 
-          "*.trigger.cube"
+          "*.seeder.cube",
+          "*.trigger.cube",
+          "*.alter.cube"
         ],
         "configuration": "./language-configuration.json",
         "icon": {

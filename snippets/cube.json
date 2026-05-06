@@ -1,4 +1,115 @@
 {
+  "Alter Definition": {
+    "prefix": "alter-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@table(\"${2:table_name}\");",
+      "",
+      "// Renombrar tabla",
+      "// @changeName({last: \"${3:oldName}\"; new: \"${4:newName}\"});",
+      "",
+      "// Agregar columna",
+      "// @addColumn({",
+      "//     ${5:column_name}: {",
+      "//         type: \"${6|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "//         ${7:length: \"255\";}",
+      "//         options: [\"${8:not null}\"];",
+      "//     };",
+      "// });",
+      "",
+      "// Eliminar columna",
+      "// @deleteColumn(\"${9:column_name}\");",
+      "",
+      "// Renombrar columna",
+      "// @renameColumn({last: \"${10:oldColumnName}\"; new: \"${11:newColumnName}\"});",
+      "",
+      "// Cambiar tipo de columna",
+      "// @changeType({${12:column_name}: {last: \"${13:varchar}\"; new: \"${14:text}\"}});",
+      "",
+      "// Cambiar longitud",
+      "// @changeLength({${15:column_name}: {last: \"${16:255}\"; new: \"${17:500}\"}});",
+      "",
+      "// Cambiar valor por defecto",
+      "// @changeDefault({${18:column_name}: {last: \"${19:oldDefault}\"; new: \"${20:newDefault}\"}});",
+      "",
+      "// Cambiar opciones (agregar/quitar)",
+      "// @changeOptions({${21:column_name}: {add: [\"${22:unique}\"]; remove: [\"${23:not null}\"]}});",
+      "",
+      "// Cambiar valores de enum",
+      "// @changeEnumValues({${24:column_name}: {values: [\"${25:val1}\", \"${26:val2}\", \"${27:val3}\"]}});"
+    ],
+    "description": "Create a complete alter table definition (.alter.cube)"
+  },
+  "Alter Add Column": {
+    "prefix": "alter-add-column",
+    "body": [
+      "@addColumn({",
+      "    ${1:column_name}: {",
+      "        type: \"${2|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "        ${3:length: \"255\";}",
+      "        options: [\"${4:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Add a new column to a table"
+  },
+  "Alter Delete Column": {
+    "prefix": "alter-delete-column",
+    "body": [
+      "@deleteColumn(\"${1:column_name}\");"
+    ],
+    "description": "Delete a column from a table"
+  },
+  "Alter Rename Column": {
+    "prefix": "alter-rename-column",
+    "body": [
+      "@renameColumn({last: \"${1:oldColumnName}\"; new: \"${2:newColumnName}\"});"
+    ],
+    "description": "Rename a column"
+  },
+  "Alter Rename Table": {
+    "prefix": "alter-rename-table",
+    "body": [
+      "@changeName({last: \"${1:oldTableName}\"; new: \"${2:newTableName}\"});"
+    ],
+    "description": "Rename the table"
+  },
+  "Alter Change Type": {
+    "prefix": "alter-change-type",
+    "body": [
+      "@changeType({${1:column_name}: {last: \"${2:varchar}\"; new: \"${3:text}\"}});"
+    ],
+    "description": "Change the data type of a column"
+  },
+  "Alter Change Length": {
+    "prefix": "alter-change-length",
+    "body": [
+      "@changeLength({${1:column_name}: {last: \"${2:255}\"; new: \"${3:500}\"}});"
+    ],
+    "description": "Change the length of a column"
+  },
+  "Alter Change Default": {
+    "prefix": "alter-change-default",
+    "body": [
+      "@changeDefault({${1:column_name}: {last: \"${2:oldDefault}\"; new: \"${3:newDefault}\"}});"
+    ],
+    "description": "Change the default value of a column"
+  },
+  "Alter Change Options": {
+    "prefix": "alter-change-options",
+    "body": [
+      "@changeOptions({${1:column_name}: {add: [\"${2:unique}\"]; remove: [\"${3:not null}\"]}});"
+    ],
+    "description": "Add or remove options (unique, index, etc.) from a column"
+  },
+  "Alter Change Enum Values": {
+    "prefix": "alter-change-enum",
+    "body": [
+      "@changeEnumValues({${1:column_name}: {values: [\"${2:val1}\", \"${3:val2}\", \"${4:val3}\"]}});"
+    ],
+    "description": "Change the enum values of a column"
+  },
   "Table Definition": {
     "prefix": "table-template",
     "body": [
@@ -417,5 +528,72 @@
       "defaultValue: [${1:}];"
     ],
     "description": "JSON array as default value"
+  },
+
+  "Indexes Definition": {
+    "prefix": "indexes",
+    "body": [
+      "@indexes({",
+      "    ${1:index_name}: {",
+      "        columns: [\"${2:column1}\", \"${3:column2}\"];",
+      "        unique: ${4|true,false|};",
+      "    };",
+      "});"
+    ],
+    "description": "Define table indexes with @indexes"
+  },
+
+  "Unique Index": {
+    "prefix": "unique-index",
+    "body": [
+      "${1:index_name}: {",
+      "    columns: [\"${2:column1}\", \"${3:column2}\"];",
+      "    unique: true;",
+      "};"
+    ],
+    "description": "Define a unique composite index"
+  },
+
+  "Simple Index": {
+    "prefix": "simple-index",
+    "body": [
+      "${1:index_name}: {",
+      "    columns: [\"${2:column_name}\"];",
+      "    unique: false;",
+      "};"
+    ],
+    "description": "Define a simple index"
+  },
+
+  "Table with Indexes Template": {
+    "prefix": "table-with-indexes",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@meta({",
+      "    name: \"${2:table_name}\";",
+      "    description: \"${3:table_description}\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    ${4:column_name}: {",
+      "        type: \"${5|varchar,int,text,boolean,date,enum,json|}\";",
+      "        ${6:length: \"255\";}",
+      "        options: [\"${7:not null}\"];",
+      "    };",
+      "});",
+      "",
+      "@indexes({",
+      "    ${8:index_name}: {",
+      "        columns: [\"${9:column1}\", \"${10:column2}\"];",
+      "        unique: ${11|true,false|};",
+      "    };",
+      "});"
+    ],
+    "description": "Complete table definition with @indexes block"
   }
 }

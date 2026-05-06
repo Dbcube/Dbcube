@@ -1,4 +1,4 @@
-# DBCube VS Code Extension - .cube Files Guide
+# Dbcube VS Code Extension - .cube Files Guide
 
 ## Language/Lenguaje
 
@@ -38,7 +38,7 @@
 
 ## Introduction
 
-The **DBCube VS Code Extension** provides comprehensive language support for `.cube` files used in the DBCube ecosystem. This extension offers intelligent validation, contextual auto-completion, syntax highlighting, and formatting for three types of cube files:
+The **Dbcube VS Code Extension** provides comprehensive language support for `.cube` files used in the Dbcube ecosystem. This extension offers intelligent validation, contextual auto-completion, syntax highlighting, and formatting for three types of cube files:
 
 - **`.table.cube`** - Database table schema definitions
 - **`.seeder.cube`** - Data seeding files
@@ -47,7 +47,7 @@ The **DBCube VS Code Extension** provides comprehensive language support for `.c
 ## Installation
 
 1. Install the extension from the VS Code marketplace
-2. Look for "Cube Language Support" by DBCube
+2. Look for "Cube Language Support" by Dbcube
 3. Once installed, all `.cube` files will be automatically recognized
 
 ## File Types
@@ -344,7 +344,7 @@ The `@fields` annotation defines column order, and `@dataset` provides the actua
 
 ### Trigger Types
 
-DBCube supports six types of triggers:
+Dbcube supports six types of triggers:
 
 | Trigger | When It Fires | Use Cases |
 |---------|---------------|-----------|
@@ -719,7 +719,7 @@ dbcube/
 
 ## Introducción
 
-La **Extensión DBCube para VS Code** proporciona soporte completo del lenguaje para archivos `.cube` utilizados en el ecosistema DBCube. Esta extensión ofrece validación inteligente, auto-completado contextual, resaltado de sintaxis y formateo para tres tipos de archivos cube:
+La **Extensión Dbcube para VS Code** proporciona soporte completo del lenguaje para archivos `.cube` utilizados en el ecosistema Dbcube. Esta extensión ofrece validación inteligente, auto-completado contextual, resaltado de sintaxis y formateo para tres tipos de archivos cube:
 
 - **`.table.cube`** - Definiciones de esquema de tabla de base de datos
 - **`.seeder.cube`** - Archivos de siembra de datos
@@ -728,7 +728,7 @@ La **Extensión DBCube para VS Code** proporciona soporte completo del lenguaje 
 ## Instalación
 
 1. Instala la extensión desde el marketplace de VS Code
-2. Busca "Cube Language Support" por DBCube
+2. Busca "Cube Language Support" por Dbcube
 3. Una vez instalada, todos los archivos `.cube` serán reconocidos automáticamente
 
 ## Tipos de archivos
@@ -945,7 +945,7 @@ La anotación `@fields` define el orden de columnas, y `@dataset` proporciona la
 
 ### Tipos de trigger
 
-DBCube soporta seis tipos de triggers:
+Dbcube soporta seis tipos de triggers:
 
 | Trigger | Cuándo se ejecuta | Casos de uso |
 |---------|-------------------|--------------|
