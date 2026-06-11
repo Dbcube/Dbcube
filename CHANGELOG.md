@@ -1,6 +1,6 @@
 # Change Log
 
-All notable changes to the DBCube Query Builder Snippets extension will be documented in this file.
+All notable changes to the Dbcube Query Builder Snippets extension will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -8,12 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2024-XX-XX
 
 ### Added
-- 🎉 Initial release of DBCube Query Builder Snippets extension
-- ✨ Intelligent autocompletion for all DBCube Query Builder methods
+- 🎉 Initial release of Dbcube Query Builder Snippets extension
+- ✨ Intelligent autocompletion for all Dbcube Query Builder methods
 - 📖 Rich documentation on hover with examples and parameter information
 - 🔧 Parameter hints and signature help for method calls
 - 📝 25+ comprehensive snippets for common query patterns
-- 🎯 Context-aware suggestions that only appear in DBCube contexts
+- 🎯 Context-aware suggestions that only appear in Dbcube contexts
 - 🔍 Support for TypeScript and JavaScript files
 - ⚡ Special handling for `IS NULL` and `IS NOT NULL` operators
 - 🚀 Smart method chaining suggestions
@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 🎨 Categorized suggestions with priority sorting
 - 💡 Command palette integration
 - 🛠️ Extension commands for quick template insertion
-- 📋 Copy existing icons and branding from DBCube ecosystem
+- 📋 Copy existing icons and branding from Dbcube ecosystem
 
 ### Features
 - **Intelligent Autocompletion**: Context-aware method suggestions

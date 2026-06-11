@@ -1,16 +1,16 @@
-# DBCube Query Builder Snippets
+# Dbcube Query Builder Snippets
 
-![DBCube Logo](https://raw.githubusercontent.com/dbcube/vscode-dbcube-snippets/main/icons/dbcube-snippets-logo.png)
+![Dbcube Logo](https://raw.githubusercontent.com/dbcube/vscode-dbcube-snippets/main/icons/dbcube-snippets-logo.png)
 
-**Intelligent snippets, autocompletion, and documentation for DBCube Query Builder**
+**Intelligent snippets, autocompletion, and documentation for Dbcube Query Builder**
 
-This Visual Studio Code extension provides comprehensive support for [DBCube](https://dbcube.com) Query Builder, including intelligent autocompletion, contextual snippets, parameter hints, and rich documentation on hover.
+This Visual Studio Code extension provides comprehensive support for [Dbcube](https://dbcube.com) Query Builder, including intelligent autocompletion, contextual snippets, parameter hints, and rich documentation on hover.
 
 ## 🚀 Features
 
 ### ✨ **Intelligent Autocompletion**
 - Smart method suggestions based on context
-- Supports all DBCube Query Builder methods
+- Supports all Dbcube Query Builder methods
 - Contextual operator suggestions (`=`, `!=`, `>`, `<`, `IS NULL`, `IS NOT NULL`, etc.)
 - Tab completion with parameter placeholders
 
@@ -34,7 +34,7 @@ This Visual Studio Code extension provides comprehensive support for [DBCube](ht
 - CRUD operation templates
 
 ### 🎯 **Context-Aware Suggestions**
-- Only shows DBCube suggestions in relevant contexts
+- Only shows Dbcube suggestions in relevant contexts
 - Categorized suggestions (Conditions, Queries, Aggregations, Modifications)
 - Priority-based sorting for better developer experience
 
@@ -43,7 +43,7 @@ This Visual Studio Code extension provides comprehensive support for [DBCube](ht
 ### From VS Code Marketplace
 1. Open Visual Studio Code
 2. Go to Extensions (Ctrl+Shift+X)
-3. Search for "DBCube Query Builder Snippets"
+3. Search for "Dbcube Query Builder Snippets"
 4. Click Install
 
 ### From VSIX
@@ -56,7 +56,7 @@ This Visual Studio Code extension provides comprehensive support for [DBCube](ht
 
 ### Quick Start
 
-1. **Initialize DBCube**: Type `dbcube-db` and press Tab
+1. **Initialize Dbcube**: Type `dbcube-db` and press Tab
 ```typescript
 const dbcube = new Dbcube();
 await dbcube.init();
@@ -96,7 +96,7 @@ db.table('users').  // <- Autocompletion appears here
 ### 🎨 **Advanced Features**
 
 #### **Method Chaining with Intelligence**
-The extension understands DBCube's fluent interface:
+The extension understands Dbcube's fluent interface:
 
 ```typescript
 const users = await db.table('users')
@@ -127,7 +127,7 @@ Get live parameter information as you type:
 ![Parameter Hints Example](docs/parameter-hints.gif)
 
 #### **Documentation on Hover**
-Hover over any DBCube method to see detailed documentation:
+Hover over any Dbcube method to see detailed documentation:
 
 ![Hover Documentation Example](docs/hover-docs.gif)
 
@@ -229,13 +229,13 @@ const searchResults = await db.table('products')
 
 The extension provides several commands accessible via the Command Palette (`Ctrl+Shift+P`):
 
-- **DBCube: Insert Query Template** - Inserts a basic query template
-- **DBCube: Show Documentation** - Opens DBCube documentation
+- **Dbcube: Insert Query Template** - Inserts a basic query template
+- **Dbcube: Show Documentation** - Opens Dbcube documentation
 
 ## 🐛 **Known Issues**
 
 - Parameter hints may not appear immediately in some cases (restart TS server: `Ctrl+Shift+P` → "TypeScript: Restart TS Server")
-- Autocompletion works best with explicit DBCube imports
+- Autocompletion works best with explicit Dbcube imports
 
 ## 🤝 **Contributing**
 
@@ -266,7 +266,7 @@ npm run package  # Creates .vsix file
 ## 📋 **Requirements**
 
 - Visual Studio Code 1.74.0 or higher
-- DBCube Query Builder package installed in your project
+- Dbcube Query Builder package installed in your project
 
 ## 📄 **License**
 
@@ -274,18 +274,18 @@ This extension is licensed under the [MIT License](LICENSE).
 
 ## 🙏 **Acknowledgments**
 
-- Thanks to the DBCube team for creating an amazing query builder
+- Thanks to the Dbcube team for creating an amazing query builder
 - Inspired by popular ORM extensions like Prisma and Sequelize tools
 - Built with ❤️ for the JavaScript/TypeScript community
 
 ## 📞 **Support**
 
 - 🐛 **Issues**: [GitHub Issues](https://github.com/dbcube/vscode-dbcube-snippets/issues)
-- 📖 **Documentation**: [DBCube Docs](https://dbcube.com/docs)
+- 📖 **Documentation**: [Dbcube Docs](https://dbcube.com/docs)
 - 💬 **Discussions**: [GitHub Discussions](https://github.com/dbcube/vscode-dbcube-snippets/discussions)
 
 ---
 
-**Happy coding with DBCube! 🚀**
+**Happy coding with Dbcube! 🚀**
 
-*Made with ❤️ by the DBCube team*
+*Made with ❤️ by the Dbcube team*

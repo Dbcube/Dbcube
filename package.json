@@ -1,11 +1,11 @@
 {
   "name": "dbcube-snippets",
-  "displayName": "DBCube Query Builder Snippets",
-  "description": "Intelligent snippets, autocompletion, and documentation for DBCube Query Builder with contextual suggestions and tab completion",
+  "displayName": "Dbcube Query Builder Snippets",
+  "description": "Intelligent snippets, autocompletion, and documentation for Dbcube Query Builder with contextual suggestions and tab completion",
   "version": "1.0.0",
-  "publisher": "DBCube",
+  "publisher": "Dbcube",
   "author": {
-    "name": "DBCube Team",
+    "name": "Dbcube Team",
     "email": "support@dbcube.com"
   },
   "repository": {
@@ -62,12 +62,12 @@
       }
     ],
     "configuration": {
-      "title": "DBCube Snippets",
+      "title": "Dbcube Snippets",
       "properties": {
         "dbcubeSnippets.enableAutoCompletion": {
           "type": "boolean",
           "default": true,
-          "description": "Enable intelligent auto-completion for DBCube methods"
+          "description": "Enable intelligent auto-completion for Dbcube methods"
         },
         "dbcubeSnippets.enableHoverDocumentation": {
           "type": "boolean",
@@ -91,12 +91,12 @@
       {
         "command": "dbcubeSnippets.insertQueryTemplate",
         "title": "Insert Query Template",
-        "category": "DBCube"
+        "category": "Dbcube"
       },
       {
         "command": "dbcubeSnippets.showDocumentation",
-        "title": "Show DBCube Documentation",
-        "category": "DBCube"
+        "title": "Show Dbcube Documentation",
+        "category": "Dbcube"
       }
     ],
     "menus": {

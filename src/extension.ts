@@ -4,7 +4,7 @@ import { DbcubeHoverProvider } from './hoverProvider';
 import { DbcubeSignatureProvider } from './signatureProvider';
 
 export function activate(context: vscode.ExtensionContext) {
-    console.log('DBCube Query Builder Snippets extension is now active');
+    console.log('Dbcube Query Builder Snippets extension is now active');
 
     // Register completion provider for TypeScript and JavaScript
     const completionProvider = new DbcubeCompletionProvider();
@@ -36,7 +36,7 @@ export function activate(context: vscode.ExtensionContext) {
             const editor = vscode.window.activeTextEditor;
             if (editor) {
                 const template = `
-// DBCube Query Template
+// Dbcube Query Template
 const db = dbcube.database('your_database');
 const result = await db.table('your_table')
     .select(['column1', 'column2'])
@@ -72,7 +72,7 @@ const result = await db.table('your_table')
     const config = vscode.workspace.getConfiguration('dbcubeSnippets');
     if (config.get('showWelcomeMessage', true)) {
         vscode.window.showInformationMessage(
-            'DBCube Query Builder Snippets is ready! Start typing db.table() to see intelligent suggestions.',
+            'Dbcube Query Builder Snippets is ready! Start typing db.table() to see intelligent suggestions.',
             'Got it!',
             'Show Documentation'
         ).then(selection => {
@@ -84,5 +84,5 @@ const result = await db.table('your_table')
 }
 
 export function deactivate() {
-    console.log('DBCube Query Builder Snippets extension has been deactivated');
+    console.log('Dbcube Query Builder Snippets extension has been deactivated');
 }

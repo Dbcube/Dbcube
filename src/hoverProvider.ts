@@ -388,7 +388,7 @@ if (user) {
         const word = document.getText(range);
         const line = document.lineAt(position).text;
         
-        // Check if we're in a DBCube context
+        // Check if we're in a Dbcube context
         if (!this.isDbcubeContext(line)) {
             return null;
         }

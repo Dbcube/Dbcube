@@ -267,7 +267,7 @@ export class DbcubeCompletionProvider implements vscode.CompletionItemProvider {
         const line = document.lineAt(position).text;
         const linePrefix = line.substring(0, position.character);
 
-        // Check if we're in a DBCube method chain context
+        // Check if we're in a Dbcube method chain context
         const isDbcubeContext = this.isDbcubeContext(linePrefix);
         
         if (!isDbcubeContext && !linePrefix.includes('.table(')) {
