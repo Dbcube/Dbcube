@@ -286,8 +286,15 @@ impl QueryGenerator {
 
                 if let Some(default) = &column.default {
                     if !default.is_null() {
-                        col_def
-                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        let type_upper = self.map_type_to_mysql(&column.column_type, &column.length).to_uppercase();
+                        let is_no_default_type = matches!(
+                            type_upper.as_str(),
+                            "TEXT" | "BLOB" | "TINYTEXT" | "MEDIUMTEXT" | "LONGTEXT"
+                                | "TINYBLOB" | "MEDIUMBLOB" | "LONGBLOB"
+                        );
+                        if !is_no_default_type {
+                            col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        }
                     }
                 }
 
@@ -899,8 +906,16 @@ impl QueryGenerator {
 
                 if let Some(default) = &column.default {
                     if !default.is_null() {
-                        col_def
-                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        // MySQL 8 does not support DEFAULT for TEXT/BLOB column types
+                        let type_upper = type_str.to_uppercase();
+                        let is_no_default_type = matches!(
+                            type_upper.as_str(),
+                            "TEXT" | "BLOB" | "TINYTEXT" | "MEDIUMTEXT" | "LONGTEXT"
+                                | "TINYBLOB" | "MEDIUMBLOB" | "LONGBLOB"
+                        );
+                        if !is_no_default_type {
+                            col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        }
                     }
                 }
 

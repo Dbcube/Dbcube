@@ -116,47 +116,62 @@ impl SeederProcessor {
     }
 
     fn extract_dataset(&self, content: &str) -> Result<Vec<Vec<String>>> {
-        // Buscar el bloque @dataset
-        let re = Regex::new(r#"(?s)@dataset\s*\(\s*(.*?)\s*\);"#).unwrap();
-        if let Some(caps) = re.captures(content) {
-            let dataset_str = &caps[1];
-
-            // Regex más flexible para capturar tuplas completas
-            let tuple_re = Regex::new(r#"\(\s*([^)]+)\s*\)"#).unwrap();
-            let mut dataset = Vec::new();
-
-            for tuple_match in tuple_re.captures_iter(dataset_str) {
-                let tuple_content = &tuple_match[1];
-
-                // Regex para extraer valores individuales entre comillas
-                let value_re = Regex::new(r#"["']([^"']+)["']"#).unwrap();
-                let values: Vec<String> = value_re
-                    .captures_iter(tuple_content)
-                    .map(|cap| cap[1].to_string())
-                    .collect();
-
-                if !values.is_empty() {
-                    dataset.push(values);
-                }
-            }
-
-            if dataset.is_empty() {
-                let response =
-                    ProcessResponse::new(400, "[error] No data found in @dataset directive", None);
+        // Locate @dataset and its opening '('
+        let dataset_pos = match content.find("@dataset") {
+            Some(p) => p,
+            None => {
+                let response = ProcessResponse::new(
+                    404,
+                    "[error] No @dataset directive found in cube file",
+                    None,
+                );
                 response.print();
-                return Err(anyhow::anyhow!("No data found in @dataset directive"));
+                return Err(anyhow::anyhow!("No @dataset directive found in cube file"));
             }
+        };
 
-            Ok(dataset)
-        } else {
-            let response = ProcessResponse::new(
-                404,
-                "[error] No @dataset directive found in cube file",
-                None,
-            );
-            response.print();
-            Err(anyhow::anyhow!("No @dataset directive found in cube file"))
+        let search_from = dataset_pos + "@dataset".len();
+        let offset = match content[search_from..].find('(') {
+            Some(p) => p,
+            None => {
+                let response = ProcessResponse::new(
+                    404,
+                    "[error] No @dataset directive found in cube file",
+                    None,
+                );
+                response.print();
+                return Err(anyhow::anyhow!("Malformed @dataset directive"));
+            }
+        };
+        let inner_start = search_from + offset + 1;
+
+        let chars: Vec<char> = content[inner_start..].chars().collect();
+        let mut i = 0;
+        let mut dataset: Vec<Vec<String>> = Vec::new();
+
+        while i < chars.len() {
+            match chars[i] {
+                ' ' | '\t' | '\n' | '\r' | ',' => { i += 1; }
+                ')' | ';' => break, // closing paren of @dataset
+                '(' => {
+                    i += 1; // consume opening '(' of row
+                    let row = parse_row_values(&chars, &mut i);
+                    if !row.is_empty() {
+                        dataset.push(row);
+                    }
+                }
+                _ => { i += 1; }
+            }
         }
+
+        if dataset.is_empty() {
+            let response =
+                ProcessResponse::new(400, "[error] No data found in @dataset directive", None);
+            response.print();
+            return Err(anyhow::anyhow!("No data found in @dataset directive"));
+        }
+
+        Ok(dataset)
     }
 
     fn generate_seeder_queries(&self, cube_data: &CubeData) -> Result<Vec<String>> {
@@ -230,10 +245,18 @@ impl SeederProcessor {
                     .map(|v| self.format_value_for_sql(v))
                     .collect();
 
+                let (escaped_table, escaped_fields) = if self.database_type == "mysql" {
+                    let et = format!("`{}`", table);
+                    let ef: Vec<String> = final_fields.iter().map(|f| format!("`{}`", f)).collect();
+                    (et, ef)
+                } else {
+                    (table.to_string(), final_fields.clone())
+                };
+
                 Ok(format!(
                     "INSERT INTO {} ({}) VALUES ({});",
-                    table,
-                    final_fields.join(", "),
+                    escaped_table,
+                    escaped_fields.join(", "),
                     formatted_values.join(", ")
                 ))
             }
@@ -337,10 +360,18 @@ impl SeederProcessor {
                         values_list.push(format!("({})", formatted_values.join(", ")));
                     }
 
+                    let (escaped_table, escaped_fields) = if self.database_type == "mysql" {
+                        let et = format!("`{}`", cube_data.table);
+                        let ef: Vec<String> = final_fields.iter().map(|f| format!("`{}`", f)).collect();
+                        (et, ef)
+                    } else {
+                        (cube_data.table.clone(), final_fields.clone())
+                    };
+
                     let batch_query = format!(
                         "INSERT INTO {} ({}) VALUES {};",
-                        cube_data.table,
-                        final_fields.join(", "),
+                        escaped_table,
+                        escaped_fields.join(", "),
                         values_list.join(", ")
                     );
 
@@ -434,6 +465,48 @@ impl SeederProcessor {
 
         Ok(())
     }
+}
+
+// Parses the values inside a row tuple ( ... ), advancing `i` past the closing ')'.
+// Handles quoted strings correctly — parentheses inside quotes are not treated as delimiters.
+fn parse_row_values(chars: &[char], i: &mut usize) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+
+    while *i < chars.len() {
+        match chars[*i] {
+            ' ' | '\t' | '\n' | '\r' => { *i += 1; }
+            ',' => { *i += 1; }
+            ')' => { *i += 1; break; } // end of row tuple
+            '"' | '\'' => {
+                let q = chars[*i];
+                *i += 1; // consume opening quote
+                let mut s = String::new();
+                while *i < chars.len() && chars[*i] != q {
+                    s.push(chars[*i]);
+                    *i += 1;
+                }
+                if *i < chars.len() { *i += 1; } // consume closing quote
+                values.push(s);
+            }
+            _ => {
+                // unquoted value: null, true, false, numbers
+                let mut s = String::new();
+                while *i < chars.len()
+                    && chars[*i] != ','
+                    && chars[*i] != ')'
+                    && !chars[*i].is_whitespace()
+                {
+                    s.push(chars[*i]);
+                    *i += 1;
+                }
+                if !s.is_empty() {
+                    values.push(s);
+                }
+            }
+        }
+    }
+
+    values
 }
 
 // Función de utilidad para usar el SeederProcessor
