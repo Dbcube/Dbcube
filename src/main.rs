@@ -1012,17 +1012,18 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
             let mut valid_condition = false;
             let mut condition_text = String::new();
             
+            let quoted_column = quote_col_ref(column, motor);
             match operator.as_str() {
                 "IS NULL" | "IS NOT NULL" => {
-                    condition_text = format!("{} {}", column, operator);
+                    condition_text = format!("{} {}", quoted_column, operator);
                     valid_condition = true;
                 }
                 "BETWEEN" => {
                     if let Some(serde_json::Value::Array(values)) = &condition.value {
                         if values.len() == 2 {
-                            condition_text = format!("{} BETWEEN {} AND {}", 
-                                column, 
-                                format_value_for_sql(&values[0]), 
+                            condition_text = format!("{} BETWEEN {} AND {}",
+                                quoted_column,
+                                format_value_for_sql(&values[0]),
                                 format_value_for_sql(&values[1])
                             );
                             valid_condition = true;
@@ -1034,13 +1035,13 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
                         let formatted_values: Vec<String> = values.iter()
                             .map(format_value_for_sql)
                             .collect();
-                        condition_text = format!("{} IN ({})", column, formatted_values.join(", "));
+                        condition_text = format!("{} IN ({})", quoted_column, formatted_values.join(", "));
                         valid_condition = true;
                     }
                 }
                 _ => {
                     if let Some(ref value) = condition.value {
-                        condition_text = format!("{} {} {}", column, operator, format_value_for_sql(value));
+                        condition_text = format!("{} {} {}", quoted_column, operator, format_value_for_sql(value));
                         valid_condition = true;
                     }
                 }
@@ -1065,43 +1066,46 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
     clause
 }
 
-fn build_joins_clause(joins: &[JoinCondition]) -> String {
+fn build_joins_clause(joins: &[JoinCondition], motor: &str) -> String {
     if joins.is_empty() {
         return String::new();
     }
-    
+
     let mut clause = String::new();
     for join in joins {
         clause.push_str(&format!(" {} JOIN {} ON {} {} {}",
             join.join_type,
-            join.table,
-            join.on.column1,
+            quote_identifier(&join.table, motor),
+            quote_col_ref(&join.on.column1, motor),
             join.on.operator,
-            join.on.column2
+            quote_col_ref(&join.on.column2, motor)
         ));
     }
-    
+
     clause
 }
 
-fn build_order_by_clause(order_by: &[OrderBy]) -> String {
+fn build_order_by_clause(order_by: &[OrderBy], motor: &str) -> String {
     if order_by.is_empty() {
         return String::new();
     }
-    
+
     let clauses: Vec<String> = order_by.iter()
-        .map(|ob| format!("{} {}", ob.column, ob.direction))
+        .map(|ob| format!("{} {}", quote_col_ref(&ob.column, motor), ob.direction))
         .collect();
-    
+
     format!(" ORDER BY {}", clauses.join(", "))
 }
 
-fn build_group_by_clause(group_by: &[String]) -> String {
+fn build_group_by_clause(group_by: &[String], motor: &str) -> String {
     if group_by.is_empty() {
         return String::new();
     }
-    
-    format!(" GROUP BY {}", group_by.join(", "))
+
+    let quoted: Vec<String> = group_by.iter()
+        .map(|c| quote_col_ref(c, motor))
+        .collect();
+    format!(" GROUP BY {}", quoted.join(", "))
 }
 
 fn build_limit_clause(limit: Option<u32>, offset: Option<u32>, motor: &str) -> String {
@@ -1493,6 +1497,22 @@ fn quote_identifier(name: &str, motor: &str) -> String {
     }
 }
 
+// Quotes a column reference, handling table.column and * correctly
+fn quote_col_ref(name: &str, motor: &str) -> String {
+    if name == "*" || name.contains('(') || name.contains(' ') {
+        return name.to_string();
+    }
+    if let Some(dot_pos) = name.find('.') {
+        let table_part = &name[..dot_pos];
+        let col_part = &name[dot_pos + 1..];
+        if col_part == "*" {
+            return format!("{}.*", quote_identifier(table_part, motor));
+        }
+        return format!("{}.{}", quote_identifier(table_part, motor), quote_identifier(col_part, motor));
+    }
+    quote_identifier(name, motor)
+}
+
 // Builder optimizado para queries INSERT
 fn build_insert_query(table: &str, columns: &[String], motor: &str) -> String {
     let quoted_cols: Vec<String> = columns.iter().map(|c| quote_identifier(c, motor)).collect();
@@ -1840,24 +1860,27 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
     match dml.query_type.as_str() {
         "select" => {
             let mut query = String::new();
-            
+
             // SELECT clause
             query.push_str("SELECT ");
             if dml.distinct {
                 query.push_str("DISTINCT ");
             }
-            
+
             if dml.columns.is_empty() || dml.columns.contains(&"*".to_string()) {
                 query.push_str("*");
             } else {
-                query.push_str(&dml.columns.join(", "));
+                let quoted_cols: Vec<String> = dml.columns.iter()
+                    .map(|c| quote_col_ref(c, motor))
+                    .collect();
+                query.push_str(&quoted_cols.join(", "));
             }
-            
+
             // FROM clause
-            query.push_str(&format!(" FROM {}", dml.table));
+            query.push_str(&format!(" FROM {}", quote_identifier(&dml.table, motor)));
             
             // JOIN clauses
-            query.push_str(&build_joins_clause(&dml.joins));
+            query.push_str(&build_joins_clause(&dml.joins, motor));
             
             // WHERE clause
             let where_clause = build_where_clause(&dml.where_conditions, motor);
@@ -1866,10 +1889,10 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
             }
             
             // GROUP BY clause
-            query.push_str(&build_group_by_clause(&dml.group_by));
-            
+            query.push_str(&build_group_by_clause(&dml.group_by, motor));
+
             // ORDER BY clause
-            query.push_str(&build_order_by_clause(&dml.order_by));
+            query.push_str(&build_order_by_clause(&dml.order_by, motor));
             
             // LIMIT clause
             query.push_str(&build_limit_clause(dml.limit, dml.offset, motor));
@@ -1882,7 +1905,7 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
                     return Err(anyhow::anyhow!("No data provided for insert"));
                 }
 
-                let mut query = format!("INSERT INTO {} ", dml.table);
+                let mut query = format!("INSERT INTO {} ", quote_identifier(&dml.table, motor));
 
                 // Get columns from first record and add uuid column
                 if let Some(serde_json::Value::Object(first_record)) = data_array.first() {
@@ -1930,7 +1953,7 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
         }
         "update" => {
             if let Some(serde_json::Value::Object(data_obj)) = &dml.data {
-                let mut query = format!("UPDATE {} SET ", dml.table);
+                let mut query = format!("UPDATE {} SET ", quote_identifier(&dml.table, motor));
                 
                 let set_clauses: Vec<String> = data_obj.iter()
                     .map(|(key, value)| format!("{} = {}", quote_identifier(key, motor), format_value_for_sql(value)))
@@ -1949,7 +1972,7 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
             }
         }
         "delete" => {
-            let mut query = format!("DELETE FROM {}", dml.table);
+            let mut query = format!("DELETE FROM {}", quote_identifier(&dml.table, motor));
             
             let where_clause = build_where_clause(&dml.where_conditions, motor);
             if !where_clause.is_empty() {
