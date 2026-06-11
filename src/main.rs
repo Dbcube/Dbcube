@@ -6,7 +6,7 @@ use std::io::{self, Write};
 
 #[derive(Parser, Debug)]
 #[command(name = "sqlite-engine")]
-#[command(about = "DBCube SQLite Engine - Ultra-fast SQLite operations")]
+#[command(about = "Dbcube SQLite Engine - Ultra-fast SQLite operations")]
 pub struct Args {
     #[arg(long)]
     action: String,
