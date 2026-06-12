@@ -5,6 +5,7 @@ import { spawn } from "child_process";
 import { ProcessResponse, ResponseEngine } from "../@types/Engine";
 import { BinaryType } from "../@types/Binary";
 import { createRequire } from 'module';
+import { DaemonClient } from './DaemonClient';
 
 class Engine {
     private name: string;
@@ -12,6 +13,7 @@ class Engine {
     private arguments: any;
     private binary: BinaryType | null = null;
     private timeout: number;
+    private daemonFailed = false;
 
     constructor(name: string, timeout = 30000) {
         this.name = name;
@@ -24,6 +26,86 @@ class Engine {
         if (!this.binary) {
             this.binary = await Binary.get();
         }
+    }
+
+    /**
+     * Returns a connected DaemonClient for this database, or null when
+     * daemon mode is disabled/unavailable (then callers use spawn mode).
+     */
+    private async getDaemon(): Promise<DaemonClient | null> {
+        if (this.daemonFailed || !DaemonClient.isEnabled()) return null;
+        await this.initializeBinary();
+        if (!this.binary) return null;
+
+        const binaryPath = this.binary['query_engine' as keyof BinaryType];
+        if (!binaryPath) return null;
+
+        const client = DaemonClient.get(this.name, binaryPath, this.arguments);
+        const ok = await client.ensure();
+        if (!ok) {
+            this.daemonFailed = true; // don't retry on every query
+            return null;
+        }
+        return client;
+    }
+
+    /**
+     * Executes a DML plan. Uses the persistent daemon (sub-millisecond
+     * overhead) when available; falls back to one-shot spawn otherwise.
+     */
+    async executeDml(dml: object, txId?: string): Promise<ResponseEngine> {
+        const daemon = await this.getDaemon();
+        if (daemon) {
+            try {
+                return await daemon.execute(dml, txId);
+            } catch (error: any) {
+                if (txId) throw error; // a transaction can't change transport mid-flight
+                // fall through to spawn mode
+            }
+        }
+        if (txId) {
+            throw new Error('Transactions require daemon mode. Make sure the query-engine binary is up to date (npx dbcube update).');
+        }
+        return this.run('query_engine', ['--action', 'execute', '--dml', JSON.stringify(dml)] as any);
+    }
+
+    /**
+     * Executes raw SQL (or a MongoDB command document) with bound parameters.
+     */
+    async rawQuery(query: string, params: any[] = [], txId?: string): Promise<ResponseEngine> {
+        const daemon = await this.getDaemon();
+        if (daemon) {
+            try {
+                return await daemon.raw(query, params, txId);
+            } catch (error: any) {
+                if (txId) throw error;
+            }
+        }
+        if (txId) {
+            throw new Error('Transactions require daemon mode. Make sure the query-engine binary is up to date (npx dbcube update).');
+        }
+        return this.run('query_engine', ['--action', 'raw', '--query', query, '--params', JSON.stringify(params)] as any);
+    }
+
+    /** Starts a transaction (daemon mode only). Returns the transaction id. */
+    async beginTransaction(): Promise<string> {
+        const daemon = await this.getDaemon();
+        if (!daemon) {
+            throw new Error('Transactions require daemon mode. Make sure the query-engine binary is up to date (npx dbcube update).');
+        }
+        return daemon.begin();
+    }
+
+    async commitTransaction(txId: string): Promise<void> {
+        const daemon = await this.getDaemon();
+        if (!daemon) throw new Error('Daemon connection lost during transaction');
+        return daemon.commit(txId);
+    }
+
+    async rollbackTransaction(txId: string): Promise<void> {
+        const daemon = await this.getDaemon();
+        if (!daemon) throw new Error('Daemon connection lost during transaction');
+        return daemon.rollback(txId);
     }
 
     setArguments() {
@@ -41,11 +123,16 @@ class Engine {
                 '--database-ref', this.name,
                 '--database', this.config.config.DATABASE,
                 '--host', this.config.config.HOST,
-                '--port', this.config.config.PORT,
-                '--user', this.config.config.USER,
-                '--password', this.config.config.PASSWORD,
+                '--port', String(this.config.config.PORT),
                 '--motor', this.config.type
             ];
+            // Credenciales opcionales (p. ej. MongoDB local sin auth)
+            if (this.config.config.USER != null && this.config.config.USER !== '') {
+                args.push('--user', this.config.config.USER);
+            }
+            if (this.config.config.PASSWORD != null && this.config.config.PASSWORD !== '') {
+                args.push('--password', this.config.config.PASSWORD);
+            }
         }
         return args;
     }
@@ -119,15 +206,17 @@ class Engine {
                 }
             };
 
-            child.stdout.on('data', (data) => {
-                stdoutBuffer += data.toString();
-                console.log(stdoutBuffer)
-
-                // Buscar respuesta JSON completa
-                const match = stdoutBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match) {
+            // Framing por línea (la respuesta termina en '\n'): un regex sobre
+            // el buffer parcial fallaría con respuestas grandes fragmentadas
+            const tryParseLines = (buffer: string): string => {
+                let idx: number;
+                while ((idx = buffer.indexOf('\n')) !== -1) {
+                    const line = buffer.slice(0, idx);
+                    buffer = buffer.slice(idx + 1);
+                    const marker = line.indexOf('PROCESS_RESPONSE:');
+                    if (marker === -1) continue;
                     try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
+                        const response: ProcessResponse = JSON.parse(line.slice(marker + 'PROCESS_RESPONSE:'.length));
                         resolveOnce({
                             status: response.status,
                             message: response.message,
@@ -141,30 +230,23 @@ class Engine {
                         });
                     }
                 }
+                return buffer;
+            };
+
+            child.stdout.on('data', (data) => {
+                const text = data.toString();
+                // Mostrar solo el chunk nuevo, sin la línea de protocolo
+                const visible = text.split('\n').filter((l: string) => l.trim() && !l.includes('PROCESS_RESPONSE:')).join('\n');
+                if (visible) console.log(visible);
+                stdoutBuffer = tryParseLines(stdoutBuffer + text);
             });
 
             child.stderr.on('data', (data) => {
-                stderrBuffer += data.toString();
-                console.log(stderrBuffer)
-
-                // Buscar respuesta JSON completa
-                const match = stderrBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match) {
-                    try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
-                        resolveOnce({
-                            status: response.status,
-                            message: response.message,
-                            data: response.data
-                        });
-                    } catch (error) {
-                        resolveOnce({
-                            status: 500,
-                            message: 'Failed to parse response JSON',
-                            data: null
-                        });
-                    }
-                }
+                const text = data.toString();
+                // Logs de usuario del engine van por stderr
+                const visible = text.split('\n').filter((l: string) => l.trim() && !l.includes('PROCESS_RESPONSE:')).join('\n');
+                if (visible) console.log(visible);
+                stderrBuffer = tryParseLines(stderrBuffer + text);
             });
 
 

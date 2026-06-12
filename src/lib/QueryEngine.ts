@@ -9,19 +9,21 @@ import { spawn, ChildProcess } from "child_process";
 
 // Almacén global de servidores TCP y conexiones persistentes
 const globalTcpServers = new Map<string, { port: number, process: ChildProcess | null }>();
-const globalTcpConnections = new Map<string, net.Socket | null>();
 
-// Cola de peticiones para cada conexión (evita race conditions)
-const connectionQueues = new Map<string, Array<{
-    args: string[],
-    resolve: (value: any) => void,
-    reject: (reason: any) => void
-}>>();
-const connectionProcessing = new Map<string, boolean>();
+// Pool de sockets por base de datos: N conexiones al daemon con UNA petición
+// en vuelo por socket. Con un único socket + cola FIFO, 100 queries de un
+// Promise.all se ejecutaban en serie (~100 × RTT); con el pool corren en
+// paralelo real contra el pool sqlx del daemon.
+interface SocketPool {
+    free: net.Socket[];
+    total: number;
+    waiters: Array<(s: net.Socket) => void>;
+}
+const socketPools = new Map<string, SocketPool>();
+const CLIENT_POOL_SIZE = 10; // alineado con el pool sqlx del daemon
 
 // Query Cache para evitar JSON.parse repetido
 const queryCache = new Map<string, any>();
-let cacheSize = 0;
 const MAX_CACHE_SIZE = 500;
 
 class QueryEngine {
@@ -37,7 +39,8 @@ class QueryEngine {
         this.name = name;
         this.config = this.setConfig(name);
         this.arguments = this.setArguments();
-        this.timeout = timeout;
+        // daemon.requestTimeoutMs de dbcube.config.js manda sobre el default
+        this.timeout = this.config?.daemon?.requestTimeoutMs ?? timeout;
         this.connectionId = `${name}_query_engine_${this.config.type}_${this.config.config.DATABASE}_${this.config.config.HOST || 'localhost'}`;
         this.tcpPort = this.generatePort();
     }
@@ -91,13 +94,33 @@ class QueryEngine {
                 '--database-ref', this.name,
                 '--database', this.config.config.DATABASE,
                 '--host', this.config.config.HOST,
-                '--port', this.config.config.PORT,
-                '--user', this.config.config.USER,
-                '--password', this.config.config.PASSWORD,
+                '--port', String(this.config.config.PORT),
                 '--motor', this.config.type
             ];
+            // Credenciales opcionales (p. ej. MongoDB local sin auth)
+            if (this.config.config.USER != null && this.config.config.USER !== '') {
+                args.push('--user', this.config.config.USER);
+            }
+            if (this.config.config.PASSWORD != null && this.config.config.PASSWORD !== '') {
+                args.push('--password', this.config.config.PASSWORD);
+            }
         }
+
+        // Tuning de pool desde la sección `pool` de dbcube.config.js
+        const pool = this.config.pool ?? {};
+        if (pool.maxConnections != null) args.push('--max-connections', String(pool.maxConnections));
+        if (pool.minConnections != null) args.push('--min-connections', String(pool.minConnections));
+        if (pool.acquireTimeoutMs != null) args.push('--acquire-timeout-ms', String(pool.acquireTimeoutMs));
+        if (pool.idleTimeoutMs != null) args.push('--idle-timeout-ms', String(pool.idleTimeoutMs));
+
         return args;
+    }
+
+    /** El daemon puede desactivarse por config (daemon.enabled=false) o por env (DBCUBE_DAEMON=0). */
+    private daemonEnabled(): boolean {
+        const flag = process.env.DBCUBE_DAEMON;
+        if (flag === '0' || flag === 'false') return false;
+        return this.config?.daemon?.enabled !== false;
     }
 
     setConfig(name: string) {
@@ -145,14 +168,76 @@ class QueryEngine {
 
         if (isQueryEngine && isExecuteAction) {
             // Solo query_engine con execute usa servidor TCP con cola
-            return this.executeWithTcpServer(args);
+            return this.executeWithTcpServer(this.argsToCommand(args));
         } else {
             // Para otras acciones, usar método normal
             return this.createProcess(binary, args);
         }
     }
 
-    private async executeWithTcpServer(args: string[]): Promise<ResponseEngine> {
+    private argsToCommand(args: string[]): Record<string, any> {
+        const command: Record<string, any> = {};
+        for (let i = 0; i < args.length; i += 2) {
+            if (args[i].startsWith('--')) {
+                command[args[i].substring(2)] = args[i + 1];
+            }
+        }
+        return command;
+    }
+
+    /**
+     * Executes a DML plan over the persistent TCP server.
+     * Pass txId to run it inside an active transaction.
+     */
+    async executeDml(dml: object, txId?: string): Promise<ResponseEngine> {
+        const command: Record<string, any> = { action: 'execute', dml: JSON.stringify(dml) };
+        if (txId) command.tx_id = txId;
+        return this.executeWithTcpServer(command);
+    }
+
+    /**
+     * Executes raw SQL (or a MongoDB command document) with bound parameters
+     * over the persistent TCP server.
+     */
+    async rawQuery(query: string, params: any[] = [], txId?: string): Promise<ResponseEngine> {
+        const command: Record<string, any> = { action: 'raw', query, params };
+        if (txId) command.tx_id = txId;
+        return this.executeWithTcpServer(command);
+    }
+
+    /** Starts a server-side transaction and returns its id. */
+    async beginTransaction(): Promise<string> {
+        const res = await this.executeWithTcpServer({ action: 'begin' });
+        if (res.status !== 200 || !res.data?.tx_id) {
+            throw new Error(String(res.message || 'Failed to begin transaction (update the query-engine binary: npx dbcube update)'));
+        }
+        return res.data.tx_id;
+    }
+
+    async commitTransaction(txId: string): Promise<void> {
+        const res = await this.executeWithTcpServer({ action: 'commit', tx_id: txId });
+        if (res.status !== 200) throw new Error(String(res.message || 'Failed to commit transaction'));
+    }
+
+    async rollbackTransaction(txId: string): Promise<void> {
+        const res = await this.executeWithTcpServer({ action: 'rollback', tx_id: txId });
+        if (res.status !== 200) throw new Error(String(res.message || 'Failed to rollback transaction'));
+    }
+
+    private async executeWithTcpServer(command: Record<string, any>): Promise<ResponseEngine> {
+        // Daemon desactivado: ejecutar one-shot por spawn. Las transacciones
+        // requieren el daemon (la TX vive en su memoria entre requests).
+        if (!this.daemonEnabled()) {
+            if (command.tx_id || ['begin', 'commit', 'rollback'].includes(command.action)) {
+                throw new Error('Transactions require daemon mode. Remove daemon.enabled=false from dbcube.config.js (or unset DBCUBE_DAEMON=0).');
+            }
+            const args: string[] = [];
+            for (const [key, value] of Object.entries(command)) {
+                args.push(`--${key.replace(/_/g, '-')}`, typeof value === 'string' ? value : JSON.stringify(value));
+            }
+            return this.createProcess('query_engine', args);
+        }
+
         const serverInfo = globalTcpServers.get(this.connectionId);
 
         // Si no hay servidor TCP, iniciarlo
@@ -162,8 +247,69 @@ class QueryEngine {
             await this.waitForServerReady();
         }
 
-        // Enviar consulta via TCP con sistema de cola
-        return this.sendTcpRequestFast(args);
+        const port = globalTcpServers.get(this.connectionId)!.port;
+        const socket = await this.acquireSocket(port);
+        try {
+            const result = await this.executeOnConnection(socket, command);
+            this.releaseSocket(socket, false);
+            return result;
+        } catch (error) {
+            // Un socket que falló o quedó con respuesta pendiente no es
+            // reutilizable: descartarlo y dejar que el pool crezca de nuevo
+            this.releaseSocket(socket, true);
+            throw error;
+        }
+    }
+
+    private poolFor(): SocketPool {
+        let pool = socketPools.get(this.connectionId);
+        if (!pool) {
+            pool = { free: [], total: 0, waiters: [] };
+            socketPools.set(this.connectionId, pool);
+        }
+        return pool;
+    }
+
+    private async acquireSocket(port: number): Promise<net.Socket> {
+        const pool = this.poolFor();
+
+        // Reusar un socket libre vivo
+        while (pool.free.length > 0) {
+            const s = pool.free.pop()!;
+            if (!s.destroyed) return s;
+            pool.total--;
+        }
+
+        if (pool.total < CLIENT_POOL_SIZE) {
+            pool.total++;
+            try {
+                return await this.createNewConnection(port);
+            } catch (e) {
+                pool.total--;
+                throw e;
+            }
+        }
+
+        // Pool lleno: esperar a que se libere uno
+        return new Promise<net.Socket>(resolve => pool.waiters.push(resolve));
+    }
+
+    private releaseSocket(socket: net.Socket, broken: boolean): void {
+        const pool = socketPools.get(this.connectionId);
+        if (!pool) { socket.destroy(); return; }
+
+        if (broken || socket.destroyed) {
+            pool.total--;
+            try { socket.destroy(); } catch { /* ya cerrado */ }
+            return;
+        }
+
+        const waiter = pool.waiters.shift();
+        if (waiter) {
+            waiter(socket);
+        } else {
+            pool.free.push(socket);
+        }
     }
 
     private async waitForServerReady(): Promise<void> {
@@ -215,13 +361,15 @@ class QueryEngine {
             return queryCache.get(dmlJson);
         }
 
-        // Parse y guardar en cache si hay espacio
+        // Parse y guardar en cache, desalojando la entrada más vieja si está
+        // lleno (Map conserva orden de inserción)
         const parsed = JSON.parse(dmlJson);
 
-        if (cacheSize < MAX_CACHE_SIZE) {
-            queryCache.set(dmlJson, parsed);
-            cacheSize++;
+        if (queryCache.size >= MAX_CACHE_SIZE) {
+            const oldest = queryCache.keys().next().value;
+            if (oldest !== undefined) queryCache.delete(oldest);
         }
+        queryCache.set(dmlJson, parsed);
 
         return parsed;
     }
@@ -283,74 +431,6 @@ class QueryEngine {
         });
     }
 
-    private async sendTcpRequestFast(args: string[]): Promise<ResponseEngine> {
-        // Usar sistema de cola para serializar peticiones y evitar race conditions
-        return new Promise((resolve, reject) => {
-            // Agregar petición a la cola
-            let queue = connectionQueues.get(this.connectionId);
-            if (!queue) {
-                queue = [];
-                connectionQueues.set(this.connectionId, queue);
-            }
-
-            queue.push({ args, resolve, reject });
-
-            // Procesar cola si no se está procesando
-            this.processQueue();
-        });
-    }
-
-    private async processQueue(): Promise<void> {
-        // Si ya se está procesando esta cola, salir
-        if (connectionProcessing.get(this.connectionId)) {
-            return;
-        }
-
-        const queue = connectionQueues.get(this.connectionId);
-        if (!queue || queue.length === 0) {
-            return;
-        }
-
-        // Marcar como procesando
-        connectionProcessing.set(this.connectionId, true);
-
-        try {
-            // Obtener información del servidor
-            const serverInfo = globalTcpServers.get(this.connectionId);
-            if (!serverInfo) {
-                throw new Error('Server not initialized');
-            }
-
-            // Procesar peticiones de forma secuencial
-            while (queue.length > 0) {
-                const request = queue.shift();
-                if (!request) break;
-
-                try {
-                    // Verificar si hay conexión persistente
-                    let connection = globalTcpConnections.get(this.connectionId);
-
-                    if (!connection || connection.destroyed || connection.readyState !== 'open') {
-                        // Crear nueva conexión si no existe
-                        connection = await this.createNewConnection(serverInfo.port);
-                        globalTcpConnections.set(this.connectionId, connection);
-                    }
-
-                    // Ejecutar petición y esperar respuesta
-                    const result = await this.executeOnConnection(connection, request.args);
-                    request.resolve(result);
-                } catch (error) {
-                    // Si hay error, limpiar conexión y rechazar
-                    globalTcpConnections.delete(this.connectionId);
-                    request.reject(error);
-                }
-            }
-        } finally {
-            // Marcar como no procesando
-            connectionProcessing.set(this.connectionId, false);
-        }
-    }
-
     private async createNewConnection(port: number): Promise<net.Socket> {
         return new Promise((resolve, reject) => {
             const client = new net.Socket();
@@ -374,19 +454,8 @@ class QueryEngine {
         });
     }
 
-    private async executeOnConnection(connection: net.Socket, args: string[]): Promise<ResponseEngine> {
+    private async executeOnConnection(connection: net.Socket, command: Record<string, any>): Promise<ResponseEngine> {
         return new Promise((resolve, reject) => {
-            // Convertir args en un objeto de comando
-            const command: any = {};
-
-            for (let i = 0; i < args.length; i += 2) {
-                if (args[i].startsWith('--')) {
-                    const key = args[i].substring(2); // Remover '--'
-                    const value = args[i + 1];
-                    command[key] = value;
-                }
-            }
-
             let responseBuffer = '';
             let isResolved = false;
 
@@ -401,15 +470,23 @@ class QueryEngine {
 
             const onData = (data: Buffer) => {
                 responseBuffer += data.toString();
-                const match = responseBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match && !isResolved) {
+                // Framing por línea: el server termina cada respuesta con '\n'.
+                // Un regex sobre el buffer parcial dispararía antes de tiempo
+                // con respuestas grandes fragmentadas en varios chunks TCP
+                // (matchearía hasta un '}' interno y el JSON.parse fallaría).
+                let idx: number;
+                while ((idx = responseBuffer.indexOf('\n')) !== -1 && !isResolved) {
+                    const line = responseBuffer.slice(0, idx);
+                    responseBuffer = responseBuffer.slice(idx + 1);
+                    const marker = line.indexOf('PROCESS_RESPONSE:');
+                    if (marker === -1) continue; // ruido de logs del engine
                     isResolved = true;
                     clearTimeout(timeout);
                     connection.removeListener('data', onData);
                     connection.removeListener('error', onError);
 
                     try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
+                        const response: ProcessResponse = JSON.parse(line.slice(marker + 'PROCESS_RESPONSE:'.length));
                         resolve({
                             status: response.status,
                             message: response.message,
@@ -434,8 +511,8 @@ class QueryEngine {
             connection.on('data', onData);
             connection.on('error', onError);
 
-            // Enviar comando como JSON
-            connection.write(JSON.stringify(command));
+            // Enviar comando como JSON delimitado por '\n' (framing del servidor)
+            connection.write(JSON.stringify(command) + '\n');
         });
     }
 
@@ -469,13 +546,17 @@ class QueryEngine {
                 }
             };
 
-            child.stdout.on('data', (data) => {
-                stdoutBuffer += data.toString();
-
-                const match = stdoutBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match) {
+            // Framing por línea (la respuesta termina en '\n'): un regex sobre
+            // el buffer parcial fallaría con respuestas grandes fragmentadas
+            const tryParseLines = (buffer: string): string => {
+                let idx: number;
+                while ((idx = buffer.indexOf('\n')) !== -1) {
+                    const line = buffer.slice(0, idx);
+                    buffer = buffer.slice(idx + 1);
+                    const marker = line.indexOf('PROCESS_RESPONSE:');
+                    if (marker === -1) continue;
                     try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
+                        const response: ProcessResponse = JSON.parse(line.slice(marker + 'PROCESS_RESPONSE:'.length));
                         resolveOnce({
                             status: response.status,
                             message: response.message,
@@ -489,28 +570,15 @@ class QueryEngine {
                         });
                     }
                 }
+                return buffer;
+            };
+
+            child.stdout.on('data', (data) => {
+                stdoutBuffer = tryParseLines(stdoutBuffer + data.toString());
             });
 
             child.stderr.on('data', (data) => {
-                stderrBuffer += data.toString();
-
-                const match = stderrBuffer.match(/PROCESS_RESPONSE:(\{.*\})/);
-                if (match) {
-                    try {
-                        const response: ProcessResponse = JSON.parse(match[1]);
-                        resolveOnce({
-                            status: response.status,
-                            message: response.message,
-                            data: response.data
-                        });
-                    } catch (error) {
-                        resolveOnce({
-                            status: 500,
-                            message: 'Failed to parse response JSON',
-                            data: null
-                        });
-                    }
-                }
+                stderrBuffer = tryParseLines(stderrBuffer + data.toString());
             });
 
             child.on('close', (code) => {
@@ -540,12 +608,13 @@ class QueryEngine {
     }
 
     async disconnect(): Promise<ResponseEngine> {
-        // Cerrar conexión TCP persistente si existe
-        const connection = globalTcpConnections.get(this.connectionId);
-        if (connection && connection.readyState === 'open') {
-            connection.write(JSON.stringify({ action: 'disconnect' }));
-            connection.destroy();
-            globalTcpConnections.delete(this.connectionId);
+        // Cerrar todos los sockets del pool
+        const pool = socketPools.get(this.connectionId);
+        if (pool) {
+            for (const s of pool.free) {
+                try { s.destroy(); } catch { /* ya cerrado */ }
+            }
+            socketPools.delete(this.connectionId);
         }
 
         const serverInfo = globalTcpServers.get(this.connectionId);

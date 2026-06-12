@@ -1,6 +1,6 @@
 export interface ResponseEngine {
     status: number;
-    message: String;
+    message: string;
     data: any;
 }
 export interface ProcessResponse {

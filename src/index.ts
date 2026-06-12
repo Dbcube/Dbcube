@@ -4,7 +4,8 @@ import { Arquitecture } from './lib/Arquitecture';
 import { Binary } from './lib/Binary';
 import { DbConfig } from './lib/DbConfig';
 import { Config } from './lib/Config';
+import { DaemonClient } from './lib/DaemonClient';
 import { FileLogger, InterceptController } from './lib/FileLogger';
 import { ComputedFieldProcessor, TableProcessor, TriggerProcessor } from './lib/Processors';
 
-export { Config, Engine, QueryEngine, Arquitecture, Binary, DbConfig, ComputedFieldProcessor, TableProcessor, TriggerProcessor, FileLogger, InterceptController };
+export { Config, Engine, QueryEngine, Arquitecture, Binary, DbConfig, DaemonClient, ComputedFieldProcessor, TableProcessor, TriggerProcessor, FileLogger, InterceptController };

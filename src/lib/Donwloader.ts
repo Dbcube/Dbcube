@@ -285,8 +285,10 @@ class Downloader {
         this.mainSpinner.text = chalk.blue(`Updating ${binariesToDownload.length} binary(ies)...`);
 
         try {
-            // Download and update binaries in parallel
-            await Promise.all(binariesToDownload.map(async (binary) => {
+            // Download and update binaries in parallel. allSettled: si una
+            // descarga falla las demás terminan igual y se reportan TODOS los
+            // errores (Promise.all descartaba los resultados restantes).
+            const results = await Promise.allSettled(binariesToDownload.map(async (binary) => {
                 const maxRetries = 3;
                 let attempt = 0;
 
@@ -332,6 +334,12 @@ class Downloader {
                     }
                 }
             }));
+
+            const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+            if (failures.length > 0) {
+                const messages = failures.map(f => f.reason instanceof Error ? f.reason.message : String(f.reason));
+                throw new Error(messages.join(' | '));
+            }
 
             // Complete successfully
             this.mainSpinner.succeed(chalk.green('Binaries updated successfully'));
@@ -409,8 +417,9 @@ class Downloader {
                 });
 
                 response.on('end', () => {
-                    file.end();
-                    resolve();
+                    // Resolver recién cuando el archivo está flushed a disco;
+                    // si no, extractBinary puede leer un ZIP incompleto
+                    file.end(() => resolve());
                 });
 
                 response.on('error', (err) => {

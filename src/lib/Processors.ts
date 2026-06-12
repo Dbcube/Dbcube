@@ -14,7 +14,7 @@ export class ComputedFieldProcessor {
         const tableExistsResult = await DbConfig.query(tableExistsQuery);
 
         if (tableExistsResult.status === 'success' && tableExistsResult.data && tableExistsResult.data.length > 0) {
-          const queryComputes = await DbConfig.query(`SELECT * FROM dbcube_computes_config WHERE database_ref='${name}'`);
+          const queryComputes = await DbConfig.queryWithParameters(`SELECT * FROM dbcube_computes_config WHERE database_ref=?`, [name]);
           computedFields = queryComputes.data;
         } else {
           // La tabla no existe, inicializar como array vacío
@@ -52,27 +52,17 @@ export class ComputedFieldProcessor {
         functionBody = functionBody.slice(0, -1).trim();
       }
 
-      // Replace @column(columnName) with actual values
+      // Replace @column(columnName) with references into the row parameter.
+      // Values are passed as data (never interpolated as code) so row content
+      // cannot inject JavaScript into the compute function.
       functionBody = functionBody.replace(/@column\(([^)]+)\)/g, (_match, columnName: string) => {
         const cleanColumnName = columnName.trim().replace(/['"]/g, '');
-        const value = rowData[cleanColumnName];
-
-        if (value === null || value === undefined) {
-          return 'null';
-        } else if (typeof value === 'string') {
-          return `"${value.replace(/"/g, '\\"')}"`;
-        } else if (typeof value === 'number' || typeof value === 'boolean') {
-          return value.toString();
-        } else if (value instanceof Date) {
-          return `new Date("${value.toISOString()}")`;
-        } else {
-          return JSON.stringify(value);
-        }
+        return `__row[${JSON.stringify(cleanColumnName)}]`;
       });
 
       // Create and execute the function
-      const computeFunction = new Function(functionBody);
-      return computeFunction();
+      const computeFunction = new Function('__row', functionBody);
+      return computeFunction(rowData);
     } catch (error) {
       console.error('Error processing computed field:', error);
       return null;
@@ -122,22 +112,14 @@ export class ComputedFieldProcessor {
         try {
           const { column: fieldName, type, instruction } = config;
 
-          // Reemplazar @column(fieldName) con el valor real del objeto
+          // Reemplazar @column(fieldName) por referencias al parámetro de fila.
+          // Los valores viajan como datos (nunca como código): el contenido de la
+          // fila no puede inyectar JavaScript en la función de cómputo.
           let processedExpression = instruction.replace(
             /@column\(([^)]+)\)/g,
             (match, columnName) => {
-              // Remover comillas si las tiene
               const cleanColumnName = columnName.replace(/['"]/g, '');
-              const value = processedItem[cleanColumnName];
-
-              // Convertir el valor a string seguro para la evaluación
-              if (typeof value === 'string') {
-                return `"${value}"`;
-              } else if (value === null || value === undefined) {
-                return 'null';
-              } else {
-                return String(value);
-              }
+              return `__row[${JSON.stringify(cleanColumnName)}]`;
             }
           );
 
@@ -150,8 +132,8 @@ export class ComputedFieldProcessor {
           const functionBody = computeMatch[1];
 
           // Crear y ejecutar la función
-          const computeFunction = new Function(functionBody);
-          let result = computeFunction();
+          const computeFunction = new Function('__row', functionBody);
+          let result = computeFunction(processedItem);
 
           // Aplicar conversión de tipo
           result = convertToType(result, type as DataType);
@@ -451,18 +433,19 @@ export class TableProcessor {
     if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
-        // Verificar si la tabla computes existe antes de intentar acceder a ella
-        const tableExistsQuery = `SELECT name FROM sqlite_master WHERE type='table' AND name='dbcube_computes_config'`;
+        // Verificar si la tabla de schemas existe antes de intentar acceder a ella
+        const tableExistsQuery = `SELECT name FROM sqlite_master WHERE type='table' AND name='dbcube_schemas_config'`;
         const tableExistsResult = await DbConfig.query(tableExistsQuery);
 
         if (tableExistsResult.status === 'success' && tableExistsResult.data && tableExistsResult.data.length > 0) {
-          const queryComputes = await DbConfig.query(`SELECT * FROM dbcube_schemas_config WHERE table_ref='${tableName}' AND database_ref='${database_ref}'`);
+          const queryComputes = await DbConfig.queryWithParameters(`SELECT * FROM dbcube_schemas_config WHERE table_ref=? AND database_ref=?`, [tableName, database_ref]);
           const oldQuery = queryComputes.data[0];
 
-          // Validar que oldQuery existe y tiene struct
+          // Sin esquema previo registrado: tabla nueva → devolver el CREATE
+          // (el engine lo ejecuta como CREATE TABLE IF NOT EXISTS en modo refresh)
           if (!oldQuery || !oldQuery.struct) {
-            console.error('No exist a previus schema please execute the refresh first...', oldQuery);
-            return [];
+            await DbConfig.disconnect()
+            return [nowQuery];
           }
 
           const nowSchema = parseCreateTableQuery(nowQuery, dbType);
@@ -509,7 +492,7 @@ export class TableProcessor {
     if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
-        await DbConfig.query(`DELETE FROM dbcube_schemas_config WHERE table_ref='${table_ref}' AND database_ref='${database_ref}'`);
+        await DbConfig.queryWithParameters(`DELETE FROM dbcube_schemas_config WHERE table_ref=? AND database_ref=?`, [table_ref, database_ref]);
 
         // Verificar si la tabla computes existe antes de intentar acceder a ella
         const tableExistsQuery = `INSERT INTO dbcube_schemas_config (table_ref, database_ref, struct) VALUES (?, ?, ?)`;
@@ -534,7 +517,7 @@ export class TriggerProcessor {
         const tableExistsResult = await DbConfig.query(tableExistsQuery);
 
         if (tableExistsResult.status === 'success' && tableExistsResult.data && tableExistsResult.data.length > 0) {
-          const queryComputes = await DbConfig.query(`SELECT * FROM dbcube_triggers_config WHERE database_ref='${name}'`);
+          const queryComputes = await DbConfig.queryWithParameters(`SELECT * FROM dbcube_triggers_config WHERE database_ref=?`, [name]);
           triggers = queryComputes.data;
         } else {
           // La tabla no existe, inicializar como array vacío

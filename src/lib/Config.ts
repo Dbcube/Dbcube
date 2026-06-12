@@ -1,14 +1,64 @@
 /**
- * Tipo para la configuración de una base de datos
+ * Connection parameters for one database.
  */
-type DatabaseConfig = Record<string, any>;
+export interface DatabaseConnectionConfig {
+  /** Host name or IP (not used by SQLite) */
+  HOST?: string;
+  /** Database user (not used by SQLite) */
+  USER?: string;
+  /** Database password (not used by SQLite) */
+  PASSWORD?: string;
+  /** Database name (SQLite: file name without extension) */
+  DATABASE: string;
+  /** Port (not used by SQLite) */
+  PORT?: number | string;
+}
 
 /**
- * Tipo para la configuración general del ORM
+ * Connection-pool tuning. Every field is optional — engine defaults apply
+ * when omitted (maxConnections 5 — 10 for SQLite —, minConnections 2,
+ * acquireTimeoutMs 3000, idleTimeoutMs 3600000).
  */
-interface ConfigData {
-  [key: string]: any;
-  databases?: Record<string, DatabaseConfig>;
+export interface DatabasePoolConfig {
+  /** Max simultaneous connections held by the engine pool */
+  maxConnections?: number;
+  /** Connections kept warm even when idle */
+  minConnections?: number;
+  /** How long to wait for a free connection before failing (ms) */
+  acquireTimeoutMs?: number;
+  /** Close connections idle longer than this (ms) */
+  idleTimeoutMs?: number;
+}
+
+/**
+ * Daemon-mode tuning.
+ */
+export interface DatabaseDaemonConfig {
+  /** Set to false to disable the persistent TCP daemon (one-shot mode).
+   *  Transactions require the daemon. Equivalent to DBCUBE_DAEMON=0. */
+  enabled?: boolean;
+  /** Per-request timeout against the daemon (ms, default 30000) */
+  requestTimeoutMs?: number;
+}
+
+export type DatabaseType = 'mysql' | 'postgres' | 'postgresql' | 'sqlite' | 'mongodb';
+
+/**
+ * One database entry in dbcube.config.js.
+ */
+export interface DatabaseDefinition {
+  type: DatabaseType;
+  config: DatabaseConnectionConfig;
+  pool?: DatabasePoolConfig;
+  daemon?: DatabaseDaemonConfig;
+}
+
+/**
+ * Shape accepted by config.set().
+ */
+export interface ConfigData {
+  databases?: Record<string, DatabaseDefinition>;
+  [key: string]: unknown;
 }
 
 /**
@@ -16,7 +66,7 @@ interface ConfigData {
  */
 export class Config {
   private data: ConfigData = {};
-  private databases: Record<string, DatabaseConfig> = {};
+  private databases: Record<string, DatabaseDefinition> = {};
 
   /**
    * Establece la configuración
@@ -33,26 +83,23 @@ export class Config {
   /**
    * Obtiene un valor de configuración
    * @param key - Clave de configuración
-   * @returns Valor de configuración
    */
-  get<T = any>(key: string): T {
-    return this.data[key];
+  get<T = unknown>(key: string): T {
+    return this.data[key] as T;
   }
 
   /**
    * Obtiene la configuración de una base de datos específica
    * @param dbName - Nombre de la base de datos
-   * @returns Configuración de la base de datos o null
    */
-  getDatabase(dbName: string): DatabaseConfig | null {
+  getDatabase(dbName: string): DatabaseDefinition | null {
     return this.databases[dbName] || null;
   }
 
   /**
    * Obtiene todas las bases de datos configuradas
-   * @returns Todas las configuraciones de bases de datos
    */
-  getAllDatabases(): Record<string, DatabaseConfig> {
+  getAllDatabases(): Record<string, DatabaseDefinition> {
     return this.databases;
   }
 }
