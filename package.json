@@ -2,7 +2,7 @@
   "name": "dbcube-snippets",
   "displayName": "Dbcube Query Builder Snippets",
   "description": "Intelligent snippets, autocompletion, and documentation for Dbcube Query Builder with contextual suggestions and tab completion",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "Dbcube",
   "author": {
     "name": "Dbcube Team",
@@ -57,7 +57,7 @@
         "path": "./snippets/dbcube-typescript.json"
       },
       {
-        "language": "javascript", 
+        "language": "javascript",
         "path": "./snippets/dbcube-javascript.json"
       }
     ],
@@ -81,7 +81,11 @@
         },
         "dbcubeSnippets.suggestionLevel": {
           "type": "string",
-          "enum": ["basic", "intermediate", "advanced"],
+          "enum": [
+            "basic",
+            "intermediate",
+            "advanced"
+          ],
           "default": "intermediate",
           "description": "Level of suggestions to show (basic, intermediate, advanced)"
         }

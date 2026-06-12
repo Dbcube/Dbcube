@@ -77,6 +77,15 @@ export class DbcubeCompletionProvider implements vscode.CompletionItemProvider {
             category: 'condition'
         },
         {
+            name: 'whereNotIn',
+            description: 'Add a WHERE NOT IN condition',
+            parameters: ['column: string', 'values: any[]'],
+            snippet: 'whereNotIn(${1:\'column\'}, [${2:\'value1\', \'value2\'}])',
+            returnType: 'Table',
+            example: '.whereNotIn(\'status\', [\'banned\', \'deleted\'])',
+            category: 'condition'
+        },
+        {
             name: 'join',
             description: 'Add an INNER JOIN clause',
             parameters: ['table: string', 'column1: string', 'operator: string', 'column2: string'],
@@ -248,6 +257,123 @@ export class DbcubeCompletionProvider implements vscode.CompletionItemProvider {
             snippet: 'delete()',
             returnType: 'Promise<any>',
             example: '.delete()',
+            category: 'modification'
+        },
+        {
+            name: 'upsert',
+            description: 'Insert rows, updating them on conflict (ON DUPLICATE KEY / ON CONFLICT). Conflict keys need a UNIQUE or PRIMARY KEY constraint.',
+            parameters: ['data: object[]', 'conflictKeys: string[]', 'updateColumns?: string[]'],
+            snippet: 'upsert([{ ${1:key}: ${2:\'value\'} }], [\'${1:key}\'])',
+            returnType: 'Promise<any>',
+            example: '.upsert([{ key: \'theme\', value: \'dark\' }], [\'key\'])',
+            category: 'modification'
+        },
+        {
+            name: 'increment',
+            description: 'Atomically increment a numeric column: SET col = col + n. Requires a WHERE condition.',
+            parameters: ['column: string', 'amount?: number', 'extra?: object'],
+            snippet: 'increment(${1:\'column\'}, ${2:1})',
+            returnType: 'Promise<any>',
+            example: '.where(\'id\', \'=\', 5).increment(\'views\', 1)',
+            category: 'modification'
+        },
+        {
+            name: 'decrement',
+            description: 'Atomically decrement a numeric column: SET col = col - n. Requires a WHERE condition.',
+            parameters: ['column: string', 'amount?: number', 'extra?: object'],
+            snippet: 'decrement(${1:\'column\'}, ${2:1})',
+            returnType: 'Promise<any>',
+            example: '.where(\'id\', \'=\', 5).decrement(\'stock\', 1)',
+            category: 'modification'
+        },
+        {
+            name: 'truncate',
+            description: 'Delete ALL rows from the table — the only write allowed without a WHERE condition.',
+            parameters: [],
+            snippet: 'truncate()',
+            returnType: 'Promise<any>',
+            example: '.truncate()',
+            category: 'modification'
+        },
+        {
+            name: 'exists',
+            description: 'Cheap existence check: SELECT 1 ... LIMIT 1 → boolean.',
+            parameters: [],
+            snippet: 'exists()',
+            returnType: 'Promise<boolean>',
+            example: '.where(\'email\', \'=\', email).exists()',
+            category: 'query'
+        },
+        {
+            name: 'paginate',
+            description: 'One-call pagination: returns { items, page, perPage, total, totalPages, hasNext, hasPrev }.',
+            parameters: ['page?: number', 'perPage?: number'],
+            snippet: 'paginate(${1:1}, ${2:20})',
+            returnType: 'Promise<PaginatedResult>',
+            example: '.orderBy(\'id\', \'ASC\').paginate(2, 25)',
+            category: 'query'
+        },
+        {
+            name: 'chunk',
+            description: 'Process all matching rows in batches with flat memory. Return false from the callback to stop early.',
+            parameters: ['size: number', 'callback: (rows, page) => void | boolean'],
+            snippet: 'chunk(${1:500}, async (rows) => {\n\t${2:// process rows}\n})',
+            returnType: 'Promise<void>',
+            example: '.orderBy(\'id\', \'ASC\').chunk(500, async (rows) => { ... })',
+            category: 'query'
+        },
+        {
+            name: 'offset',
+            description: 'Set an explicit OFFSET for the query.',
+            parameters: ['number: number'],
+            snippet: 'offset(${1:0})',
+            returnType: 'Table',
+            example: '.limit(50).offset(100)',
+            category: 'query'
+        },
+        {
+            name: 'having',
+            description: 'Add a HAVING condition to filter grouped results.',
+            parameters: ['column: string', 'operator: string', 'value?: any'],
+            snippet: 'having(${1:\'alias\'}, ${2:\'>\'}, ${3:value})',
+            returnType: 'Table',
+            example: '.groupBy(\'user_id\').having(\'order_count\', \'>\', 5)',
+            category: 'aggregation'
+        },
+        {
+            name: 'selectRaw',
+            description: 'Append raw expressions to the SELECT list (aggregates, functions, aliases). Pairs with groupBy/having.',
+            parameters: ['expressions: string[]'],
+            snippet: 'selectRaw([${1:\'COUNT(*) AS n\'}])',
+            returnType: 'Table',
+            example: '.selectRaw([\'COUNT(*) AS n\', \'SUM(amount) AS total\'])',
+            category: 'aggregation'
+        },
+        {
+            name: 'with',
+            description: 'Eager-load a relation (resolved from .cube foreign keys) with ONE batched query — no N+1.',
+            parameters: ['relation: string', 'options?: { table?, foreignKey?, localKey?, type? }'],
+            snippet: 'with(${1:\'relation\'})',
+            returnType: 'Table',
+            example: '.with(\'orders\')  // users[0].orders = [...]',
+            category: 'query'
+        },
+        {
+            name: 'raw',
+            description: 'Execute raw SQL with bound parameters (on Database, not Table). SQL-injection safe.',
+            parameters: ['query: string', 'params?: any[]'],
+            snippet: 'raw(${1:\'SELECT * FROM users WHERE age > ?\'}, [${2:25}])',
+            returnType: 'Promise<any>',
+            example: 'db.raw(\'SELECT * FROM users WHERE age > ?\', [25])',
+            category: 'query'
+        },
+        {
+            name: 'transaction',
+            description: 'Run a callback inside an atomic transaction (on Database, not Table). Throws → automatic ROLLBACK.',
+            parameters: ['callback: (trx: Database) => Promise<T>'],
+            snippet: 'transaction(async (trx) => {\n\t${1:// operations via trx}\n})',
+            returnType: 'Promise<T>',
+            example: 'db.transaction(async (trx) => { await trx.table(\'a\').update(...); })',
             category: 'modification'
         }
     ];

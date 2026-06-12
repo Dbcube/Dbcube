@@ -5,6 +5,19 @@ All notable changes to the Dbcube Query Builder Snippets extension will be docum
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-06-11
+
+### Added
+- ✨ Completions + hover docs for the v2 Query Builder API: `transaction()`, `raw()`, `upsert()`, `increment()`, `decrement()`, `truncate()`, `exists()`, `paginate()`, `chunk()`, `offset()`, `whereNotIn()`, `having()`, `selectRaw()`, `with()` (eager loading)
+- 📝 New snippets: `dbcube-transaction`, `dbcube-raw`, `dbcube-upsert`, `dbcube-increment`, `dbcube-decrement`, `dbcube-truncate`, `dbcube-exists`, `dbcube-chunk`, `dbcube-with`, `dbcube-with-one`, `dbcube-where-not-in`, `dbcube-having`, `dbcube-group-agg`, `dbcube-offset`
+
+### Changed
+- 🛠 `dbcube-paginate` now uses the native `paginate(page, perPage)` method (items + total + totalPages + hasNext/hasPrev in one call)
+- 🛠 `dbcube-transaction` now generates the real `db.transaction(async (trx) => { ... })` API with automatic rollback
+
+### Fixed
+- 🐛 Aggregation snippets (`dbcube-count`, `dbcube-sum`, `dbcube-avg`, `dbcube-max`, `dbcube-min`) no longer chain `.first()` — aggregations execute immediately and return a number
+
 ## [1.0.0] - 2024-XX-XX
 
 ### Added

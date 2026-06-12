@@ -68,6 +68,50 @@
     ],
     "description": "Delete records with WHERE condition"
   },
+  "Dbcube Upsert": {
+    "prefix": "dbcube-upsert",
+    "body": [
+      "await db.table('${1:table_name}').upsert(",
+      "  [{ ${2:key}: ${3:'value'}, ${4:column}: ${5:'value'} }],",
+      "  ['${2:key}']$0",
+      ");"
+    ],
+    "description": "Insert or update on conflict (requires UNIQUE/PK on conflict keys)"
+  },
+  "Dbcube Increment": {
+    "prefix": "dbcube-increment",
+    "body": [
+      "await db.table('${1:table_name}')",
+      "  .where('${2:id}', '=', ${3:value})",
+      "  .increment('${4:column}', ${5:1});"
+    ],
+    "description": "Atomic increment: SET col = col + n (race-condition free)"
+  },
+  "Dbcube Decrement": {
+    "prefix": "dbcube-decrement",
+    "body": [
+      "await db.table('${1:table_name}')",
+      "  .where('${2:id}', '=', ${3:value})",
+      "  .decrement('${4:column}', ${5:1});"
+    ],
+    "description": "Atomic decrement: SET col = col - n (race-condition free)"
+  },
+  "Dbcube Truncate": {
+    "prefix": "dbcube-truncate",
+    "body": [
+      "await db.table('${1:table_name}').truncate(); // ⚠ deletes ALL rows"
+    ],
+    "description": "Delete ALL rows from a table (explicit destructive intent)"
+  },
+  "Dbcube Exists": {
+    "prefix": "dbcube-exists",
+    "body": [
+      "const ${1:exists} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '=', ${4:'value'})",
+      "  .exists();"
+    ],
+    "description": "Cheap existence check (SELECT 1 ... LIMIT 1 → boolean)"
+  },
   "Dbcube Where IS NULL": {
     "prefix": "dbcube-where-null",
     "body": [
@@ -103,6 +147,13 @@
     ],
     "description": "Add WHERE IN condition"
   },
+  "Dbcube Where Not In": {
+    "prefix": "dbcube-where-not-in",
+    "body": [
+      ".whereNotIn('${1:column}', [${2:'value1', 'value2'}])"
+    ],
+    "description": "Add WHERE NOT IN condition"
+  },
   "Dbcube Join": {
     "prefix": "dbcube-join",
     "body": [
@@ -116,6 +167,25 @@
       ".leftJoin('${1:table}', '${2:table1.id}', '=', '${3:table2.id}')"
     ],
     "description": "Add LEFT JOIN"
+  },
+  "Dbcube Eager Loading": {
+    "prefix": "dbcube-with",
+    "body": [
+      "const ${1:result} = await db.table('${2:users}')",
+      "  .with('${3:orders}')",
+      "  .get();",
+      "// ${1:result}[0].${3:orders} → related records, loaded with ONE batched query (no N+1)"
+    ],
+    "description": "Eager-load a relation resolved from .cube foreign keys"
+  },
+  "Dbcube Eager Loading belongsTo": {
+    "prefix": "dbcube-with-one",
+    "body": [
+      "const ${1:result} = await db.table('${2:posts}')",
+      "  .with('${3:author}', { table: '${4:users}', foreignKey: '${5:author_id}', type: 'one' })",
+      "  .get();"
+    ],
+    "description": "Eager-load a single parent record (belongsTo)"
   },
   "Dbcube Order By": {
     "prefix": "dbcube-order-by",
@@ -131,6 +201,25 @@
     ],
     "description": "Add GROUP BY clause"
   },
+  "Dbcube Having": {
+    "prefix": "dbcube-having",
+    "body": [
+      ".having('${1:aggregate_alias}', '${2:>}', ${3:value})"
+    ],
+    "description": "Add HAVING clause (filter grouped results)"
+  },
+  "Dbcube Group Aggregation": {
+    "prefix": "dbcube-group-agg",
+    "body": [
+      "const ${1:stats} = await db.table('${2:orders}')",
+      "  .select(['${3:user_id}'])",
+      "  .selectRaw(['COUNT(*) AS ${4:order_count}', 'SUM(${5:amount}) AS ${6:total}'])",
+      "  .groupBy('${3:user_id}')",
+      "  .having('${4:order_count}', '>', ${7:5})",
+      "  .get();"
+    ],
+    "description": "Per-group aggregation with selectRaw + groupBy + having"
+  },
   "Dbcube Limit": {
     "prefix": "dbcube-limit",
     "body": [
@@ -138,73 +227,89 @@
     ],
     "description": "Add LIMIT clause"
   },
+  "Dbcube Offset": {
+    "prefix": "dbcube-offset",
+    "body": [
+      ".offset(${1:0})"
+    ],
+    "description": "Add OFFSET clause"
+  },
   "Dbcube Page": {
     "prefix": "dbcube-page",
     "body": [
       ".page(${1:1})"
     ],
-    "description": "Add pagination"
+    "description": "Add pagination (requires limit())"
   },
   "Dbcube Count": {
     "prefix": "dbcube-count",
     "body": [
-      "const ${1:count} = await db.table('${2:table_name}')",
-      "  .count('${3:*}')",
-      "  .first();"
+      "const ${1:count} = await db.table('${2:table_name}').count();"
     ],
-    "description": "Count records"
+    "description": "Count records (executes immediately, returns a number)"
   },
   "Dbcube Sum": {
     "prefix": "dbcube-sum",
     "body": [
-      "const ${1:sum} = await db.table('${2:table_name}')",
-      "  .sum('${3:column}')",
-      "  .first();"
+      "const ${1:sum} = await db.table('${2:table_name}').sum('${3:column}');"
     ],
-    "description": "Sum column values"
+    "description": "Sum column values (executes immediately, returns a number)"
   },
   "Dbcube Average": {
     "prefix": "dbcube-avg",
     "body": [
-      "const ${1:average} = await db.table('${2:table_name}')",
-      "  .avg('${3:column}')",
-      "  .first();"
+      "const ${1:average} = await db.table('${2:table_name}').avg('${3:column}');"
     ],
-    "description": "Calculate average"
+    "description": "Calculate average (executes immediately, returns a number)"
   },
   "Dbcube Max": {
     "prefix": "dbcube-max",
     "body": [
-      "const ${1:max} = await db.table('${2:table_name}')",
-      "  .max('${3:column}')",
-      "  .first();"
+      "const ${1:max} = await db.table('${2:table_name}').max('${3:column}');"
     ],
-    "description": "Find maximum value"
+    "description": "Find maximum value (executes immediately, returns a number)"
   },
   "Dbcube Min": {
     "prefix": "dbcube-min",
     "body": [
-      "const ${1:min} = await db.table('${2:table_name}')",
-      "  .min('${3:column}')",
-      "  .first();"
+      "const ${1:min} = await db.table('${2:table_name}').min('${3:column}');"
     ],
-    "description": "Find minimum value"
+    "description": "Find minimum value (executes immediately, returns a number)"
+  },
+  "Dbcube Raw Query": {
+    "prefix": "dbcube-raw",
+    "body": [
+      "const ${1:rows} = await db.raw('${2:SELECT * FROM users WHERE age > ?}', [${3:25}]);"
+    ],
+    "description": "Raw SQL with bound parameters (SQL-injection safe)"
+  },
+  "Dbcube Transaction": {
+    "prefix": "dbcube-transaction",
+    "body": [
+      "await db.transaction(async (trx) => {",
+      "  await trx.table('${1:table1}')",
+      "    .where('${2:id}', '=', ${3:1})",
+      "    .update({ ${4:column}: ${5:value} });",
+      "",
+      "  await trx.table('${6:table2}').insert([{",
+      "    ${7:column}: ${8:value}",
+      "  }]);",
+      "  // throw → automatic ROLLBACK of everything",
+      "});"
+    ],
+    "description": "Atomic transaction with automatic rollback on error"
   },
   "Dbcube User Authentication Query": {
     "prefix": "dbcube-auth-user",
     "body": [
       "const user = await db.table('users')",
       "  .where('email', '=', '${1:email}')",
-      "  .orWhere('username', '=', '${2:username}')",
-      "  .where('password', '=', '${3:hashedPassword}')",
       "  .first();",
       "",
-      "if (user) {",
-      "  // User authenticated successfully",
-      "  ${4:// Handle successful login}",
+      "if (user && await verifyPassword(${2:password}, user.password)) {",
+      "  ${3:// Handle successful login}",
       "} else {",
-      "  // Authentication failed",
-      "  ${5:// Handle failed login}",
+      "  ${4:// Handle failed login}",
       "}"
     ],
     "description": "User authentication query pattern"
@@ -212,21 +317,23 @@
   "Dbcube Paginated Results": {
     "prefix": "dbcube-paginate",
     "body": [
-      "const page = ${1:1};",
-      "const perPage = ${2:10};",
-      "",
-      "const ${3:results} = await db.table('${4:table_name}')",
-      "  .select([${5:'*'}])",
-      "  .orderBy('${6:created_at}', 'DESC')",
-      "  .limit(perPage)",
-      "  .page(page)",
-      "  .get();",
-      "",
-      "const ${7:total} = await db.table('${4:table_name}')",
-      "  .count('*')",
-      "  .first();"
+      "const { items, total, totalPages, hasNext, hasPrev } = await db.table('${1:table_name}')",
+      "  .where('${2:column}', '=', ${3:'value'})",
+      "  .orderBy('${4:id}', 'ASC')",
+      "  .paginate(${5:1}, ${6:20});"
     ],
-    "description": "Paginated results with total count"
+    "description": "One-call pagination: items + total + totalPages + hasNext/hasPrev"
+  },
+  "Dbcube Chunk Processing": {
+    "prefix": "dbcube-chunk",
+    "body": [
+      "await db.table('${1:table_name}')",
+      "  .orderBy('${2:id}', 'ASC')",
+      "  .chunk(${3:500}, async (rows, page) => {",
+      "    ${4:// process rows (return false to stop early)}",
+      "  });"
+    ],
+    "description": "Process large datasets in batches with flat memory"
   },
   "Dbcube Search Query": {
     "prefix": "dbcube-search",
@@ -240,29 +347,6 @@
       "  .get();"
     ],
     "description": "Search query with LIKE conditions"
-  },
-  "Dbcube Transaction Block": {
-    "prefix": "dbcube-transaction",
-    "body": [
-      "// Note: Transaction support may vary by database engine",
-      "try {",
-      "  // Multiple operations",
-      "  const ${1:result1} = await db.table('${2:table1}')",
-      "    .insert([{ ${3:data1} }]);",
-      "  ",
-      "  const ${4:result2} = await db.table('${5:table2}')",
-      "    .where('${6:condition}')",
-      "    .update({ ${7:data2} });",
-      "    ",
-      "  // If we get here, commit the transaction",
-      "  ${8:// Handle success}",
-      "} catch (error) {",
-      "  // Rollback transaction",
-      "  ${9:// Handle error}",
-      "  throw error;",
-      "}"
-    ],
-    "description": "Transaction-like operation pattern"
   },
   "Dbcube Execute Alters": {
     "prefix": "dbcube-execute-alters",

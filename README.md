@@ -88,10 +88,20 @@ db.table('users').  // <- Autocompletion appears here
 | `dbcube-left-join` | LEFT JOIN | `.leftJoin('table', 'col1', '=', 'col2')` |
 | `dbcube-order-by` | ORDER BY clause | `.orderBy('column', 'DESC')` |
 | `dbcube-limit` | LIMIT clause | `.limit(10)` |
-| `dbcube-count` | COUNT aggregation | `.count('*').first()` |
+| `dbcube-count` | COUNT aggregation | `await ...count()` (returns number) |
 | `dbcube-auth-user` | User authentication pattern | Complete login query |
-| `dbcube-paginate` | Pagination pattern | Page + count queries |
+| `dbcube-paginate` | Native pagination | `.paginate(page, perPage)` → items + metadata |
 | `dbcube-search` | Search with LIKE | Multi-column search |
+| `dbcube-transaction` | Atomic transaction | `db.transaction(async (trx) => {...})` |
+| `dbcube-raw` | Raw SQL with params | `db.raw('SELECT ... WHERE x = ?', [v])` |
+| `dbcube-upsert` | Insert-or-update | `.upsert(rows, ['key'])` |
+| `dbcube-increment` / `dbcube-decrement` | Atomic counters | `.increment('views', 1)` |
+| `dbcube-exists` | Existence check | `.exists()` → boolean |
+| `dbcube-chunk` | Batch processing | `.chunk(500, async rows => {...})` |
+| `dbcube-with` / `dbcube-with-one` | Eager loading | `.with('orders')` — no N+1 |
+| `dbcube-where-not-in` | NOT IN condition | `.whereNotIn('status', [...])` |
+| `dbcube-having` / `dbcube-group-agg` | Grouped aggregations | `.selectRaw([...]).groupBy().having()` |
+| `dbcube-truncate` | Clear a table | `.truncate()` |
 
 ### 🎨 **Advanced Features**
 
