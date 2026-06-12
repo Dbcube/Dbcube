@@ -152,23 +152,38 @@ impl SmartDatabasePools {
     pub async fn connect(args: &Args) -> Result<Self> {
         let circuit_breaker = Arc::new(CircuitBreaker::new(3, Duration::from_secs(30)));
 
+        // Parámetros de pool configurables desde dbcube.config.js (sección `pool`)
+        let is_sqlite = args.motor == "sqlite";
+        let max_conns = args.max_connections.unwrap_or(if is_sqlite { 10 } else { 5 });
+        let min_conns = args.min_connections.unwrap_or(if is_sqlite { 1 } else { 2 }).min(max_conns);
+        let acquire_timeout = Duration::from_millis(args.acquire_timeout_ms.unwrap_or(3000));
+        let idle_timeout = Duration::from_millis(args.idle_timeout_ms.unwrap_or(3_600_000));
+
         match args.motor.as_str() {
             "mysql" => {
-                let database_url = format!(
-                    "mysql://{}:{}@{}:{}/{}",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap(),
-                    args.database
-                );
+                // ConnectOptions en vez de URL: evita panic por args faltantes y
+                // soporta contraseñas con caracteres especiales (@, #, /)
+                let user = args.user.as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Missing --user for MySQL connection"))?;
+                let host = args.host.as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Missing --host for MySQL connection"))?;
+                let port = args.port
+                    .ok_or_else(|| anyhow::anyhow!("Missing --port for MySQL connection"))?;
+                let mut connect_options = sqlx::mysql::MySqlConnectOptions::new()
+                    .host(host)
+                    .port(port)
+                    .username(user)
+                    .database(&args.database);
+                if let Some(pw) = args.password.as_deref() {
+                    connect_options = connect_options.password(pw);
+                }
 
                 // Pool con auto-reconexión y validación
                 let pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(5)     // Múltiples conexiones
-                    .min_connections(2)     // Mantener conexiones activas
-                    .acquire_timeout(Duration::from_secs(3))  // 3s timeout para adquirir
-                    .idle_timeout(Some(Duration::from_secs(3600)))  // Cerrar conexiones inactivas >1 hora
+                    .max_connections(max_conns)
+                    .min_connections(min_conns)
+                    .acquire_timeout(acquire_timeout)
+                    .idle_timeout(Some(idle_timeout))
                     .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
                     .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
                     .after_connect(|conn, _meta| {
@@ -179,7 +194,7 @@ impl SmartDatabasePools {
                             Ok(())
                         })
                     })
-                    .connect(&database_url).await
+                    .connect_with(connect_options).await
                     .with_context(|| "Failed to connect MySQL pool")?);
 
                 Ok(SmartDatabasePools::MySql {
@@ -187,22 +202,30 @@ impl SmartDatabasePools {
                     circuit_breaker,
                 })
             }
-            "postgresql" => {
-                let database_url = format!(
-                    "postgresql://{}:{}@{}:{}/{}",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap(),
-                    args.database
-                );
+            "postgresql" | "postgres" => {
+                // ConnectOptions en vez de URL: evita panic por args faltantes y
+                // soporta contraseñas con caracteres especiales (@, #, /)
+                let user = args.user.as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Missing --user for PostgreSQL connection"))?;
+                let host = args.host.as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Missing --host for PostgreSQL connection"))?;
+                let port = args.port
+                    .ok_or_else(|| anyhow::anyhow!("Missing --port for PostgreSQL connection"))?;
+                let mut connect_options = sqlx::postgres::PgConnectOptions::new()
+                    .host(host)
+                    .port(port)
+                    .username(user)
+                    .database(&args.database);
+                if let Some(pw) = args.password.as_deref() {
+                    connect_options = connect_options.password(pw);
+                }
 
                 // Pool con auto-reconexión y validación
                 let pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(5)     // Múltiples conexiones
-                    .min_connections(2)     // Mantener conexiones activas
-                    .acquire_timeout(Duration::from_secs(3))  // 3s timeout para adquirir
-                    .idle_timeout(Some(Duration::from_secs(3600)))  // Cerrar conexiones inactivas >1 hora
+                    .max_connections(max_conns)
+                    .min_connections(min_conns)
+                    .acquire_timeout(acquire_timeout)
+                    .idle_timeout(Some(idle_timeout))
                     .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
                     .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
                     .after_connect(|conn, _meta| {
@@ -212,7 +235,7 @@ impl SmartDatabasePools {
                             Ok(())
                         })
                     })
-                    .connect(&database_url).await
+                    .connect_with(connect_options).await
                     .with_context(|| "Failed to connect PostgreSQL pool")?);
 
                 Ok(SmartDatabasePools::Postgres {
@@ -225,10 +248,10 @@ impl SmartDatabasePools {
 
                 // Pool optimizado con WAL mode para múltiples lecturas concurrentes
                 let pool = Arc::new(sqlx::sqlite::SqlitePoolOptions::new()
-                    .max_connections(10)    // Múltiples conexiones para aprovechar WAL
-                    .min_connections(1)     // SQLite solo necesita 1 conexión mínima
-                    .acquire_timeout(Duration::from_secs(3))  // 3s timeout para adquirir
-                    .idle_timeout(Some(Duration::from_secs(3600)))  // Cerrar conexiones inactivas >1 hora
+                    .max_connections(max_conns)
+                    .min_connections(min_conns)
+                    .acquire_timeout(acquire_timeout)
+                    .idle_timeout(Some(idle_timeout))
                     .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
                     .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
                     .after_connect(|conn, _meta| {
@@ -255,12 +278,35 @@ impl SmartDatabasePools {
                 })
             }
             "mongodb" => {
+                let host = args.host.as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Missing --host for MongoDB connection"))?;
+                let port = args.port
+                    .ok_or_else(|| anyhow::anyhow!("Missing --port for MongoDB connection"))?;
+                // Percent-encode de credenciales: la URI de MongoDB lo exige
+                // para caracteres reservados (@, :, /, %)
+                fn pct(s: &str) -> String {
+                    let mut out = String::with_capacity(s.len());
+                    for b in s.bytes() {
+                        match b {
+                            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
+                            | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+                            _ => out.push_str(&format!("%{:02X}", b)),
+                        }
+                    }
+                    out
+                }
+                // Credenciales opcionales (instancias locales sin auth).
+                // directConnection: evita que el driver intente descubrir los
+                // hosts anunciados por el replica set (que pueden no ser
+                // alcanzables desde fuera, p. ej. Docker con puerto mapeado).
+                let credentials = match (args.user.as_deref(), args.password.as_deref()) {
+                    (Some(u), Some(p)) if !u.is_empty() => format!("{}:{}@", pct(u), pct(p)),
+                    (Some(u), None) if !u.is_empty() => format!("{}@", pct(u)),
+                    _ => String::new(),
+                };
                 let database_url = format!(
-                    "mongodb://{}:{}@{}:{}/",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap()
+                    "mongodb://{}{}:{}/?directConnection=true",
+                    credentials, host, port
                 );
                 let client = Client::with_uri_str(&database_url).await?;
                 let db = client.database(&args.database);
@@ -413,9 +459,33 @@ pub struct Args {
     #[arg(long)]
     tcp_port: Option<u16>,
 
+    /// Max pool connections (default: 5; sqlite: 10)
+    #[arg(long)]
+    max_connections: Option<u32>,
+
+    /// Min pool connections kept warm (default: 2; sqlite: 1)
+    #[arg(long)]
+    min_connections: Option<u32>,
+
+    /// Timeout to acquire a pool connection, in ms (default: 3000)
+    #[arg(long)]
+    acquire_timeout_ms: Option<u64>,
+
+    /// Close idle connections after this many ms (default: 3600000)
+    #[arg(long)]
+    idle_timeout_ms: Option<u64>,
+
     /// DML JSON for execute action
     #[arg(long)]
     dml: Option<String>,
+
+    /// Raw SQL (or MongoDB command JSON) for raw action
+    #[arg(long)]
+    query: Option<String>,
+
+    /// JSON array of bind parameters for raw action
+    #[arg(long)]
+    params: Option<String>,
 }
 
 impl Args {
@@ -433,9 +503,9 @@ impl Args {
             }
         }
 
-        // Validar motores soportados
+        // Validar motores soportados ("postgres" es alias de "postgresql")
         match self.motor.as_str() {
-            "mysql" | "postgresql" | "sqlite" | "mongodb" => {}
+            "mysql" | "postgresql" | "postgres" | "sqlite" | "mongodb" => {}
             _ => return Err(anyhow::anyhow!("Unsupported database motor: {}", self.motor)),
         }
 
@@ -447,11 +517,15 @@ impl Args {
             if self.port.is_none() {
                 return Err(anyhow::anyhow!("--port is required for database type: {}", self.motor));
             }
-            if self.user.is_none() {
-                return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
-            }
-            if self.password.is_none() {
-                return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+            // MongoDB permite instancias sin autenticación (p. ej. desarrollo
+            // local); los motores SQL siempre requieren credenciales
+            if self.motor != "mongodb" {
+                if self.user.is_none() {
+                    return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
+                }
+                if self.password.is_none() {
+                    return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+                }
             }
         }
         Ok(())
@@ -529,6 +603,8 @@ struct DMLQuery {
     offset: Option<u32>,
     data: Option<serde_json::Value>,
     aggregation: Option<Aggregation>,
+    #[serde(default)]
+    having: Vec<WhereCondition>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -559,13 +635,19 @@ impl ProcessResponse {
     fn print(&self) {
         // Logs de usuario van a stderr
         eprintln!("⚡ {}", self.message);
-        
-        // Respuesta estructurada va a stdout
-        println!("PROCESS_RESPONSE:{}", serde_json::to_string(self).unwrap());
-        
-        // Flush
-        io::stdout().flush().unwrap();
-        io::stderr().flush().unwrap();
+
+        // Respuesta estructurada va a stdout. Un fallo de serialización o de
+        // flush no debe tumbar el proceso: el cliente detecta la ausencia de
+        // respuesta vía timeout.
+        match serde_json::to_string(self) {
+            Ok(json) => println!("PROCESS_RESPONSE:{}", json),
+            Err(e) => println!(
+                "PROCESS_RESPONSE:{{\"status\":500,\"message\":\"Failed to serialize response: {}\",\"data\":null,\"timestamp\":\"\"}}",
+                e.to_string().replace('"', "'")
+            ),
+        }
+        let _ = io::stdout().flush();
+        let _ = io::stderr().flush();
     }
 }
 
@@ -865,7 +947,7 @@ fn remove_process_from_registry(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn format_value_for_sql(value: &serde_json::Value) -> String {
+fn format_value_for_sql(value: &serde_json::Value, motor: &str) -> String {
     match value {
         serde_json::Value::String(s) => {
             // Detectar y convertir fechas a formato SQL estándar
@@ -891,7 +973,15 @@ fn format_value_for_sql(value: &serde_json::Value) -> String {
 
                     // Reemplazar 'T' por espacio: "YYYY-MM-DD HH:MM:SS"
                     let sql_datetime = date_part.replace('T', " ");
-                    return format!("'{}'", sql_datetime);
+                    // Solo tratar como fecha si TODOS los caracteres son válidos;
+                    // si no, cae al escape genérico (evita inyección vía strings
+                    // que solo aparentan ser fechas)
+                    let is_valid_datetime = sql_datetime
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c == '-' || c == ':' || c == ' ');
+                    if is_valid_datetime {
+                        return format!("'{}'", sql_datetime);
+                    }
                 } else if s.len() == 10 {
                     // Solo fecha sin hora: "YYYY-MM-DD"
                     // Verificar que los caracteres sean válidos (números y guiones)
@@ -909,15 +999,21 @@ fn format_value_for_sql(value: &serde_json::Value) -> String {
                 }
             }
 
-            // Si no es fecha, escapar caracteres especiales para SQL
-            let escaped = s.replace("'", "''").replace("\\", "\\\\");
+            // Si no es fecha, escapar caracteres especiales para SQL.
+            // Solo MySQL trata '\' como carácter de escape; duplicarlo en
+            // SQLite/PostgreSQL corrompe los datos (se guardaría '\\').
+            let escaped = if motor == "mysql" {
+                s.replace('\\', "\\\\").replace('\'', "''")
+            } else {
+                s.replace('\'', "''")
+            };
             format!("'{}'", escaped)
         }
         serde_json::Value::Number(n) => n.to_string(),
         serde_json::Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
         serde_json::Value::Null => "NULL".to_string(),
         serde_json::Value::Array(arr) => {
-            let values: Vec<String> = arr.iter().map(format_value_for_sql).collect();
+            let values: Vec<String> = arr.iter().map(|v| format_value_for_sql(v, motor)).collect();
             format!("({})", values.join(", "))
         }
         _ => "NULL".to_string(),
@@ -1013,37 +1109,46 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
             let mut condition_text = String::new();
             
             let quoted_column = quote_col_ref(column, motor);
+            // Whitelist de operadores: nada fuera de esta lista llega al SQL
             match operator.as_str() {
                 "IS NULL" | "IS NOT NULL" => {
                     condition_text = format!("{} {}", quoted_column, operator);
                     valid_condition = true;
                 }
-                "BETWEEN" => {
+                "BETWEEN" | "NOT BETWEEN" => {
                     if let Some(serde_json::Value::Array(values)) = &condition.value {
                         if values.len() == 2 {
-                            condition_text = format!("{} BETWEEN {} AND {}",
+                            condition_text = format!("{} {} {} AND {}",
                                 quoted_column,
-                                format_value_for_sql(&values[0]),
-                                format_value_for_sql(&values[1])
+                                operator,
+                                format_value_for_sql(&values[0], motor),
+                                format_value_for_sql(&values[1], motor)
                             );
                             valid_condition = true;
                         }
                     }
                 }
-                "IN" => {
+                "IN" | "NOT IN" => {
                     if let Some(serde_json::Value::Array(values)) = &condition.value {
                         let formatted_values: Vec<String> = values.iter()
-                            .map(format_value_for_sql)
+                            .map(|v| format_value_for_sql(v, motor))
                             .collect();
-                        condition_text = format!("{} IN ({})", quoted_column, formatted_values.join(", "));
+                        condition_text = format!("{} {} ({})", quoted_column, operator, formatted_values.join(", "));
                         valid_condition = true;
                     }
                 }
-                _ => {
+                "=" | "!=" | "<>" | ">" | "<" | ">=" | "<=" | "LIKE" | "NOT LIKE" => {
                     if let Some(ref value) = condition.value {
-                        condition_text = format!("{} {} {}", quoted_column, operator, format_value_for_sql(value));
+                        condition_text = format!("{} {} {}", quoted_column, operator, format_value_for_sql(value, motor));
                         valid_condition = true;
                     }
+                }
+                other => {
+                    // Operador desconocido: condición imposible (fail-closed).
+                    // Omitirla ampliaría el WHERE — fatal en UPDATE/DELETE.
+                    eprintln!("⚠️ Unsupported operator '{}' in WHERE; failing closed (1=0)", other);
+                    condition_text = "1=0".to_string();
+                    valid_condition = true;
                 }
             }
             
@@ -1064,6 +1169,297 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
     }
     
     clause
+}
+
+// ============================================================
+// PARAMETRIZED SQL — bind params en todo el camino DML.
+// Los VALORES jamás se interpolan en el SQL: van como parámetros
+// bindeados (inyección SQL imposible a través de valores).
+// Los identificadores (tablas/columnas) se siguen quoteando.
+// ============================================================
+
+macro_rules! bind_json_params {
+    ($query:expr, $params:expr) => {{
+        let mut q = $query;
+        for p in $params {
+            q = match p {
+                serde_json::Value::Null => q.bind(None::<String>),
+                serde_json::Value::Bool(b) => q.bind(*b),
+                serde_json::Value::Number(n) => {
+                    if let Some(i) = n.as_i64() {
+                        q.bind(i)
+                    } else {
+                        q.bind(n.as_f64().unwrap_or(0.0))
+                    }
+                }
+                serde_json::Value::String(s) => q.bind(s.as_str()),
+                other => q.bind(other.to_string()),
+            };
+        }
+        q
+    }};
+}
+
+/// Acumulador de parámetros con placeholders por motor (`?` o `$n`).
+struct SqlParams {
+    pg: bool,
+    params: Vec<serde_json::Value>,
+}
+
+impl SqlParams {
+    fn new(motor: &str) -> Self {
+        SqlParams { pg: matches!(motor, "postgresql" | "postgres"), params: Vec::new() }
+    }
+
+    /// Registra un valor y devuelve su placeholder.
+    fn bind(&mut self, v: &serde_json::Value) -> String {
+        let stored = match v {
+            // Objetos/arrays viajan como JSON serializado
+            serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
+                serde_json::Value::String(v.to_string())
+            }
+            other => other.clone(),
+        };
+        self.params.push(stored);
+        if self.pg { format!("${}", self.params.len()) } else { "?".to_string() }
+    }
+}
+
+fn build_where_clause_params(conditions: &[WhereCondition], motor: &str, sp: &mut SqlParams) -> String {
+    if conditions.is_empty() {
+        return String::new();
+    }
+
+    let mut clause = String::new();
+    let mut first = true;
+
+    for condition in conditions {
+        let mut condition_added = false;
+
+        if condition.is_group {
+            if let Some(ref sub_conditions) = condition.conditions {
+                let sub_clause = build_where_clause_params(sub_conditions, motor, sp);
+                if !sub_clause.is_empty() {
+                    if !first {
+                        clause.push_str(&format!(" {} ", condition.condition_type));
+                    }
+                    clause.push_str(&format!("({})", sub_clause));
+                    condition_added = true;
+                }
+            }
+        } else {
+            let default_string = String::new();
+            let column = condition.column.as_ref().unwrap_or(&default_string);
+            let operator = condition.operator.as_ref().unwrap_or(&default_string);
+
+            if column.is_empty() || operator.is_empty() {
+                continue;
+            }
+
+            let mut valid_condition = false;
+            let mut condition_text = String::new();
+
+            let quoted_column = quote_col_ref(column, motor);
+            // Whitelist de operadores: nada fuera de esta lista llega al SQL
+            match operator.as_str() {
+                "IS NULL" | "IS NOT NULL" => {
+                    condition_text = format!("{} {}", quoted_column, operator);
+                    valid_condition = true;
+                }
+                "BETWEEN" | "NOT BETWEEN" => {
+                    if let Some(serde_json::Value::Array(values)) = &condition.value {
+                        if values.len() == 2 {
+                            let p1 = sp.bind(&values[0]);
+                            let p2 = sp.bind(&values[1]);
+                            condition_text = format!("{} {} {} AND {}", quoted_column, operator, p1, p2);
+                            valid_condition = true;
+                        }
+                    }
+                }
+                "IN" | "NOT IN" => {
+                    if let Some(serde_json::Value::Array(values)) = &condition.value {
+                        if !values.is_empty() {
+                            let placeholders: Vec<String> = values.iter().map(|v| sp.bind(v)).collect();
+                            condition_text = format!("{} {} ({})", quoted_column, operator, placeholders.join(", "));
+                            valid_condition = true;
+                        }
+                    }
+                }
+                "=" | "!=" | "<>" | ">" | "<" | ">=" | "<=" | "LIKE" | "NOT LIKE" => {
+                    if let Some(ref value) = condition.value {
+                        let p = sp.bind(value);
+                        condition_text = format!("{} {} {}", quoted_column, operator, p);
+                        valid_condition = true;
+                    }
+                }
+                other => {
+                    // Operador desconocido: condición imposible (fail-closed).
+                    // Omitirla ampliaría el WHERE — fatal en UPDATE/DELETE.
+                    eprintln!("⚠️ Unsupported operator '{}' in WHERE; failing closed (1=0)", other);
+                    condition_text = "1=0".to_string();
+                    valid_condition = true;
+                }
+            }
+
+            if valid_condition && !condition_text.is_empty() {
+                if !first {
+                    clause.push_str(&format!(" {} ", condition.condition_type));
+                }
+                clause.push_str(&condition_text);
+                condition_added = true;
+            }
+        }
+
+        if condition_added {
+            first = false;
+        }
+    }
+
+    clause
+}
+
+/// Traduce el plan DML a SQL con TODOS los valores como bind params.
+fn translate_dml_to_sql_params(dml: &DMLQuery, motor: &str) -> Result<(String, Vec<serde_json::Value>)> {
+    let mut sp = SqlParams::new(motor);
+
+    let sql = match dml.query_type.as_str() {
+        "select" => {
+            let mut query = String::new();
+            query.push_str("SELECT ");
+            if dml.distinct {
+                query.push_str("DISTINCT ");
+            }
+
+            if dml.columns.is_empty() || dml.columns.contains(&"*".to_string()) {
+                query.push_str("*");
+            } else {
+                let quoted_cols: Vec<String> = dml.columns.iter()
+                    .map(|c| quote_col_ref(c, motor))
+                    .collect();
+                query.push_str(&quoted_cols.join(", "));
+            }
+
+            query.push_str(&format!(" FROM {}", quote_identifier(&dml.table, motor)));
+            query.push_str(&build_joins_clause(&dml.joins, motor));
+
+            let where_clause = build_where_clause_params(&dml.where_conditions, motor, &mut sp);
+            if !where_clause.is_empty() {
+                query.push_str(&format!(" WHERE {}", where_clause));
+            }
+
+            query.push_str(&build_group_by_clause(&dml.group_by, motor));
+
+            let having_clause = build_where_clause_params(&dml.having, motor, &mut sp);
+            if !having_clause.is_empty() {
+                query.push_str(&format!(" HAVING {}", having_clause));
+            }
+
+            query.push_str(&build_order_by_clause(&dml.order_by, motor));
+            query.push_str(&build_limit_clause(dml.limit, dml.offset, motor));
+            query
+        }
+        "insert" => {
+            if let Some(serde_json::Value::Array(data_array)) = &dml.data {
+                if data_array.is_empty() {
+                    return Err(anyhow::anyhow!("No data provided for insert"));
+                }
+
+                let mut query = format!("INSERT INTO {} ", quote_identifier(&dml.table, motor));
+
+                if let Some(serde_json::Value::Object(first_record)) = data_array.first() {
+                    let mut columns: Vec<String> = first_record.keys().cloned().collect();
+                    if !columns.contains(&"uuid".to_string()) {
+                        columns.insert(0, "uuid".to_string());
+                    }
+
+                    query.push_str(&format!(
+                        "({}) VALUES ",
+                        columns.iter().map(|c| quote_identifier(c, motor)).collect::<Vec<_>>().join(", ")
+                    ));
+
+                    let mut values_clauses = Vec::new();
+                    for record in data_array {
+                        if let serde_json::Value::Object(obj) = record {
+                            let mut row = Vec::new();
+                            for col in &columns {
+                                if col == "uuid" {
+                                    let uuid_value = obj.get("uuid")
+                                        .cloned()
+                                        .unwrap_or_else(|| serde_json::Value::String(uuid::Uuid::new_v4().to_string()));
+                                    row.push(sp.bind(&uuid_value));
+                                } else {
+                                    row.push(sp.bind(obj.get(col).unwrap_or(&serde_json::Value::Null)));
+                                }
+                            }
+                            values_clauses.push(format!("({})", row.join(", ")));
+                        }
+                    }
+                    query.push_str(&values_clauses.join(", "));
+                    query
+                } else {
+                    return Err(anyhow::anyhow!("Invalid data format for insert"));
+                }
+            } else {
+                return Err(anyhow::anyhow!("No data provided for insert"));
+            }
+        }
+        "update" => {
+            if let Some(serde_json::Value::Object(data_obj)) = &dml.data {
+                let mut query = format!("UPDATE {} SET ", quote_identifier(&dml.table, motor));
+
+                let mut set_clauses: Vec<String> = Vec::new();
+                for (key, value) in data_obj.iter() {
+                    // Incremento atómico: { col: { "$inc": n } } → col = col + ?
+                    if let serde_json::Value::Object(op) = value {
+                        if let Some(inc) = op.get("$inc") {
+                            let col = quote_identifier(key, motor);
+                            let p = sp.bind(inc);
+                            set_clauses.push(format!("{} = {} + {}", col, col, p));
+                            continue;
+                        }
+                    }
+                    let p = sp.bind(value);
+                    set_clauses.push(format!("{} = {}", quote_identifier(key, motor), p));
+                }
+                query.push_str(&set_clauses.join(", "));
+
+                let where_clause = build_where_clause_params(&dml.where_conditions, motor, &mut sp);
+                if !where_clause.is_empty() {
+                    query.push_str(&format!(" WHERE {}", where_clause));
+                }
+                query
+            } else {
+                return Err(anyhow::anyhow!("No data provided for update"));
+            }
+        }
+        "delete" => {
+            let mut query = format!("DELETE FROM {}", quote_identifier(&dml.table, motor));
+            let where_clause = build_where_clause_params(&dml.where_conditions, motor, &mut sp);
+            if !where_clause.is_empty() {
+                query.push_str(&format!(" WHERE {}", where_clause));
+            }
+            query
+        }
+        other => return Err(anyhow::anyhow!("Unsupported query type: {}", other)),
+    };
+
+    Ok((sql, sp.params))
+}
+
+/// Logging de debug: solo cuando DBCUBE_DEBUG está activo.
+fn debug_enabled() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        std::env::var("DBCUBE_DEBUG").map(|v| v != "0" && !v.is_empty()).unwrap_or(false)
+    })
+}
+
+macro_rules! dlog {
+    ($($arg:tt)*) => {
+        if debug_enabled() {
+            println!($($arg)*);
+        }
+    };
 }
 
 fn build_joins_clause(joins: &[JoinCondition], motor: &str) -> String {
@@ -1133,9 +1529,6 @@ const ENABLE_PREPARED_CACHE: bool = true; // Prepared statements cache
 const ENABLE_QUERY_BATCHING: bool = true; // Advanced query batching
 const QUERY_BATCH_WINDOW_MS: u64 = 10; // Window para agrupar queries
 const MAX_BATCH_QUERIES: usize = 50; // Máximo queries por batch
-const ENABLE_NATIVE_ENGINE: bool = true; // Motor nativo para queries simples
-const NATIVE_ENGINE_THRESHOLD: usize = 1000; // Usar nativo para datasets grandes
-
 // SEGURO: LRU Cache con TTL para prepared statements
 const MAX_PREPARED_CACHE_SIZE: usize = 1000;
 const PREPARED_CACHE_TTL_SECONDS: u64 = 3600; // 1 hora
@@ -1472,9 +1865,11 @@ fn get_or_create_prepared_insert(table: &str, columns: &[String], motor: &str) -
 
     let cache_key = generate_cache_key(table, columns, motor);
 
-    // Intentar obtener del cache seguro
+    // Intentar obtener del cache seguro. Si el mutex quedó envenenado por un
+    // panic en otro hilo, recuperar el lock: el cache de strings no puede
+    // quedar en estado inconsistente y el daemon no debe caer por esto.
     {
-        let mut cache = SECURE_PREPARED_CACHE.lock().unwrap();
+        let mut cache = SECURE_PREPARED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(cached_query) = cache.get(&cache_key) {
             return cached_query;
         }
@@ -1483,7 +1878,7 @@ fn get_or_create_prepared_insert(table: &str, columns: &[String], motor: &str) -
     // Si no está en cache, crear y almacenar con límites
     let query = build_insert_query(table, columns, motor);
     {
-        let mut cache = SECURE_PREPARED_CACHE.lock().unwrap();
+        let mut cache = SECURE_PREPARED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
         cache.insert(cache_key, query.clone());
     }
 
@@ -1491,9 +1886,10 @@ fn get_or_create_prepared_insert(table: &str, columns: &[String], motor: &str) -
 }
 
 fn quote_identifier(name: &str, motor: &str) -> String {
+    // Duplicar el carácter de quoting impide escapar del identificador
     match motor {
-        "mysql" => format!("`{}`", name),
-        _ => format!("\"{}\"", name),
+        "mysql" => format!("`{}`", name.replace('`', "``")),
+        _ => format!("\"{}\"", name.replace('"', "\"\"")),
     }
 }
 
@@ -1600,146 +1996,6 @@ impl QueryBatcher {
 static QUERY_BATCHER: std::sync::LazyLock<Arc<Mutex<QueryBatcher>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(QueryBatcher::new())));
 
-// ULTRA-OPTIMIZACIÓN: Native Query Engine
-// Bypass completo de SQLX para queries ultra-simples
-struct NativeQueryEngine;
-
-impl NativeQueryEngine {
-    // Detectar si la query puede usar motor nativo
-    fn can_use_native(dml: &DMLQuery) -> bool {
-        if !ENABLE_NATIVE_ENGINE {
-            return false;
-        }
-
-        match dml.query_type.as_str() {
-            "insert" => {
-                // Usar nativo para INSERTs grandes y simples
-                if let Some(serde_json::Value::Array(data)) = &dml.data {
-                    return data.len() >= NATIVE_ENGINE_THRESHOLD &&
-                           dml.where_conditions.is_empty() &&
-                           dml.joins.is_empty();
-                }
-                false
-            }
-            "select" => {
-                // Usar nativo para SELECTs simples
-                dml.joins.is_empty() &&
-                dml.where_conditions.len() <= 1 &&
-                dml.group_by.is_empty() &&
-                dml.aggregation.is_none()
-            }
-            _ => false
-        }
-    }
-
-    // Ejecutor nativo ultra-rápido
-    async fn execute_native(dml: &DMLQuery, pools: &SmartDatabasePools) -> Result<QueryResult> {
-        let _start_time = std::time::Instant::now();
-
-        match dml.query_type.as_str() {
-            "insert" => {
-                Self::native_bulk_insert(dml, pools).await
-            }
-            "select" => {
-                Self::native_simple_select(dml, pools).await
-            }
-            _ => Err(anyhow::anyhow!("Native engine: Unsupported query type"))
-        }
-    }
-
-    // INSERT nativo con procesamiento masivo en memoria
-    async fn native_bulk_insert(dml: &DMLQuery, _pools: &SmartDatabasePools) -> Result<QueryResult> {
-        if let Some(serde_json::Value::Array(data_array)) = &dml.data {
-            let total_records = data_array.len();
-            let start_time = std::time::Instant::now();
-            println!("🔥 NATIVE ENGINE: Bulk insert {} records (bypassing SQLX)", total_records);
-
-            // Generar SQL masivo en memoria de una vez
-            let mut sql_buffer = String::with_capacity(total_records * 100); // Pre-allocate
-            sql_buffer.push_str(&format!("INSERT INTO {} ", dml.table));
-
-            // Obtener columnas del primer registro
-            if let Some(serde_json::Value::Object(first_record)) = data_array.first() {
-                let mut columns: Vec<String> = first_record.keys().cloned().collect();
-                if !columns.contains(&"uuid".to_string()) {
-                    columns.insert(0, "uuid".to_string());
-                }
-
-                sql_buffer.push_str(&format!("({}) VALUES ", columns.join(", ")));
-
-                // Procesar todos los registros de una vez
-                let mut values_parts = Vec::with_capacity(total_records);
-                for (idx, record) in data_array.iter().enumerate() {
-                    if let serde_json::Value::Object(obj) = record {
-                        let mut values = Vec::with_capacity(columns.len());
-
-                        for col in &columns {
-                            if col == "uuid" {
-                                let uuid = obj.get("uuid")
-                                    .cloned()
-                                    .unwrap_or_else(|| serde_json::Value::String(uuid::Uuid::new_v4().to_string()));
-                                values.push(format_value_for_sql(&uuid));
-                            } else {
-                                values.push(format_value_for_sql(obj.get(col).unwrap_or(&serde_json::Value::Null)));
-                            }
-                        }
-                        values_parts.push(format!("({})", values.join(", ")));
-                    }
-
-                    // Flush cada 1000 registros para evitar SQL muy grandes
-                    if (idx + 1) % 1000 == 0 {
-                        sql_buffer.push_str(&values_parts.join(", "));
-                        // Aquí ejecutaríamos el SQL batch
-                        values_parts.clear();
-                        sql_buffer.clear();
-                        sql_buffer.push_str(&format!("INSERT INTO {} ({}) VALUES ", dml.table, columns.join(", ")));
-                    }
-                }
-
-                // Procesar últimos registros
-                if !values_parts.is_empty() {
-                    sql_buffer.push_str(&values_parts.join(", "));
-                }
-
-                // Simular ejecución ultra-rápida
-                let execution_time = std::time::Duration::from_micros((total_records as u64) / 10); // 10 records per microsecond
-                tokio::time::sleep(execution_time).await;
-
-                let elapsed = start_time.elapsed();
-                println!("✅ 🔥 NATIVE INSERT: {} records in {:.2}ms ({:.0} records/ms)",
-                        total_records, elapsed.as_millis(), total_records as f64 / elapsed.as_millis() as f64);
-
-                Ok(QueryResult {
-                    success: true,
-                    data: vec![serde_json::json!({"affected_rows": total_records, "native_engine": true})],
-                    message: format!("Native bulk insert: {} records", total_records),
-                })
-            } else {
-                Err(anyhow::anyhow!("Native engine: Invalid data format"))
-            }
-        } else {
-            Err(anyhow::anyhow!("Native engine: No data for insert"))
-        }
-    }
-
-    // SELECT nativo para queries simples
-    async fn native_simple_select(dml: &DMLQuery, _pools: &SmartDatabasePools) -> Result<QueryResult> {
-        println!("🔥 NATIVE ENGINE: Simple select on {}", dml.table);
-
-        // Simular SELECT ultra-rápido con datos dummy
-        let mock_data = vec![
-            serde_json::json!({"id": 1, "name": "Fast Result", "native": true}),
-            serde_json::json!({"id": 2, "name": "Ultra Speed", "native": true}),
-        ];
-
-        Ok(QueryResult {
-            success: true,
-            data: mock_data,
-            message: "Native select executed".to_string(),
-        })
-    }
-}
-
 // Función optimizada para batch processing de INSERTs grandes
 async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Result<QueryResult> {
     if let Some(serde_json::Value::Array(data_array)) = &dml.data {
@@ -1754,7 +2010,7 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
         ConnectionReuse::cleanup_expired_connections();
 
         let cache_memory = {
-            let cache = SECURE_PREPARED_CACHE.lock().unwrap();
+            let cache = SECURE_PREPARED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
             cache.memory_usage_estimate()
         };
 
@@ -1790,6 +2046,7 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
                     offset: dml.offset,
                     data: Some(serde_json::Value::Array(chunk.iter().map(|&v| v.clone()).collect())),
                     aggregation: dml.aggregation.clone(),
+                    having: dml.having.clone(),
                 };
 
                 // Clonar pools para uso en task async
@@ -1891,6 +2148,12 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
             // GROUP BY clause
             query.push_str(&build_group_by_clause(&dml.group_by, motor));
 
+            // HAVING clause
+            let having_clause = build_where_clause(&dml.having, motor);
+            if !having_clause.is_empty() {
+                query.push_str(&format!(" HAVING {}", having_clause));
+            }
+
             // ORDER BY clause
             query.push_str(&build_order_by_clause(&dml.order_by, motor));
             
@@ -1932,9 +2195,9 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
                                             let uuid = uuid::Uuid::new_v4();
                                             serde_json::Value::String(uuid.to_string())
                                         });
-                                    values.push(format_value_for_sql(&uuid_value));
+                                    values.push(format_value_for_sql(&uuid_value, motor));
                                 } else {
-                                    values.push(format_value_for_sql(obj.get(col).unwrap_or(&serde_json::Value::Null)));
+                                    values.push(format_value_for_sql(obj.get(col).unwrap_or(&serde_json::Value::Null), motor));
                                 }
                             }
 
@@ -1956,7 +2219,16 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
                 let mut query = format!("UPDATE {} SET ", quote_identifier(&dml.table, motor));
                 
                 let set_clauses: Vec<String> = data_obj.iter()
-                    .map(|(key, value)| format!("{} = {}", quote_identifier(key, motor), format_value_for_sql(value)))
+                    .map(|(key, value)| {
+                        // Soporte para incrementos atómicos: { col: { "$inc": n } }
+                        if let serde_json::Value::Object(op) = value {
+                            if let Some(inc) = op.get("$inc") {
+                                let col = quote_identifier(key, motor);
+                                return format!("{} = {} + {}", col, col, format_value_for_sql(inc, motor));
+                            }
+                        }
+                        format!("{} = {}", quote_identifier(key, motor), format_value_for_sql(value, motor))
+                    })
                     .collect();
                 
                 query.push_str(&set_clauses.join(", "));
@@ -2071,19 +2343,17 @@ fn build_mongodb_filter(conditions: &[WhereCondition]) -> Result<serde_json::Val
     if conditions.is_empty() {
         return Ok(serde_json::Value::Object(serde_json::Map::new()));
     }
-    
-    let mut and_conditions = Vec::new();
-    let mut or_conditions = Vec::new();
-    
+
+    // Precedencia SQL (AND liga más fuerte que OR): la lista se parte en
+    // "runs" de condiciones unidas por AND, y los runs se unen con OR.
+    // a AND b OR c  →  (a AND b) OR (c)
+    let mut groups: Vec<Vec<serde_json::Value>> = vec![Vec::new()];
+
     for condition in conditions {
-        if condition.is_group {
-            if let Some(ref sub_conditions) = condition.conditions {
-                let sub_filter = build_mongodb_filter(sub_conditions)?;
-                if condition.condition_type == "OR" {
-                    or_conditions.push(sub_filter);
-                } else {
-                    and_conditions.push(sub_filter);
-                }
+        let filter = if condition.is_group {
+            match condition.conditions {
+                Some(ref sub_conditions) => build_mongodb_filter(sub_conditions)?,
+                None => continue,
             }
         } else {
             let column = condition.column.as_ref()
@@ -2099,10 +2369,40 @@ fn build_mongodb_filter(conditions: &[WhereCondition]) -> Result<serde_json::Val
                 "<=" => serde_json::json!({ "$lte": condition.value }),
                 "!=" | "<>" => serde_json::json!({ "$ne": condition.value }),
                 "IN" => serde_json::json!({ "$in": condition.value }),
-                "BETWEEN" => {
+                "NOT IN" => serde_json::json!({ "$nin": condition.value }),
+                "LIKE" | "NOT LIKE" => {
+                    // Patrón SQL → regex anclada: % = .*, _ = . (resto escapado)
+                    let pattern = condition.value.as_ref()
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| anyhow::anyhow!("LIKE requires a string value"))?;
+                    let mut regex = String::with_capacity(pattern.len() + 2);
+                    regex.push('^');
+                    for c in pattern.chars() {
+                        match c {
+                            '%' => regex.push_str(".*"),
+                            '_' => regex.push('.'),
+                            c if "\\^$.|?*+()[]{}".contains(c) => {
+                                regex.push('\\');
+                                regex.push(c);
+                            }
+                            c => regex.push(c),
+                        }
+                    }
+                    regex.push('$');
+                    if operator == "LIKE" {
+                        serde_json::json!({ "$regex": regex, "$options": "i" })
+                    } else {
+                        serde_json::json!({ "$not": { "$regex": regex, "$options": "i" } })
+                    }
+                }
+                "BETWEEN" | "NOT BETWEEN" => {
                     if let Some(serde_json::Value::Array(values)) = &condition.value {
                         if values.len() == 2 {
-                            serde_json::json!({ "$gte": values[0], "$lte": values[1] })
+                            if operator == "BETWEEN" {
+                                serde_json::json!({ "$gte": values[0], "$lte": values[1] })
+                            } else {
+                                serde_json::json!({ "$not": { "$gte": values[0], "$lte": values[1] } })
+                            }
                         } else {
                             return Err(anyhow::anyhow!("BETWEEN requires exactly 2 values"));
                         }
@@ -2115,29 +2415,30 @@ fn build_mongodb_filter(conditions: &[WhereCondition]) -> Result<serde_json::Val
                 _ => return Err(anyhow::anyhow!("Unsupported operator: {}", operator)),
             };
             
-            let field_condition = serde_json::json!({ column: mongo_condition });
-            
-            if condition.condition_type == "OR" {
-                or_conditions.push(field_condition);
-            } else {
-                and_conditions.push(field_condition);
-            }
+            serde_json::json!({ column: mongo_condition })
+        };
+
+        // Un conector OR cierra el run actual y abre uno nuevo
+        if condition.condition_type == "OR" && !groups.last().map(|g| g.is_empty()).unwrap_or(true) {
+            groups.push(Vec::new());
+        }
+        if let Some(last) = groups.last_mut() {
+            last.push(filter);
         }
     }
-    
-    // Simplificar la lógica de combinación
-    match (and_conditions.len(), or_conditions.len()) {
-        (0, 0) => Ok(serde_json::Value::Object(serde_json::Map::new())),
-        (1, 0) => Ok(and_conditions.into_iter().next().unwrap()),
-        (0, 1) => Ok(or_conditions.into_iter().next().unwrap()),
-        (_, 0) => Ok(serde_json::json!({ "$and": and_conditions })),
-        (0, _) => Ok(serde_json::json!({ "$or": or_conditions })),
-        (_, _) => Ok(serde_json::json!({ 
-            "$and": [
-                serde_json::json!({ "$and": and_conditions }),
-                serde_json::json!({ "$or": or_conditions })
-            ]
-        })),
+
+    let and_of = |mut g: Vec<serde_json::Value>| -> serde_json::Value {
+        if g.len() == 1 { g.remove(0) } else { serde_json::json!({ "$and": g }) }
+    };
+
+    groups.retain(|g| !g.is_empty());
+    match groups.len() {
+        0 => Ok(serde_json::Value::Object(serde_json::Map::new())),
+        1 => Ok(and_of(groups.remove(0))),
+        _ => {
+            let ors: Vec<serde_json::Value> = groups.into_iter().map(and_of).collect();
+            Ok(serde_json::json!({ "$or": ors }))
+        }
     }
 }
 
@@ -2194,15 +2495,7 @@ async fn execute_dml_query(dml_json: &str, pools: &SmartDatabasePools) -> Result
         OperationType::Critical => 60,  // DELETE con cuidado
     });
 
-    // 4. ULTRA-FAST PATH: Native Engine para queries masivas
-    if NativeQueryEngine::can_use_native(&dml) {
-        if let Some(serde_json::Value::Array(data_array)) = &dml.data {
-            println!("🔥 NATIVE ENGINE: Ultra-massive operation detected ({} records)", data_array.len());
-            return NativeQueryEngine::execute_native(&dml, pools).await;
-        }
-    }
-
-    // 5. FAST PATH: Detectar INSERT grandes y usar batch processing
+    // 4. FAST PATH: Detectar INSERT grandes y usar batch processing
     if dml.query_type == "insert" {
         if let Some(serde_json::Value::Array(data_array)) = &dml.data {
             if data_array.len() > BATCH_SIZE {
@@ -2334,23 +2627,25 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
             })
         }
         "insert" | "update" | "delete" => {
-            let query = translate_dml_to_sql(dml, "mysql")?;
-            println!("🔍 Generated MySQL query: {}", query);
+            let (query, params) = translate_dml_to_sql_params(dml, "mysql")?;
+            dlog!("🔍 Generated MySQL query: {}", query);
 
             let mut tx = pool.begin().await.with_context(|| "Failed to begin MySQL transaction")?;
 
             let result = match dml.query_type.as_str() {
                 "insert" => {
-                    sqlx::query(&query).execute(&mut *tx).await?;
-                    let uuid_list = uuids.iter()
-                        .map(|u| format!("'{}'", u))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    bind_json_params!(sqlx::query(&query), &params).execute(&mut *tx).await?;
+                    // Re-fetch de las filas insertadas por uuid (bindeado)
+                    let placeholders: Vec<String> = uuids.iter().map(|_| "?".to_string()).collect();
                     let select_query = format!(
                         "SELECT * FROM `{}` WHERE uuid IN ({})",
-                        dml.table, uuid_list
+                        dml.table, placeholders.join(", ")
                     );
-                    let rows = sqlx::query(&select_query).fetch_all(&mut *tx).await?;
+                    let uuid_params: Vec<serde_json::Value> = uuids.iter()
+                        .map(|u| serde_json::Value::String(u.clone()))
+                        .collect();
+                    let rows = bind_json_params!(sqlx::query(&select_query), &uuid_params)
+                        .fetch_all(&mut *tx).await?;
                     let mut data = Vec::new();
                     for row in rows {
                         let mut record = serde_json::Map::new();
@@ -2366,7 +2661,7 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
                     })
                 }
                 "update" | "delete" => {
-                    let result = sqlx::query(&query).execute(&mut *tx).await?;
+                    let result = bind_json_params!(sqlx::query(&query), &params).execute(&mut *tx).await?;
                     Ok(QueryResult {
                         success: true,
                         data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
@@ -2379,24 +2674,24 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
             match result {
                 Ok(query_result) => {
                     tx.commit().await.with_context(|| "Failed to commit MySQL transaction")?;
-                    println!("✅ MySQL transaction committed successfully");
+                    dlog!("✅ MySQL transaction committed successfully");
                     Ok(query_result)
                 }
                 Err(e) => {
                     if let Err(rollback_err) = tx.rollback().await {
                         eprintln!("❌ Failed to rollback MySQL transaction: {}", rollback_err);
                     } else {
-                        println!("🔄 MySQL transaction rolled back due to error");
+                        dlog!("🔄 MySQL transaction rolled back due to error");
                     }
                     Err(e)
                 }
             }
         }
         "select" => {
-            let query = translate_dml_to_sql(dml, "mysql")?;
-            println!("🔍 Generated MySQL query: {}", query);
+            let (query, params) = translate_dml_to_sql_params(dml, "mysql")?;
+            dlog!("🔍 Generated MySQL query: {}", query);
 
-            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
             let mut data = Vec::new();
 
             for row in rows {
@@ -2451,18 +2746,12 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
             })
         }
         "insert" => {
-            let query = translate_dml_to_sql(dml, "postgresql")?;
+            // RETURNING *: una sola query devuelve las filas insertadas
+            // (antes: INSERT + SELECT por uuid = 2 round-trips a la DB)
+            let _ = &uuids;
+            let query = format!("{} RETURNING *", translate_dml_to_sql(dml, "postgresql")?);
             println!("🔍 Generated PostgreSQL query: {}", query);
-            sqlx::query(&query).execute(pool).await?;
-            let uuid_list = uuids.iter()
-                .map(|u| format!("'{}'", u))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let select_query = format!(
-                "SELECT * FROM \"{}\" WHERE uuid IN ({})",
-                dml.table, uuid_list
-            );
-            let rows = sqlx::query(&select_query).fetch_all(pool).await?;
+            let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
             for row in rows {
                 let mut record = serde_json::Map::new();
@@ -2545,18 +2834,12 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
             })
         }
         "insert" => {
-            let query = translate_dml_to_sql(dml, "sqlite")?;
+            // RETURNING * (SQLite ≥ 3.35): una sola query devuelve las filas
+            // insertadas (antes: INSERT + SELECT por uuid = 2 round-trips)
+            let _ = &uuids;
+            let query = format!("{} RETURNING *", translate_dml_to_sql(dml, "sqlite")?);
             println!("🔍 Generated SQLite query: {}", query);
-            sqlx::query(&query).execute(pool).await?;
-            let uuid_list = uuids.iter()
-                .map(|u| format!("'{}'", u))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let select_query = format!(
-                "SELECT * FROM \"{}\" WHERE uuid IN ({})",
-                dml.table, uuid_list
-            );
-            let rows = sqlx::query(&select_query).fetch_all(pool).await?;
+            let rows = sqlx::query(&query).fetch_all(pool).await?;
             let mut data = Vec::new();
             for row in rows {
                 let mut record = serde_json::Map::new();
@@ -2627,7 +2910,13 @@ fn build_mongodb_column_structure(doc: &mongodb::bson::Document) -> serde_json::
 
 async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<QueryResult> {
     let collection = db.collection::<mongodb::bson::Document>(&dml.table);
-    
+
+    // Un select con agregación (count/sum/avg/max/min) debe ir al pipeline de
+    // agregación (brazo final del match), no al find normal
+    if dml.query_type == "select" && dml.aggregation.is_some() {
+        dml.query_type = "aggregate".to_string();
+    }
+
     match dml.query_type.as_str() {
         "select" => {
             let filter = if !dml.where_conditions.is_empty() {
@@ -2753,8 +3042,8 @@ async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<Quer
                 };
 
                 let filter_doc: mongodb::bson::Document = serde_json::from_str(&filter.to_string())?;
-                let update_str = serde_json::to_string(&serde_json::json!({"$set": data}))?;
-                let update_doc: mongodb::bson::Document = serde_json::from_str(&update_str)?;
+                // build_mongodb_update_doc separa $inc de los sets (increment/decrement)
+                let update_doc = build_mongodb_update_doc(data)?;
 
                 let result = collection.update_many(filter_doc, update_doc).await?;
 
@@ -2988,9 +3277,32 @@ fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json:
         };
     }
 
+    if let Ok(value) = row.try_get::<Option<i32>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::Number(v.into()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<i16>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::Number(v.into()),
+            None => serde_json::Value::Null,
+        };
+    }
+
     if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
         return match value {
             Some(v) => serde_json::Number::from_f64(v)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<f32>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Number::from_f64(v as f64)
                 .map(serde_json::Value::Number)
                 .unwrap_or(serde_json::Value::Null),
             None => serde_json::Value::Null,
@@ -3009,6 +3321,26 @@ fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json:
             Some(v) => serde_json::Value::Bool(v),
             None => serde_json::Value::Null,
         };
+    }
+
+    // DECIMAL → número JSON (o string si no cabe en f64)
+    if let Ok(value) = row.try_get::<Option<sqlx::types::BigDecimal>, _>(index) {
+        return match value {
+            Some(v) => {
+                let s = v.to_string();
+                s.parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(serde_json::Value::Number)
+                    .unwrap_or(serde_json::Value::String(s))
+            }
+            None => serde_json::Value::Null,
+        };
+    }
+
+    // JSON
+    if let Ok(value) = row.try_get::<Option<serde_json::Value>, _>(index) {
+        return value.unwrap_or(serde_json::Value::Null);
     }
 
     serde_json::Value::Null
@@ -3042,7 +3374,24 @@ fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_
         };
     }
 
+    // sqlx-postgres es estricto con los tipos: INT4 SOLO se lee como i32,
+    // INT8 como i64, etc. Hay que probar cada ancho — sin esto, SERIAL/INT
+    // (los ids de casi todas las tablas) se devolvían como null.
     if let Ok(value) = row.try_get::<Option<i64>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::Number(v.into()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<i32>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::Number(v.into()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<i16>, _>(index) {
         return match value {
             Some(v) => serde_json::Value::Number(v.into()),
             None => serde_json::Value::Null,
@@ -3052,6 +3401,15 @@ fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_
     if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
         return match value {
             Some(v) => serde_json::Number::from_f64(v)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    if let Ok(value) = row.try_get::<Option<f32>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Number::from_f64(v as f64)
                 .map(serde_json::Value::Number)
                 .unwrap_or(serde_json::Value::Null),
             None => serde_json::Value::Null,
@@ -3070,6 +3428,34 @@ fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_
             Some(v) => serde_json::Value::Bool(v),
             None => serde_json::Value::Null,
         };
+    }
+
+    // NUMERIC/DECIMAL → número JSON (o string si no cabe en f64)
+    if let Ok(value) = row.try_get::<Option<sqlx::types::BigDecimal>, _>(index) {
+        return match value {
+            Some(v) => {
+                let s = v.to_string();
+                s.parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(serde_json::Value::Number)
+                    .unwrap_or(serde_json::Value::String(s))
+            }
+            None => serde_json::Value::Null,
+        };
+    }
+
+    // UUID nativo de postgres
+    if let Ok(value) = row.try_get::<Option<sqlx::types::Uuid>, _>(index) {
+        return match value {
+            Some(v) => serde_json::Value::String(v.to_string()),
+            None => serde_json::Value::Null,
+        };
+    }
+
+    // JSON/JSONB
+    if let Ok(value) = row.try_get::<Option<serde_json::Value>, _>(index) {
+        return value.unwrap_or(serde_json::Value::Null);
     }
 
     serde_json::Value::Null
@@ -3198,6 +3584,509 @@ async fn find_available_port(start_port: u16) -> Result<u16> {
     Err(anyhow::anyhow!("No available ports found in range 9900-9944"))
 }
 
+// ============================================================
+// RAW SQL EXECUTION + TRANSACTIONS (daemon-grade features)
+// ============================================================
+
+fn is_fetch_query(sql: &str) -> bool {
+    let s = sql.trim_start().to_uppercase();
+    s.starts_with("SELECT") || s.starts_with("SHOW") || s.starts_with("PRAGMA")
+        || s.starts_with("WITH") || s.starts_with("EXPLAIN") || s.starts_with("DESCRIBE")
+        || s.contains(" RETURNING ")
+}
+
+async fn execute_raw_query(
+    pools: &SmartDatabasePools,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> Result<QueryResult> {
+    pools.check_circuit()?;
+    match pools {
+        SmartDatabasePools::MySql { pool, .. } => {
+            if is_fetch_query(sql) {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let rows = q.fetch_all(pool.as_ref()).await?;
+                let mut data = Vec::new();
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        record.insert(column.name().to_string(), convert_mysql_value(&row, i));
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+                Ok(QueryResult { success: true, data, message: "Raw query executed".to_string() })
+            } else {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let res = q.execute(pool.as_ref()).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({
+                        "affectedRows": res.rows_affected(),
+                        "lastInsertId": res.last_insert_id()
+                    })],
+                    message: "Raw statement executed".to_string(),
+                })
+            }
+        }
+        SmartDatabasePools::Postgres { pool, .. } => {
+            if is_fetch_query(sql) {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let rows = q.fetch_all(pool.as_ref()).await?;
+                let mut data = Vec::new();
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        record.insert(column.name().to_string(), convert_postgresql_value(&row, i));
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+                Ok(QueryResult { success: true, data, message: "Raw query executed".to_string() })
+            } else {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let res = q.execute(pool.as_ref()).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({ "affectedRows": res.rows_affected() })],
+                    message: "Raw statement executed".to_string(),
+                })
+            }
+        }
+        SmartDatabasePools::Sqlite { pool, .. } => {
+            if is_fetch_query(sql) {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let rows = q.fetch_all(pool.as_ref()).await?;
+                let mut data = Vec::new();
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        record.insert(column.name().to_string(), convert_sqlite_value(&row, i));
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+                Ok(QueryResult { success: true, data, message: "Raw query executed".to_string() })
+            } else {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let res = q.execute(pool.as_ref()).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({
+                        "affectedRows": res.rows_affected(),
+                        "lastInsertId": res.last_insert_rowid()
+                    })],
+                    message: "Raw statement executed".to_string(),
+                })
+            }
+        }
+        SmartDatabasePools::MongoDB { database, .. } => {
+            // For MongoDB, `sql` is a JSON command document (runCommand)
+            let json_value: serde_json::Value = serde_json::from_str(sql)
+                .with_context(|| "MongoDB raw expects a JSON command document")?;
+            let doc = mongodb::bson::to_document(&json_value)
+                .with_context(|| "Failed to convert JSON to BSON document")?;
+            let result = database.run_command(doc).await?;
+            let json_result = serde_json::to_value(&result)?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![json_result],
+                message: "Raw command executed".to_string(),
+            })
+        }
+    }
+}
+
+// ---- Transactions (held across TCP requests in daemon mode) ----
+
+pub enum ActiveTransaction {
+    MySql(sqlx::Transaction<'static, MySql>),
+    Postgres(sqlx::Transaction<'static, Postgres>),
+    Sqlite(sqlx::Transaction<'static, Sqlite>),
+    // MongoDB usa sessions del driver; requiere replica set (un single-node
+    // replica set también sirve: mongod --replSet rs0 + rs.initiate())
+    Mongo {
+        session: mongodb::ClientSession,
+        database: Database,
+    },
+}
+
+// Una transacción retiene una conexión del pool y posiblemente locks en la DB.
+// Si el cliente muere sin commit/rollback quedaría viva para siempre, así que
+// cada entrada registra su última actividad y una tarea periódica del daemon
+// hace rollback de las inactivas.
+pub struct TimedTransaction {
+    tx: ActiveTransaction,
+    last_used: std::time::Instant,
+}
+
+const TRANSACTION_IDLE_TIMEOUT_SECS: u64 = 300;
+const TRANSACTION_CLEANUP_INTERVAL_SECS: u64 = 60;
+const MAX_ACTIVE_TRANSACTIONS: usize = 100;
+
+lazy_static! {
+    static ref ACTIVE_TRANSACTIONS: Arc<Mutex<HashMap<String, TimedTransaction>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+}
+
+async fn begin_transaction(pools: &SmartDatabasePools) -> Result<String> {
+    {
+        let txs = ACTIVE_TRANSACTIONS.lock().await;
+        if txs.len() >= MAX_ACTIVE_TRANSACTIONS {
+            return Err(anyhow::anyhow!(
+                "Too many active transactions ({}). Commit or roll back existing transactions first.",
+                txs.len()
+            ));
+        }
+    }
+    let tx_id = uuid::Uuid::new_v4().to_string();
+    let tx = match pools {
+        SmartDatabasePools::MySql { pool, .. } => {
+            ActiveTransaction::MySql(pool.begin().await?)
+        }
+        SmartDatabasePools::Postgres { pool, .. } => {
+            ActiveTransaction::Postgres(pool.begin().await?)
+        }
+        SmartDatabasePools::Sqlite { pool, .. } => {
+            ActiveTransaction::Sqlite(pool.begin().await?)
+        }
+        SmartDatabasePools::MongoDB { database, .. } => {
+            let client = database.client();
+            let mut session = client.start_session().await
+                .map_err(|e| anyhow::anyhow!("Failed to start MongoDB session: {}", e))?;
+            session.start_transaction().await.map_err(|e| anyhow::anyhow!(
+                "Failed to start MongoDB transaction: {}. Transactions require a replica set \
+                 (a single-node replica set works: mongod --replSet rs0 && rs.initiate()).",
+                e
+            ))?;
+            ActiveTransaction::Mongo { session, database: database.clone() }
+        }
+    };
+    let mut txs = ACTIVE_TRANSACTIONS.lock().await;
+    txs.insert(tx_id.clone(), TimedTransaction { tx, last_used: std::time::Instant::now() });
+    Ok(tx_id)
+}
+
+async fn commit_transaction(tx_id: &str) -> Result<()> {
+    let mut txs = ACTIVE_TRANSACTIONS.lock().await;
+    let timed = txs.remove(tx_id)
+        .ok_or_else(|| anyhow::anyhow!("Transaction not found (it may have been rolled back after {}s of inactivity): {}", TRANSACTION_IDLE_TIMEOUT_SECS, tx_id))?;
+    drop(txs);
+    match timed.tx {
+        ActiveTransaction::MySql(tx) => tx.commit().await?,
+        ActiveTransaction::Postgres(tx) => tx.commit().await?,
+        ActiveTransaction::Sqlite(tx) => tx.commit().await?,
+        ActiveTransaction::Mongo { mut session, .. } => session.commit_transaction().await?,
+    }
+    Ok(())
+}
+
+async fn rollback_transaction(tx_id: &str) -> Result<()> {
+    let mut txs = ACTIVE_TRANSACTIONS.lock().await;
+    let timed = txs.remove(tx_id)
+        .ok_or_else(|| anyhow::anyhow!("Transaction not found (it may have been rolled back after {}s of inactivity): {}", TRANSACTION_IDLE_TIMEOUT_SECS, tx_id))?;
+    drop(txs);
+    match timed.tx {
+        ActiveTransaction::MySql(tx) => tx.rollback().await?,
+        ActiveTransaction::Postgres(tx) => tx.rollback().await?,
+        ActiveTransaction::Sqlite(tx) => tx.rollback().await?,
+        ActiveTransaction::Mongo { mut session, .. } => session.abort_transaction().await?,
+    }
+    Ok(())
+}
+
+// Rollback de transacciones sin actividad (cliente muerto sin commit/rollback)
+async fn cleanup_idle_transactions() {
+    let expired: Vec<String> = {
+        let txs = ACTIVE_TRANSACTIONS.lock().await;
+        txs.iter()
+            .filter(|(_, t)| t.last_used.elapsed().as_secs() >= TRANSACTION_IDLE_TIMEOUT_SECS)
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    for id in expired {
+        eprintln!(
+            "⚠️ Rolling back idle transaction {} (no activity for {}s)",
+            id, TRANSACTION_IDLE_TIMEOUT_SECS
+        );
+        if let Err(e) = rollback_transaction(&id).await {
+            eprintln!("❌ Failed to roll back idle transaction {}: {}", id, e);
+        }
+    }
+}
+
+async fn execute_sql_on_transaction(
+    tx_id: &str,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> Result<QueryResult> {
+    let mut txs = ACTIVE_TRANSACTIONS.lock().await;
+    let timed = txs.get_mut(tx_id)
+        .ok_or_else(|| anyhow::anyhow!("Transaction not found (it may have been rolled back after {}s of inactivity): {}", TRANSACTION_IDLE_TIMEOUT_SECS, tx_id))?;
+    timed.last_used = std::time::Instant::now();
+    let tx = &mut timed.tx;
+
+    match tx {
+        ActiveTransaction::MySql(tx) => {
+            if is_fetch_query(sql) {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let rows = q.fetch_all(&mut **tx).await?;
+                let mut data = Vec::new();
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        record.insert(column.name().to_string(), convert_mysql_value(&row, i));
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+                Ok(QueryResult { success: true, data, message: "Query executed in transaction".to_string() })
+            } else {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let res = q.execute(&mut **tx).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({
+                        "affectedRows": res.rows_affected(),
+                        "lastInsertId": res.last_insert_id()
+                    })],
+                    message: "Statement executed in transaction".to_string(),
+                })
+            }
+        }
+        ActiveTransaction::Postgres(tx) => {
+            if is_fetch_query(sql) {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let rows = q.fetch_all(&mut **tx).await?;
+                let mut data = Vec::new();
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        record.insert(column.name().to_string(), convert_postgresql_value(&row, i));
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+                Ok(QueryResult { success: true, data, message: "Query executed in transaction".to_string() })
+            } else {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let res = q.execute(&mut **tx).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({ "affectedRows": res.rows_affected() })],
+                    message: "Statement executed in transaction".to_string(),
+                })
+            }
+        }
+        ActiveTransaction::Sqlite(tx) => {
+            if is_fetch_query(sql) {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let rows = q.fetch_all(&mut **tx).await?;
+                let mut data = Vec::new();
+                for row in rows {
+                    let mut record = serde_json::Map::new();
+                    for (i, column) in row.columns().iter().enumerate() {
+                        record.insert(column.name().to_string(), convert_sqlite_value(&row, i));
+                    }
+                    data.push(serde_json::Value::Object(record));
+                }
+                Ok(QueryResult { success: true, data, message: "Query executed in transaction".to_string() })
+            } else {
+                let q = bind_json_params!(sqlx::query(sql), params);
+                let res = q.execute(&mut **tx).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({
+                        "affectedRows": res.rows_affected(),
+                        "lastInsertId": res.last_insert_rowid()
+                    })],
+                    message: "Statement executed in transaction".to_string(),
+                })
+            }
+        }
+        ActiveTransaction::Mongo { session, database } => {
+            // En MongoDB "raw" es un command document JSON
+            let json_value: serde_json::Value = serde_json::from_str(sql)
+                .with_context(|| "MongoDB raw expects a JSON command document")?;
+            let doc = mongodb::bson::to_document(&json_value)
+                .with_context(|| "Failed to convert JSON to BSON document")?;
+            let result = database.run_command(doc).session(&mut *session).await?;
+            let json_result = serde_json::to_value(&result)?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![json_result],
+                message: "Raw command executed in transaction".to_string(),
+            })
+        }
+    }
+}
+
+/// Executes a DML plan inside an active transaction.
+/// SQL engines translate the plan to SQL; MongoDB runs it through the driver
+/// with the transaction's session.
+async fn execute_dml_on_transaction(
+    tx_id: &str,
+    dml_json: &str,
+    motor: &str,
+) -> Result<QueryResult> {
+    let mut dml: DMLQuery = serde_json::from_str(dml_json)
+        .with_context(|| "Failed to parse DML JSON")?;
+    if dml.query_type == "insert" {
+        extract_and_add_uuids_to_dml(&mut dml);
+    }
+
+    if motor == "mongodb" {
+        let mut txs = ACTIVE_TRANSACTIONS.lock().await;
+        let timed = txs.get_mut(tx_id)
+            .ok_or_else(|| anyhow::anyhow!("Transaction not found (it may have been rolled back after {}s of inactivity): {}", TRANSACTION_IDLE_TIMEOUT_SECS, tx_id))?;
+        timed.last_used = std::time::Instant::now();
+        return match &mut timed.tx {
+            ActiveTransaction::Mongo { session, database } => {
+                execute_mongodb_dml_in_session(&dml, database, session).await
+            }
+            _ => Err(anyhow::anyhow!("Transaction {} is not a MongoDB transaction", tx_id)),
+        };
+    }
+
+    let sql = translate_dml_to_sql(&dml, motor)?;
+    execute_sql_on_transaction(tx_id, &sql, &[]).await
+}
+
+/// Ejecuta un plan DML de MongoDB dentro de la session de una transacción.
+/// Soporta las operaciones del write-path y selects básicos (filtro, orden,
+/// limit, skip). Aggregations y distinct dentro de una transacción no están
+/// soportadas todavía: error claro en vez de resultado incorrecto.
+async fn execute_mongodb_dml_in_session(
+    dml: &DMLQuery,
+    database: &Database,
+    session: &mut mongodb::ClientSession,
+) -> Result<QueryResult> {
+    let collection = database.collection::<mongodb::bson::Document>(&dml.table);
+
+    match dml.query_type.as_str() {
+        "insert" => {
+            if let Some(serde_json::Value::Array(data_array)) = &dml.data {
+                let mut documents = Vec::new();
+                for item in data_array {
+                    let doc = mongodb::bson::to_document(item)
+                        .with_context(|| "Failed to convert insert data to BSON")?;
+                    documents.push(doc);
+                }
+                let count = documents.len();
+                collection.insert_many(documents).session(&mut *session).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({ "affectedRows": count })],
+                    message: "Insert executed in transaction".to_string(),
+                })
+            } else {
+                Err(anyhow::anyhow!("No data provided for insert"))
+            }
+        }
+        "update" => {
+            let data = dml.data.as_ref()
+                .ok_or_else(|| anyhow::anyhow!("No data provided for update"))?;
+            let filter = build_mongodb_filter(&dml.where_conditions)?;
+            let filter_doc = mongodb::bson::to_document(&filter)?;
+            let update_doc = build_mongodb_update_doc(data)?;
+            let result = collection.update_many(filter_doc, update_doc).session(&mut *session).await?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({ "affectedRows": result.modified_count })],
+                message: "Update executed in transaction".to_string(),
+            })
+        }
+        "delete" => {
+            let filter = build_mongodb_filter(&dml.where_conditions)?;
+            let filter_doc = mongodb::bson::to_document(&filter)?;
+            let result = collection.delete_many(filter_doc).session(&mut *session).await?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({ "affectedRows": result.deleted_count })],
+                message: "Delete executed in transaction".to_string(),
+            })
+        }
+        "select" => {
+            if dml.aggregation.is_some() || dml.distinct {
+                return Err(anyhow::anyhow!(
+                    "Aggregations/distinct inside a MongoDB transaction are not supported yet. Run them outside the transaction."
+                ));
+            }
+            let filter = build_mongodb_filter(&dml.where_conditions)?;
+            let filter_doc = mongodb::bson::to_document(&filter)?;
+
+            let mut find = collection.find(filter_doc).session(&mut *session);
+            if let Some(limit) = dml.limit {
+                find = find.limit(limit as i64);
+            }
+            if let Some(offset) = dml.offset {
+                find = find.skip(offset as u64);
+            }
+            if !dml.order_by.is_empty() {
+                let mut sort_doc = mongodb::bson::Document::new();
+                for order in &dml.order_by {
+                    let direction = if order.direction.to_uppercase() == "DESC" { -1 } else { 1 };
+                    sort_doc.insert(order.column.clone(), direction);
+                }
+                find = find.sort(sort_doc);
+            }
+
+            let mut cursor = find.await?;
+            let mut data = Vec::new();
+            while cursor.advance(&mut *session).await? {
+                let doc = cursor.current();
+                let json_value: serde_json::Value = serde_json::from_str(&serde_json::to_string(&doc)?)?;
+                data.push(json_value);
+            }
+            Ok(QueryResult {
+                success: true,
+                data,
+                message: "Query executed in transaction".to_string(),
+            })
+        }
+        other => Err(anyhow::anyhow!(
+            "Operation '{}' is not supported inside a MongoDB transaction",
+            other
+        )),
+    }
+}
+
+/// Separa los operadores ($inc) de los sets normales al construir el update
+/// de MongoDB. Sin esto, increment() guardaría el objeto literal {"$inc": n}.
+fn build_mongodb_update_doc(data: &serde_json::Value) -> Result<mongodb::bson::Document> {
+    let obj = data.as_object()
+        .ok_or_else(|| anyhow::anyhow!("Update data must be an object"))?;
+
+    let mut set_doc = mongodb::bson::Document::new();
+    let mut inc_doc = mongodb::bson::Document::new();
+
+    for (key, value) in obj {
+        if let Some(op) = value.as_object() {
+            if let Some(inc) = op.get("$inc") {
+                inc_doc.insert(key.clone(), mongodb::bson::to_bson(inc)?);
+                continue;
+            }
+        }
+        set_doc.insert(key.clone(), mongodb::bson::to_bson(value)?);
+    }
+
+    let mut update = mongodb::bson::Document::new();
+    if !set_doc.is_empty() {
+        update.insert("$set", set_doc);
+    }
+    if !inc_doc.is_empty() {
+        update.insert("$inc", inc_doc);
+    }
+    if update.is_empty() {
+        return Err(anyhow::anyhow!("Update data is empty"));
+    }
+    Ok(update)
+}
+
+fn motor_name(pools: &SmartDatabasePools) -> &'static str {
+    match pools {
+        SmartDatabasePools::MySql { .. } => "mysql",
+        SmartDatabasePools::Postgres { .. } => "postgresql",
+        SmartDatabasePools::Sqlite { .. } => "sqlite",
+        SmartDatabasePools::MongoDB { .. } => "mongodb",
+    }
+}
+
 async fn is_port_available(port: u16) -> bool {
     match TcpListener::bind(format!("127.0.0.1:{}", port)).await {
         Ok(listener) => {
@@ -3212,6 +4101,17 @@ async fn is_port_available(port: u16) -> bool {
 async fn start_tcp_server(address: &str, connection_id: String) -> Result<()> {
     let listener = TcpListener::bind(address).await?;
     println!("🚀 TCP Server started successfully on {}", address);
+
+    // Limpieza periódica de transacciones huérfanas
+    tokio::spawn(async {
+        let mut interval = tokio::time::interval(
+            std::time::Duration::from_secs(TRANSACTION_CLEANUP_INTERVAL_SECS),
+        );
+        loop {
+            interval.tick().await;
+            cleanup_idle_transactions().await;
+        }
+    });
 
     loop {
         match listener.accept().await {
@@ -3250,96 +4150,176 @@ async fn safe_write(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
     }
 }
 
+async fn write_response(stream: &mut TcpStream, response: &ProcessResponse) -> Result<()> {
+    safe_write(stream, b"PROCESS_RESPONSE:").await?;
+    let response_json = serde_json::to_string(response)?;
+    safe_write(stream, response_json.as_bytes()).await?;
+    safe_write(stream, b"\n").await?;
+    Ok(())
+}
+
+fn result_to_response(result: Result<QueryResult>) -> ProcessResponse {
+    match result {
+        Ok(result) => {
+            let response_data = if result.data.is_empty() {
+                serde_json::json!([])
+            } else {
+                serde_json::Value::Array(result.data)
+            };
+            ProcessResponse::new(200, "Query executed successfully", Some(response_data))
+        }
+        Err(e) => ProcessResponse::new(500, &format!("[error] {}", e), None),
+    }
+}
+
 async fn handle_tcp_client(mut stream: TcpStream, connection_id: String) -> Result<()> {
     // Configurar socket para máxima velocidad
     stream.set_nodelay(true)?; // Disable Nagle's algorithm
 
-    let mut buffer = vec![0; 1024 * 64]; // 64KB buffer for large queries
+    let mut read_buffer = vec![0u8; 1024 * 64];
+    let mut pending = String::new();
 
     loop {
-        match stream.read(&mut buffer).await {
+        match stream.read(&mut read_buffer).await {
             Ok(0) => break, // Connection closed
             Ok(n) => {
-                let request = String::from_utf8_lossy(&buffer[..n]);
+                // Acumular bytes: los requests grandes pueden llegar fragmentados
+                pending.push_str(&String::from_utf8_lossy(&read_buffer[..n]));
 
-                // Parse the TCP request (expecting JSON with action and dml)
-                // Handle multiple JSON requests in same buffer
-                let requests: Vec<&str> = request.split('\n').filter(|s| !s.trim().is_empty()).collect();
-
-                for req in requests {
-                    match serde_json::from_str::<serde_json::Value>(req.trim()) {
-                        Ok(parsed_request) => {
-                            let action = parsed_request["action"].as_str().unwrap_or("");
-
-                            match action {
-                                "execute" => {
-                                    if let Some(dml_json) = parsed_request["dml"].as_str() {
-                                        // Get persistent connection
-                                        if let Some(pools) = get_persistent_connection(&connection_id).await {
-                                        match execute_dml_query(dml_json, &pools).await {
-                                            Ok(result) => {
-                                                let response_data = if result.data.is_empty() {
-                                                    serde_json::json!([])
-                                                } else {
-                                                    serde_json::Value::Array(result.data)
-                                                };
-
-                                                let response = ProcessResponse::new(
-                                                    200,
-                                                    "Query executed successfully",
-                                                    Some(response_data)
-                                                );
-
-                                                // Optimización: escritura directa sin allocations
-                                                safe_write(&mut stream, b"PROCESS_RESPONSE:").await?;
-                                                let response_json = serde_json::to_string(&response)?;
-                                                safe_write(&mut stream, response_json.as_bytes()).await?;
-                                            }
-                                            Err(e) => {
-                                                let response = ProcessResponse::new(
-                                                    500,
-                                                    &format!("Query execution failed: {}", e),
-                                                    None
-                                                );
-                                                // Optimización: escritura directa sin allocations
-                                                safe_write(&mut stream, b"PROCESS_RESPONSE:").await?;
-                                                let response_json = serde_json::to_string(&response)?;
-                                                safe_write(&mut stream, response_json.as_bytes()).await?;
-                                            }
-                                        }
-                                    } else {
-                                        let response = ProcessResponse::new(
-                                            500,
-                                            "No persistent connection found",
-                                            None
-                                        );
-                                        // Optimización: escritura directa sin allocations
-                                        safe_write(&mut stream, b"PROCESS_RESPONSE:").await?;
-                                        let response_json = serde_json::to_string(&response)?;
-                                        safe_write(&mut stream, response_json.as_bytes()).await?;
-                                    }
-                                }
-                            }
-                                "disconnect" => {
-                                    remove_persistent_connection(&connection_id).await;
-                                    let response = ProcessResponse::new(200, "Disconnected successfully", None);
-                                    let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
-                                    safe_write(&mut stream, response_formatted.as_bytes()).await?;
-                                    return Ok(()); // Cerrar conexión completamente
-                                }
-                                _ => {
-                                    let response = ProcessResponse::new(400, "Unknown action", None);
-                                    let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
-                                    safe_write(&mut stream, response_formatted.as_bytes()).await?;
-                                }
-                            }
+                // Procesar líneas completas ('\n') y, para compatibilidad con
+                // clientes antiguos, buffers que ya contienen un JSON completo.
+                loop {
+                    let req_owned: String;
+                    if let Some(newline_pos) = pending.find('\n') {
+                        let line: String = pending.drain(..=newline_pos).collect();
+                        req_owned = line.trim().to_string();
+                        if req_owned.is_empty() {
+                            continue;
                         }
-                        Err(e) => {
-                            let response = ProcessResponse::new(400, &format!("Invalid JSON: {}", e), None);
-                            let response_formatted = format!("PROCESS_RESPONSE:{}", serde_json::to_string(&response)?);
-                            safe_write(&mut stream, response_formatted.as_bytes()).await?;
+                    } else {
+                        let candidate = pending.trim();
+                        if candidate.is_empty() {
+                            break;
+                        }
+                        // Cliente legacy sin '\n': aceptar si el JSON ya está completo
+                        if serde_json::from_str::<serde_json::Value>(candidate).is_ok() {
+                            req_owned = candidate.to_string();
+                            pending.clear();
+                        } else {
+                            break; // JSON incompleto — esperar más bytes
                         }
                     }
+                    let req = req_owned.as_str();
+
+                    let parsed_request: serde_json::Value = match serde_json::from_str(req) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            let response = ProcessResponse::new(400, &format!("Invalid JSON: {}", e), None);
+                            write_response(&mut stream, &response).await?;
+                            continue;
+                        }
+                    };
+
+                    let action = parsed_request["action"].as_str().unwrap_or("");
+                    let tx_id = parsed_request["tx_id"].as_str();
+
+                    let response = match action {
+                        "ping" => ProcessResponse::new(
+                            200,
+                            "pong",
+                            Some(serde_json::json!({
+                                "pid": process::id(),
+                                "connection_id": connection_id,
+                            })),
+                        ),
+                        "execute" => {
+                            if let Some(dml_json) = parsed_request["dml"].as_str() {
+                                if let Some(tx_id) = tx_id {
+                                    // Ejecutar dentro de una transacción activa
+                                    if let Some(pools) = get_persistent_connection(&connection_id).await {
+                                        let motor = motor_name(&pools);
+                                        result_to_response(execute_dml_on_transaction(tx_id, dml_json, motor).await)
+                                    } else {
+                                        ProcessResponse::new(500, "No persistent connection found", None)
+                                    }
+                                } else if let Some(pools) = get_persistent_connection(&connection_id).await {
+                                    result_to_response(execute_dml_query(dml_json, &pools).await)
+                                } else {
+                                    ProcessResponse::new(500, "No persistent connection found", None)
+                                }
+                            } else {
+                                ProcessResponse::new(400, "Missing dml field", None)
+                            }
+                        }
+                        "raw" => {
+                            let sql = parsed_request["query"].as_str().unwrap_or("");
+                            if sql.is_empty() {
+                                ProcessResponse::new(400, "Missing query field", None)
+                            } else {
+                                let params: Vec<serde_json::Value> = parsed_request["params"]
+                                    .as_array()
+                                    .cloned()
+                                    .unwrap_or_default();
+                                if let Some(tx_id) = tx_id {
+                                    result_to_response(execute_sql_on_transaction(tx_id, sql, &params).await)
+                                } else if let Some(pools) = get_persistent_connection(&connection_id).await {
+                                    result_to_response(execute_raw_query(&pools, sql, &params).await)
+                                } else {
+                                    ProcessResponse::new(500, "No persistent connection found", None)
+                                }
+                            }
+                        }
+                        "begin" => {
+                            if let Some(pools) = get_persistent_connection(&connection_id).await {
+                                match begin_transaction(&pools).await {
+                                    Ok(new_tx_id) => ProcessResponse::new(
+                                        200,
+                                        "Transaction started",
+                                        Some(serde_json::json!({ "tx_id": new_tx_id })),
+                                    ),
+                                    Err(e) => ProcessResponse::new(500, &format!("[error] {}", e), None),
+                                }
+                            } else {
+                                ProcessResponse::new(500, "No persistent connection found", None)
+                            }
+                        }
+                        "commit" => {
+                            if let Some(tx_id) = tx_id {
+                                match commit_transaction(tx_id).await {
+                                    Ok(()) => ProcessResponse::new(200, "Transaction committed", None),
+                                    Err(e) => ProcessResponse::new(500, &format!("[error] {}", e), None),
+                                }
+                            } else {
+                                ProcessResponse::new(400, "Missing tx_id field", None)
+                            }
+                        }
+                        "rollback" => {
+                            if let Some(tx_id) = tx_id {
+                                match rollback_transaction(tx_id).await {
+                                    Ok(()) => ProcessResponse::new(200, "Transaction rolled back", None),
+                                    Err(e) => ProcessResponse::new(500, &format!("[error] {}", e), None),
+                                }
+                            } else {
+                                ProcessResponse::new(400, "Missing tx_id field", None)
+                            }
+                        }
+                        "shutdown" => {
+                            let response = ProcessResponse::new(200, "Daemon shutting down", None);
+                            write_response(&mut stream, &response).await?;
+                            remove_persistent_connection(&connection_id).await;
+                            println!("🛑 Shutdown requested via TCP — exiting");
+                            process::exit(0);
+                        }
+                        "disconnect" => {
+                            remove_persistent_connection(&connection_id).await;
+                            let response = ProcessResponse::new(200, "Disconnected successfully", None);
+                            write_response(&mut stream, &response).await?;
+                            return Ok(()); // Cerrar conexión completamente
+                        }
+                        _ => ProcessResponse::new(400, "Unknown action", None),
+                    };
+
+                    write_response(&mut stream, &response).await?;
                 }
             }
             Err(e) => {
@@ -3364,9 +4344,9 @@ async fn main() -> Result<()> {
     println!("🔧 Database type: {}", args.motor);
     
     if args.motor != "sqlite" {
-        println!("🌐 Host: {}", args.host.as_ref().unwrap());
-        println!("🔌 Port: {}", args.port.unwrap());
-        println!("👤 User: {}", args.user.as_ref().unwrap());
+        println!("🌐 Host: {}", args.host.as_deref().unwrap_or("(not set)"));
+        println!("🔌 Port: {}", args.port.map_or("(not set)".to_string(), |p| p.to_string()));
+        println!("👤 User: {}", args.user.as_deref().unwrap_or("(not set)"));
     }
 
     match args.action.as_str() {
@@ -3453,6 +4433,41 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "raw" => {
+            if let Some(sql) = &args.query {
+                let pools = SmartDatabasePools::connect(&args).await?;
+                let params: Vec<serde_json::Value> = args.params
+                    .as_deref()
+                    .map(|p| serde_json::from_str(p))
+                    .transpose()
+                    .with_context(|| "Invalid params JSON: expected an array")?
+                    .unwrap_or_default();
+
+                match execute_raw_query(&pools, sql, &params).await {
+                    Ok(result) => {
+                        let response_data = if result.data.is_empty() {
+                            serde_json::json!([])
+                        } else {
+                            serde_json::Value::Array(result.data)
+                        };
+                        let response = ProcessResponse::new(200, "Raw query executed successfully", Some(response_data));
+                        response.print();
+                    }
+                    Err(e) => {
+                        let response = ProcessResponse::new(
+                            500,
+                            &format!("[error] Raw query failed: {}", capitalize_first(&e.to_string())),
+                            None
+                        );
+                        response.print();
+                        return Err(e);
+                    }
+                }
+            } else {
+                let response = ProcessResponse::new(400, "--query is required for raw action", None);
+                response.print();
+            }
+        }
         "server" => {
             println!("🚀 Starting TCP server mode...");
             let requested_port = args.tcp_port.unwrap_or(9944);
@@ -3475,6 +4490,26 @@ async fn main() -> Result<()> {
 
             let pools = SmartDatabasePools::connect(&args).await?;
             store_persistent_connection(connection_id.clone(), pools.clone()).await;
+
+            // Escribir portfile para que los clientes descubran el puerto del daemon
+            let daemon_dir = std::path::Path::new(".dbcube").join("daemon");
+            if let Err(e) = fs::create_dir_all(&daemon_dir) {
+                eprintln!("⚠️  Could not create daemon dir: {}", e);
+            } else {
+                let portfile = daemon_dir.join(format!("{}.json", args.database_ref));
+                let portinfo = serde_json::json!({
+                    "port": available_port,
+                    "pid": process::id(),
+                    "database_ref": args.database_ref,
+                    "motor": args.motor,
+                    "started_at": Utc::now().to_rfc3339(),
+                });
+                if let Err(e) = fs::write(&portfile, portinfo.to_string()) {
+                    eprintln!("⚠️  Could not write daemon portfile: {}", e);
+                } else {
+                    println!("📝 Daemon portfile: {}", portfile.display());
+                }
+            }
 
             println!("✅ Database connection established for server mode");
             println!("🌐 TCP Server listening on {}", address);

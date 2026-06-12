@@ -20,6 +20,7 @@ sqlx = { version = "0.7", features = [
     "sqlite",
     "chrono",
     "uuid",
+    "bigdecimal",
 ] }
 mongodb = "3.1"
 chrono = { version = "0.4", features = ["serde"] }
