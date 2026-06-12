@@ -1,6 +1,8 @@
 import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
 import { QueryEngine, ComputedFieldProcessor, TriggerProcessor } from "@dbcube/core";
-import { DatabaseRecord, DML, WhereCallback, WhereCondition } from "../@types/Database";
+import { ComputedFieldConfig, DatabaseRecord, DML, MutationInfo, PaginatedResult, RelationOptions, TriggerConfig, WhereCallback, WhereCondition } from "../@types/Database";
 import { Trigger } from './Trigger';
 
 /**
@@ -9,9 +11,10 @@ import { Trigger } from './Trigger';
  */
 export class Database {
     private name: string;
-    private engine: any;
-    private computedFields: any[];
-    private triggers: any[];
+    private engine: QueryEngine;
+    private computedFields: ComputedFieldConfig[];
+    private triggers: TriggerConfig[];
+    private txId: string | null = null;
 
     constructor(name: string) {
         this.name = name;
@@ -19,6 +22,64 @@ export class Database {
         this.engine = engine;
         this.computedFields = [];
         this.triggers = [];
+    }
+
+    /**
+     * Executes raw SQL (MySQL/PostgreSQL/SQLite) or a raw command document (MongoDB)
+     * with bound parameters. The escape hatch for anything the builder doesn't cover.
+     *
+     * @example
+     * const rows = await db.raw('SELECT * FROM users WHERE age > ?', [25]);
+     * await db.raw('CREATE INDEX idx_users_email ON users(email)');
+     */
+    async raw<R = DatabaseRecord>(query: string, params: unknown[] = []): Promise<R[]> {
+        const response = await this.engine.rawQuery(query, params, this.txId ?? undefined);
+        if (response.status != 200) {
+            returnFormattedError(response.status, response.message);
+            throw new Error(response.message);
+        }
+        return response.data;
+    }
+
+    /**
+     * Runs a callback inside a database transaction. Everything executed through
+     * the received connection is committed atomically; any thrown error rolls
+     * the whole transaction back.
+     *
+     * Requires daemon mode (enabled by default with an up-to-date query-engine).
+     *
+     * @example
+     * await db.transaction(async (trx) => {
+     *     await trx.table('accounts').where('id', '=', 1).update({ balance: 50 });
+     *     await trx.table('accounts').where('id', '=', 2).update({ balance: 150 });
+     * });
+     */
+    async transaction<T>(callback: (trx: Database) => Promise<T>): Promise<T> {
+        const txId: string = await this.engine.beginTransaction();
+
+        const trx = new Database(this.name);
+        trx.engine = this.engine;
+        trx.computedFields = this.computedFields;
+        trx.triggers = this.triggers;
+        trx.txId = txId;
+
+        try {
+            const result = await callback(trx);
+            await this.engine.commitTransaction(txId);
+            return result;
+        } catch (error) {
+            try {
+                await this.engine.rollbackTransaction(txId);
+            } catch (rollbackError: any) {
+                // El error original manda, pero un rollback fallido no puede
+                // pasar en silencio: la transacción puede seguir reteniendo
+                // locks hasta que el daemon la expire por inactividad.
+                console.error(
+                    `[dbcube] Rollback of transaction ${txId} failed: ${rollbackError?.message ?? rollbackError}`
+                );
+            }
+            throw error;
+        }
     }
 
     async useComputes(): Promise<Database> {
@@ -42,11 +103,10 @@ export class Database {
         if (response.status != 200) {
             returnFormattedError(response.status, response.message);
         }
-        return response.data;
     }
 
     async disconnect(): Promise<void> {
-        return this.engine.run('query_engine', [
+        await this.engine.run('query_engine', [
             '--action', 'disconnect',
         ]);
     }
@@ -88,15 +148,15 @@ export class Database {
      * // Access column management
      * const columns = await db.table('users').columns().get();
      */
-    table(tableName: string): Table {
-        return new Table(this, this.name, tableName, this.engine, this.computedFields, this.triggers);
+    table<T extends DatabaseRecord = DatabaseRecord>(tableName: string): Table<T> {
+        return new Table<T>(this, this.name, tableName, this.engine, this.computedFields, this.triggers, this.txId);
     }
 
-    private setComputedFields(computedFields: any[]){
+    private setComputedFields(computedFields: ComputedFieldConfig[]){
         this.computedFields = computedFields;
     }
 
-    private setTriggers(triggers: any[]){
+    private setTriggers(triggers: TriggerConfig[]){
         this.triggers = triggers;
     }
 }
@@ -104,21 +164,32 @@ export class Database {
 /**
  * Class to build and execute SQL queries for a specific table.
  * Supports operations like SELECT, INSERT, UPDATE, DELETE, and more.
+ *
+ * Generic over the row shape: `db.table<User>('users').get()` resolves to
+ * `Promise<User[]>`. Pair it with the interfaces emitted by `dbcube generate`.
  */
-export class Table {
-    private engine: any;
+export class Table<T extends DatabaseRecord = DatabaseRecord> {
+    private engine: QueryEngine;
     private nextType: 'AND' | 'OR' = 'AND';
     private dml: DML;
-    private computedFields: any[] = [];
-    private trigger: any;
-    private triggers: any;
+    private computedFields: ComputedFieldConfig[] = [];
+    private trigger: Trigger;
+    private triggers: TriggerConfig[];
+    private txId: string | null = null;
+    private relations: { name: string; options: RelationOptions }[] = [];
+    /** Builders de grupo mutan en sitio (ver clone()) */
+    private _mutable = false;
 
-    constructor(instance: any, databaseName: string, tableName: string, engine: any = null, computedFields: any[] = [], triggers: any[] = []) {
+    private instance: Database;
+
+    constructor(instance: Database, databaseName: string, tableName: string, engine: QueryEngine, computedFields: ComputedFieldConfig[] = [], triggers: TriggerConfig[] = [], txId: string | null = null) {
         this.engine = engine;
+        this.instance = instance;
         this.computedFields = computedFields;
         this.triggers = triggers;
         this.trigger = new Trigger(instance, databaseName, triggers);
         this.nextType = 'AND';
+        this.txId = txId;
 
         this.dml = {
             type: 'select',
@@ -133,7 +204,8 @@ export class Table {
             limit: null,
             offset: null,
             data: null,
-            aggregation: null
+            aggregation: null,
+            having: []
         };
     }
 
@@ -147,7 +219,7 @@ export class Table {
      * const users = await db.table('users').select(['id', 'name']).get();
      * console.log(users); // [{ id: 1, name: 'John' }, { id: 2, name: 'Jane' }]
      */
-    select(fields: string[] = []): Table {
+    select(fields: string[] = []): Table<T> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.columns = fields.length > 0 ? fields : ['*'];
@@ -168,9 +240,9 @@ export class Table {
      * const nullUsers = await db.table('users').where('email', 'IS NULL').get();
      * console.log(users); // [{ id: 1, name: 'John', age: 30 }]
      */
-    where(column: string, operator: 'IS NULL' | 'IS NOT NULL'): Table;
-    where(column: string, operator: '=' | '!=' | '<>' | '>' | '<' | '>=' | '<=' | 'LIKE' | 'NOT LIKE' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN', value: any): Table;
-    where(column: string, operator: string, value?: any): Table {
+    where(column: string, operator: 'IS NULL' | 'IS NOT NULL'): Table<T>;
+    where(column: string, operator: '=' | '!=' | '<>' | '>' | '<' | '>=' | '<=' | 'LIKE' | 'NOT LIKE' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN', value: any): Table<T>;
+    where(column: string, operator: string, value?: any): Table<T> {
         const clone = this.clone();
         clone.dml.where.push({
             column,
@@ -196,9 +268,9 @@ export class Table {
      * const nullUsers = await db.table('users').where('active', '=', true).orWhere('email', 'IS NULL').get();
      * console.log(users); // [{ id: 1, name: 'John', age: 30 }, { id: 2, name: 'Jane', age: 25 }]
      */
-    orWhere(column: string, operator: 'IS NULL' | 'IS NOT NULL'): Table;
-    orWhere(column: string, operator: '=' | '!=' | '<>' | '>' | '<' | '>=' | '<=' | 'LIKE' | 'NOT LIKE' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN', value: any): Table;
-    orWhere(column: string, operator: string, value?: any): Table {
+    orWhere(column: string, operator: 'IS NULL' | 'IS NOT NULL'): Table<T>;
+    orWhere(column: string, operator: '=' | '!=' | '<>' | '>' | '<' | '>=' | '<=' | 'LIKE' | 'NOT LIKE' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN', value: any): Table<T>;
+    orWhere(column: string, operator: string, value?: any): Table<T> {
         const clone = this.clone();
         clone.dml.where.push({
             column,
@@ -222,9 +294,12 @@ export class Table {
      * }).get();
      * console.log(users); // [{ id: 1, name: 'John', age: 30 }, { id: 2, name: 'Jane', age: 25 }]
      */
-    whereGroup(callback: WhereCallback): Table {
+    whereGroup(callback: WhereCallback): Table<T> {
         const clone = this.clone();
-        const groupQuery = new Table(this, clone.dml.database, clone.dml.table, clone.engine);
+        const groupQuery = new Table(this.instance, clone.dml.database, clone.dml.table, clone.engine);
+        // El callback encadena sin usar el valor de retorno; el builder del
+        // grupo debe mutar en sitio o las condiciones se perderían en clones
+        groupQuery._mutable = true;
         callback(groupQuery);
 
         clone.dml.where.push({
@@ -236,13 +311,13 @@ export class Table {
         return clone;
     }
 
-    or(): Table {
+    or(): Table<T> {
         const clone = this.clone();
         clone.nextType = 'OR';
         return clone;
     }
 
-    and(): Table {
+    and(): Table<T> {
         const clone = this.clone();
         clone.nextType = 'AND';
         return clone;
@@ -259,7 +334,7 @@ export class Table {
      * const users = await db.table('users').whereBetween('age', [20, 30]).get();
      * console.log(users); // [{ id: 1, name: 'John', age: 30 }, { id: 2, name: 'Jane', age: 25 }]
      */
-    whereBetween(column: string, values: [any, any]): Table {
+    whereBetween(column: string, values: [any, any]): Table<T> {
         const clone = this.clone();
         const [value1, value2] = values;
         if (value1 !== undefined && value2 !== undefined) {
@@ -286,7 +361,7 @@ export class Table {
      * const users = await db.table('users').whereIn('id', [1, 2]).get();
      * console.log(users); // [{ id: 1, name: 'John' }, { id: 2, name: 'Jane' }]
      */
-    whereIn(column: string, values: any[]): Table {
+    whereIn(column: string, values: any[]): Table<T> {
         const clone = this.clone();
         if (Array.isArray(values) && values.length > 0) {
             clone.dml.where.push({
@@ -311,7 +386,7 @@ export class Table {
     * const users = await db.table('users').whereNull('email').get();
     * console.log(users); // [{ id: 3, name: 'Alice', email: null }]
     */
-    whereNull(column: string): Table {
+    whereNull(column: string): Table<T> {
         const clone = this.clone();
         clone.dml.where.push({
             column,
@@ -333,7 +408,7 @@ export class Table {
      * const users = await db.table('users').whereNotNull('email').get();
      * console.log(users); // [{ id: 1, name: 'John', email: 'john@example.com' }]
      */
-    whereNotNull(column: string): Table {
+    whereNotNull(column: string): Table<T> {
         const clone = this.clone();
         clone.dml.where.push({
             column,
@@ -358,7 +433,7 @@ export class Table {
      * const users = await db.table('users').join('orders', 'users.id', '=', 'orders.user_id').get();
      * console.log(users); // [{ id: 1, name: 'John', order_id: 101 }]
      */
-    join(table: string, column1: string, operator: string, column2: string): Table {
+    join(table: string, column1: string, operator: string, column2: string): Table<T> {
         const clone = this.clone();
         clone.dml.joins.push({
             type: 'INNER',
@@ -385,7 +460,7 @@ export class Table {
      * const users = await db.table('users').leftJoin('orders', 'users.id', '=', 'orders.user_id').get();
      * console.log(users); // [{ id: 1, name: 'John', order_id: 101 }, { id: 2, name: 'Jane', order_id: null }]
      */
-    leftJoin(table: string, column1: string, operator: string, column2: string): Table {
+    leftJoin(table: string, column1: string, operator: string, column2: string): Table<T> {
         const clone = this.clone();
         clone.dml.joins.push({
             type: 'LEFT',
@@ -412,7 +487,7 @@ export class Table {
      * const users = await db.table('users').rightJoin('orders', 'users.id', '=', 'orders.user_id').get();
      * console.log(users); // [{ id: 1, name: 'John', order_id: 101 }, { id: null, name: null, order_id: 102 }]
      */
-    rightJoin(table: string, column1: string, operator: string, column2: string): Table {
+    rightJoin(table: string, column1: string, operator: string, column2: string): Table<T> {
         const clone = this.clone();
         clone.dml.joins.push({
             type: 'RIGHT',
@@ -437,7 +512,7 @@ export class Table {
      * const users = await db.table('users').orderBy('name', 'ASC').get();
      * console.log(users); // [{ id: 2, name: 'Jane' }, { id: 1, name: 'John' }]
      */
-    orderBy(column: string, direction: 'ASC' | 'DESC' = 'ASC'): Table {
+    orderBy(column: string, direction: 'ASC' | 'DESC' = 'ASC'): Table<T> {
         const clone = this.clone();
         const validDirections: ('ASC' | 'DESC')[] = ['ASC', 'DESC'];
         if (validDirections.includes(direction.toUpperCase() as 'ASC' | 'DESC')) {
@@ -461,7 +536,7 @@ export class Table {
      * const users = await db.table('users').groupBy('age').get();
      * console.log(users); // [{ age: 30, count: 1 }, { age: 25, count: 1 }]
      */
-    groupBy(column: string): Table {
+    groupBy(column: string): Table<T> {
         const clone = this.clone();
         clone.dml.groupBy.push(column);
         return clone;
@@ -476,7 +551,7 @@ export class Table {
      * const users = await db.table('users').distinct().select(['name']).get();
      * console.log(users); // [{ name: 'John' }, { name: 'Jane' }]
      */
-    distinct(): Table {
+    distinct(): Table<T> {
         const clone = this.clone();
         clone.dml.distinct = true;
         return clone;
@@ -492,7 +567,7 @@ export class Table {
      * const count = await db.table('users').count().first();
      * console.log(count); // { count: 2 }
      */
-    async count(column: string = '*'): Promise<Number> {
+    async count(column: string = '*'): Promise<number> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.aggregation = {
@@ -500,7 +575,9 @@ export class Table {
             column,
             alias: 'count'
         }
-        clone.dml.columns = [`COUNT(${column}) AS count`];
+        
+        clone.dml.orderBy = [];  // un agregado escalar no ordena; Postgres rechaza ORDER BY de columnas no agrupadas
+clone.dml.columns = [`COUNT(${column}) AS count`];
         clone.dml.data = null;
         clone.dml.limit = null;  // Remover limit para contar todos
         clone.dml.offset = null;  // Remover offset también
@@ -527,7 +604,7 @@ export class Table {
      * const totalAge = await db.table('users').sum('age').first();
      * console.log(totalAge); // { sum: 55 }
      */
-    async sum(column: string): Promise<Number> {
+    async sum(column: string): Promise<number> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.aggregation = {
@@ -535,7 +612,9 @@ export class Table {
             column,
             alias: 'sum'
         }
-        clone.dml.columns = [`SUM(${column}) AS sum`];
+        
+        clone.dml.orderBy = [];  // un agregado escalar no ordena; Postgres rechaza ORDER BY de columnas no agrupadas
+clone.dml.columns = [`SUM(${column}) AS sum`];
         clone.dml.data = null;
         clone.dml.limit = 1;
         try {
@@ -561,7 +640,7 @@ export class Table {
      * const avgAge = await db.table('users').avg('age').first();
      * console.log(avgAge); // { avg: 27.5 }
      */
-    async avg(column: string): Promise<Number> {
+    async avg(column: string): Promise<number> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.aggregation = {
@@ -569,7 +648,9 @@ export class Table {
             column,
             alias: 'avg'
         }
-        clone.dml.columns = [`AVG(${column}) AS avg`];
+        
+        clone.dml.orderBy = [];  // un agregado escalar no ordena; Postgres rechaza ORDER BY de columnas no agrupadas
+clone.dml.columns = [`AVG(${column}) AS avg`];
         clone.dml.data = null;
         clone.dml.limit = 1;
         try {
@@ -595,7 +676,7 @@ export class Table {
      * const maxAge = await db.table('users').max('age').first();
      * console.log(maxAge); // { max: 30 }
      */
-    async max(column: string): Promise<Number> {
+    async max(column: string): Promise<number> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.aggregation = {
@@ -603,7 +684,9 @@ export class Table {
             column,
             alias: 'max'
         }
-        clone.dml.columns = [`MAX(${column}) AS max`];
+        
+        clone.dml.orderBy = [];  // un agregado escalar no ordena; Postgres rechaza ORDER BY de columnas no agrupadas
+clone.dml.columns = [`MAX(${column}) AS max`];
         clone.dml.data = null;
         clone.dml.limit = 1;
         try {
@@ -629,7 +712,7 @@ export class Table {
      * const minAge = await db.table('users').min('age').first();
      * console.log(minAge); // { min: 25 }
      */
-    async min(column: string): Promise<Number> {
+    async min(column: string): Promise<number> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.aggregation = {
@@ -637,7 +720,9 @@ export class Table {
             column,
             alias: 'min'
         }
-        clone.dml.columns = [`MIN(${column}) AS min`];
+        
+        clone.dml.orderBy = [];  // un agregado escalar no ordena; Postgres rechaza ORDER BY de columnas no agrupadas
+clone.dml.columns = [`MIN(${column}) AS min`];
         clone.dml.data = null;
         clone.dml.limit = 1;
         try {
@@ -722,7 +807,7 @@ export class Table {
      * const users = await db.table('users').limit(1).get();
      * console.log(users); // [{ id: 1, name: 'John', age: 30 }]
      */
-    limit(number: number): Table {
+    limit(number: number): Table<T> {
         const clone = this.clone();
         clone.dml.limit = Number(number);
         return clone;
@@ -738,7 +823,7 @@ export class Table {
      * const users = await db.table('users').limit(1).page(2).get();
      * console.log(users); // [{ id: 2, name: 'Jane', age: 25 }]
      */
-    page(number: number): Table {
+    page(number: number): Table<T> {
         const clone = this.clone();
         const pageNum = Number(number);
         if (clone.dml.limit) {
@@ -756,14 +841,17 @@ export class Table {
     * const users = await db.table('users').get();
     * console.log(users); // [{ id: 1, name: 'John' }, { id: 2, name: 'Jane' }]
     */
-    async get(): Promise<DatabaseRecord[]> {
+    async get(): Promise<T[]> {
         try {
             const clone = this.clone();
             clone.dml.type = 'select';
             clone.dml.data = null;
             clone.dml.aggregation = null;
             const result = await clone.getResponse();
-            return result;
+            if (this.relations.length > 0 && Array.isArray(result)) {
+                return await this.attachRelations(result) as T[];
+            }
+            return result as T[];
         }
         catch (error) {
             throw error;
@@ -779,7 +867,7 @@ export class Table {
      * const user = await db.table('users').first();
      * console.log(user); // { id: 1, name: 'John' }
      */
-    async first(): Promise<DatabaseRecord | null> {
+    async first(): Promise<T | null> {
         const clone = this.clone();
         clone.dml.type = 'select';
         clone.dml.data = null;
@@ -805,12 +893,12 @@ export class Table {
      * const user = await db.table('users').find(1);
      * console.log(user); // { id: 1, name: 'John' }
      */
-    async find(value: any, column: string = 'id'): Promise<DatabaseRecord | null> {
-        const clone = this.clone();
+    async find(value: string | number, column: string = 'id'): Promise<T | null> {
+        // where() is immutable: reassign the clone or the condition is lost
+        const clone = this.clone().where(column, '=', value);
         clone.dml.type = 'select';
         clone.dml.data = null;
         clone.dml.aggregation = null;
-        clone.where(column, '=', value);
         clone.dml.limit = 1;
         try {
             const result = await clone.getResponse();
@@ -834,7 +922,7 @@ export class Table {
      * ]);
      * console.log(newUsers); // [{ id: 3, name: 'Alice', age: 28 }, { id: 4, name: 'Bob', age: 32 }]
      */
-    async insert(data: DatabaseRecord[]): Promise<DatabaseRecord[]> {
+    async insert(data: Partial<T>[]): Promise<T[]> {
         const clone = this.clone();
         if (!Array.isArray(data)) {
             throw new Error('The insert method requires an array of objects with key-value pairs.');
@@ -864,7 +952,7 @@ export class Table {
      *     .update({ name: 'John Updated', age: 31 });
      * console.log(result); // { affectedRows: 1 }
      */
-    async update(data: DatabaseRecord): Promise<any> {
+    async update(data: Partial<T>): Promise<MutationInfo[]> {
         const clone = this.clone();
         if (typeof data !== 'object' || Array.isArray(data)) {
             throw new Error('The update method requires an object with key-value pairs.');
@@ -877,9 +965,7 @@ export class Table {
         clone.dml.type = 'update';
         clone.dml.data = data;
 
-        await clone.getResponse(clone.dml, 'Update');
-
-        return data;
+        return clone.getResponse(clone.dml, 'Update');
     }
 
     /**
@@ -891,7 +977,7 @@ export class Table {
      * const result = await db.table('users').where('id', '=', 1).delete();
      * console.log(result); // { affectedRows: 1 }
      */
-    async delete(): Promise<any> {
+    async delete(): Promise<MutationInfo[]> {
         const clone = this.clone();
         if (clone.dml.where.length === 0) {
             throw new Error('You must specify at least one WHERE condition to perform a delete.');
@@ -903,10 +989,401 @@ export class Table {
         return deleteData;
     }
 
+    /**
+     * Adds a WHERE NOT IN condition to the query.
+     *
+     * @example
+     * const users = await db.table('users').whereNotIn('status', ['banned', 'deleted']).get();
+     */
+    whereNotIn(column: string, values: any[]): Table<T> {
+        const clone = this.clone();
+        if (Array.isArray(values) && values.length > 0) {
+            clone.dml.where.push({
+                column,
+                operator: 'NOT IN',
+                value: values,
+                type: clone.nextType,
+                isGroup: false
+            });
+            clone.nextType = 'AND';
+        }
+        return clone;
+    }
+
+    /**
+     * Sets an explicit OFFSET for the query (alternative to page()).
+     *
+     * @example
+     * const rows = await db.table('logs').orderBy('id', 'ASC').limit(50).offset(100).get();
+     */
+    offset(number: number): Table<T> {
+        const clone = this.clone();
+        clone.dml.offset = Number(number);
+        return clone;
+    }
+
+    /**
+     * Appends raw expressions to the SELECT list (aggregates, functions, aliases).
+     * Combine with groupBy() and having() for per-group metrics.
+     *
+     * @example
+     * const stats = await db.table('orders')
+     *     .select(['user_id'])
+     *     .selectRaw(['COUNT(*) AS order_count', 'SUM(amount) AS total'])
+     *     .groupBy('user_id')
+     *     .having('order_count', '>', 5)
+     *     .get();
+     */
+    selectRaw(expressions: string[]): Table<T> {
+        const clone = this.clone();
+        if (clone.dml.columns.length === 1 && clone.dml.columns[0] === '*') {
+            clone.dml.columns = [...expressions];
+        } else {
+            clone.dml.columns = [...clone.dml.columns, ...expressions];
+        }
+        return clone;
+    }
+
+    /**
+     * Adds a HAVING condition (filters grouped results).
+     *
+     * @example
+     * .groupBy('user_id').having('COUNT(*)', '>', 5)
+     */
+    having(column: string, operator: string, value?: any): Table<T> {
+        const clone = this.clone();
+        clone.dml.having = clone.dml.having ?? [];
+        clone.dml.having.push({
+            column,
+            operator,
+            value,
+            type: 'AND',
+            isGroup: false
+        });
+        return clone;
+    }
+
+    /**
+     * Checks if at least one row matches the current conditions.
+     * Cheaper than first(): selects a constant with LIMIT 1.
+     *
+     * @example
+     * const taken = await db.table('users').where('email', '=', email).exists();
+     */
+    async exists(): Promise<boolean> {
+        const clone = this.clone();
+        clone.dml.type = 'select';
+        clone.dml.columns = ['1 AS dbcube_exists'];
+        clone.dml.data = null;
+        clone.dml.aggregation = null;
+        clone.dml.limit = 1;
+        clone.dml.offset = null;
+        const result = await clone.getResponse();
+        return Array.isArray(result) && result.length > 0;
+    }
+
+    /**
+     * Fetches one page of results plus pagination metadata in a single call.
+     * Runs the page query and the total count with the same conditions.
+     *
+     * @example
+     * const { items, total, totalPages, hasNext } = await db.table('products')
+     *     .where('published', '=', true)
+     *     .orderBy('id', 'ASC')
+     *     .paginate(2, 25);
+     */
+    async paginate(page: number = 1, perPage: number = 20): Promise<PaginatedResult<T>> {
+        const pageNum = Math.max(1, Number(page));
+        const size = Math.max(1, Number(perPage));
+
+        const itemsQuery = this.limit(size).page(pageNum);
+        const [items, total] = await Promise.all([
+            itemsQuery.get(),
+            this.count()
+        ]);
+
+        const totalNum = Number(total);
+        const totalPages = Math.ceil(totalNum / size);
+        return {
+            items,
+            page: pageNum,
+            perPage: size,
+            total: totalNum,
+            totalPages,
+            hasNext: pageNum < totalPages,
+            hasPrev: pageNum > 1,
+        };
+    }
+
+    /**
+     * Processes all matching rows in batches of `size`, keeping memory flat.
+     * Return `false` from the callback to stop early.
+     *
+     * @example
+     * await db.table('logs').orderBy('id', 'ASC').chunk(500, async (rows) => {
+     *     await processBatch(rows);
+     * });
+     */
+    async chunk(size: number, callback: (rows: T[], page: number) => Promise<void | boolean> | void | boolean): Promise<void> {
+        const batchSize = Math.max(1, Number(size));
+        let page = 1;
+        while (true) {
+            const rows = await this.limit(batchSize).page(page).get();
+            if (rows.length === 0) break;
+            const result = await callback(rows, page);
+            if (result === false) break;
+            if (rows.length < batchSize) break;
+            page++;
+        }
+    }
+
+    /**
+     * Atomically increments a numeric column: `SET col = col + amount`.
+     * Requires at least one WHERE condition. Extra fields can be updated in the same statement.
+     *
+     * @example
+     * await db.table('products').where('id', '=', 5).increment('stock', 3);
+     * await db.table('posts').where('id', '=', 1).increment('views', 1, { last_viewed_at: new Date().toISOString() });
+     */
+    async increment(column: string, amount: number = 1, extra: Partial<T> = {}): Promise<MutationInfo[]> {
+        const clone = this.clone();
+        if (clone.dml.where.length === 0) {
+            throw new Error('You must specify at least one WHERE condition to perform an increment.');
+        }
+        clone.dml.type = 'update';
+        clone.dml.data = { ...extra, [column]: { $inc: Number(amount) } };
+        return clone.getResponse();
+    }
+
+    /**
+     * Atomically decrements a numeric column: `SET col = col - amount`.
+     *
+     * @example
+     * await db.table('products').where('id', '=', 5).decrement('stock', 1);
+     */
+    async decrement(column: string, amount: number = 1, extra: Partial<T> = {}): Promise<MutationInfo[]> {
+        return this.increment(column, -Math.abs(Number(amount)), extra);
+    }
+
+    /**
+     * Deletes ALL rows from the table. The only write operation allowed
+     * without a WHERE — the destructive intent is explicit in the name.
+     *
+     * @example
+     * await db.table('temp_imports').truncate();
+     */
+    async truncate(): Promise<MutationInfo[]> {
+        const clone = this.clone();
+        clone.dml.type = 'delete';
+        clone.dml.where = [];
+        return clone.getResponse();
+    }
+
+    /**
+     * Inserts rows, updating them instead when a conflict occurs on the given keys.
+     * MySQL → ON DUPLICATE KEY UPDATE · PostgreSQL/SQLite → ON CONFLICT ... DO UPDATE.
+     *
+     * @param data Rows to insert.
+     * @param conflictKeys Column(s) with the UNIQUE/PK constraint that triggers the update.
+     * @param updateColumns Columns to overwrite on conflict (defaults to every non-conflict column).
+     *
+     * @example
+     * await db.table('settings').upsert(
+     *     [{ key: 'theme', value: 'dark' }],
+     *     ['key']
+     * );
+     */
+    async upsert(data: Partial<T>[], conflictKeys: string[], updateColumns?: string[]): Promise<MutationInfo[]> {
+        if (!Array.isArray(data) || data.length === 0) {
+            throw new Error('The upsert method requires a non-empty array of objects.');
+        }
+        if (!Array.isArray(conflictKeys) || conflictKeys.length === 0) {
+            throw new Error('The upsert method requires at least one conflict key column.');
+        }
+
+        const motor: string = this.engine?.getConfig?.()?.type ?? 'mysql';
+
+        const table = this.dml.table;
+        const columns = Object.keys(data[0]);
+        const targets = updateColumns ?? columns.filter(c => !conflictKeys.includes(c));
+
+        // Único método que arma la operación en JS: validar identificadores
+        // porque las claves de los objetos pueden venir de input externo
+        assertValidIdentifier(table, 'table');
+        for (const c of columns) assertValidIdentifier(c, 'column');
+        for (const c of conflictKeys) assertValidIdentifier(c, 'conflict key');
+        for (const c of targets) assertValidIdentifier(c, 'update column');
+
+        if (motor === 'mongodb') {
+            // Comando `update` nativo con upsert:true por fila — misma semántica
+            // que ON CONFLICT: matchea por conflictKeys, actualiza solo targets,
+            // y al insertar escribe la fila completa.
+            const updates = data.map(row => {
+                const q: Record<string, unknown> = {};
+                for (const k of conflictKeys) q[k] = row[k];
+
+                const set: Record<string, unknown> = {};
+                for (const c of targets) if (c in row) set[c] = row[c];
+
+                const setOnInsert: Record<string, unknown> = {};
+                for (const c of columns) {
+                    if (!targets.includes(c) && !conflictKeys.includes(c)) setOnInsert[c] = row[c];
+                }
+                if (!('uuid' in row)) setOnInsert['uuid'] = randomUUID();
+
+                const u: Record<string, unknown> = {};
+                if (Object.keys(set).length) u['$set'] = set;
+                if (Object.keys(setOnInsert).length) u['$setOnInsert'] = setOnInsert;
+
+                return { q, u, upsert: true, multi: false };
+            });
+
+            const command = JSON.stringify({ update: table, updates });
+            const response = await this.engine.rawQuery(command, [], this.txId ?? undefined);
+            if (response.status != 200) {
+                returnFormattedError(response.status, response.message);
+                throw new Error(response.message);
+            }
+            return response.data;
+        }
+
+        const quote = (id: string) => motor === 'mysql' ? `\`${id}\`` : `"${id}"`;
+
+        const params: any[] = [];
+        const placeholder = () => motor === 'postgres' || motor === 'postgresql'
+            ? `$${params.length}`
+            : '?';
+
+        const rowsSql = data.map(row => {
+            const cells = columns.map(col => {
+                params.push(row[col] === undefined ? null : row[col]);
+                return placeholder();
+            });
+            return `(${cells.join(', ')})`;
+        }).join(', ');
+
+        const colsSql = columns.map(quote).join(', ');
+        let sql: string;
+
+        if (motor === 'mysql') {
+            const updates = targets.map(c => `${quote(c)} = VALUES(${quote(c)})`).join(', ');
+            sql = `INSERT INTO ${quote(table)} (${colsSql}) VALUES ${rowsSql} ON DUPLICATE KEY UPDATE ${updates}`;
+        } else {
+            const conflict = conflictKeys.map(quote).join(', ');
+            const updates = targets.map(c => `${quote(c)} = excluded.${quote(c)}`).join(', ');
+            sql = `INSERT INTO ${quote(table)} (${colsSql}) VALUES ${rowsSql} ON CONFLICT (${conflict}) DO UPDATE SET ${updates}`;
+        }
+
+        if (motor === 'sqlite') {
+            // SQLite pool schema sync: ensure every pooled connection sees constraints
+            // created moments ago (e.g. a UNIQUE index added right before this upsert).
+            await this.engine.rawQuery('SELECT name FROM sqlite_master LIMIT 1', [], this.txId ?? undefined);
+        }
+        const response = await this.engine.rawQuery(sql, params, this.txId ?? undefined);
+        if (response.status != 200) {
+            returnFormattedError(response.status, response.message);
+            throw new Error(response.message);
+        }
+        return response.data;
+    }
+
+    /**
+     * Declares a relation to eager-load with the results of get().
+     * Relations are resolved from `foreign` definitions in your .cube files,
+     * or explicitly via options. Loads each relation with ONE batched query
+     * (whereIn) — no N+1.
+     *
+     * @example
+     * // hasMany: orders.user_id → users.id (auto-detected from orders.table.cube)
+     * const users = await db.table('users').with('orders').get();
+     * // users[0].orders === [{...}, {...}]
+     *
+     * // belongsTo: posts.author_id → users.id, attached as a single object
+     * const posts = await db.table('posts')
+     *     .with('author', { table: 'users', foreignKey: 'author_id', type: 'one' })
+     *     .get();
+     */
+    with(relation: string, options: RelationOptions = {}): Table<T> {
+        const clone = this.clone();
+        clone.relations.push({ name: relation, options });
+        return clone;
+    }
+
+    private async attachRelations(rows: DatabaseRecord[]): Promise<DatabaseRecord[]> {
+        if (rows.length === 0 || this.relations.length === 0) return rows;
+
+        for (const { name, options } of this.relations) {
+            const relatedTable = options.table ?? name;
+            const cubeMeta = loadCubeRelations();
+
+            // Detect direction + keys from .cube foreign metadata when not explicit
+            let type = options.type;
+            let foreignKey = options.foreignKey;
+            let localKey = options.localKey ?? 'id';
+
+            if (!foreignKey || !type) {
+                const childFks = cubeMeta[relatedTable]?.foreigns ?? [];
+                const ownFks = cubeMeta[this.dml.table]?.foreigns ?? [];
+                const childToParent = childFks.find(fk => fk.table === this.dml.table);
+                const parentToChild = ownFks.find(fk => fk.table === relatedTable);
+
+                if (childToParent) {
+                    // hasMany: the related table points at us
+                    type = type ?? 'many';
+                    foreignKey = foreignKey ?? childToParent.column_name;
+                    localKey = options.localKey ?? childToParent.column;
+                } else if (parentToChild) {
+                    // belongsTo: we point at the related table
+                    type = type ?? 'one';
+                    foreignKey = foreignKey ?? parentToChild.column_name;
+                    localKey = options.localKey ?? parentToChild.column;
+                } else {
+                    // Heuristic fallback: <singular-parent>_id on the child table
+                    type = type ?? 'many';
+                    foreignKey = foreignKey ?? `${singularize(this.dml.table)}_id`;
+                }
+            }
+
+            const relatedQuery = new Table(this.instance, this.dml.database, relatedTable, this.engine, this.computedFields, this.triggers, this.txId);
+
+            if (type === 'one') {
+                // belongsTo: FK lives on THIS table, match related.localKey
+                const fkValues = [...new Set(rows.map(r => r[foreignKey!]).filter(v => v !== null && v !== undefined))];
+                const related = fkValues.length > 0
+                    ? await relatedQuery.whereIn(localKey, fkValues).get()
+                    : [];
+                const index = new Map(related.map(r => [r[localKey], r]));
+                for (const row of rows) {
+                    row[name] = index.get(row[foreignKey!]) ?? null;
+                }
+            } else {
+                // hasMany: FK lives on the RELATED table, match this.localKey
+                const ids = [...new Set(rows.map(r => r[localKey]).filter(v => v !== null && v !== undefined))];
+                const related = ids.length > 0
+                    ? await relatedQuery.whereIn(foreignKey!, ids).get()
+                    : [];
+                const groups = new Map<any, DatabaseRecord[]>();
+                for (const rel of related) {
+                    const key = rel[foreignKey!];
+                    if (!groups.has(key)) groups.set(key, []);
+                    groups.get(key)!.push(rel);
+                }
+                for (const row of rows) {
+                    row[name] = groups.get(row[localKey]) ?? [];
+                }
+            }
+        }
+        return rows;
+    }
+
     private async getResponse(dml: any = null, type: any = null): Promise<any> {
         const localDML = dml ? dml : this.dml;
         const computedFieldsNeeded: any[] = [];
         let dependeciesArrray: any[] = [];
+        // Columnas pedidas por el usuario ANTES de inyectar dependencias de
+        // computed fields: las dependencias solo se eliminan del resultado si
+        // el usuario NO las pidió explícitamente
+        const requestedColumns = new Set<string>(localDML.columns ?? []);
 
         if (this.computedFields.length > 0) {
             let columns = localDML.columns;
@@ -937,52 +1414,47 @@ export class Table {
                     const newDML = { ...localDML, data: [data] };
                     if (beffore) {
                         const interceptor = await this.trigger.execute('before' + type, data);
-                        const response = await this.engine.run('query_engine', [
-                            '--action', 'execute',
-                            '--dml', JSON.stringify(newDML)
-                        ]);
+                        const response = await this.engine.executeDml(newDML, this.txId ?? undefined);
 
                         if (response.status != 200) {
-                            interceptor.discard();
+                            interceptor?.discard();
                             returnFormattedError(response.status, response.message);
+                            // Un fallo del engine DEBE propagarse: resolver en
+                            // silencio haría creer al caller que la escritura
+                            // ocurrió (pérdida de datos invisible)
+                            throw new Error(String(response.message));
                         }
-                        await interceptor.commit();
+                        await interceptor?.commit();
                         arrayResult = response.data;
                     }
                     if (after) {
 
-                        const response = await this.engine.run('query_engine', [
-                            '--action', 'execute',
-                            '--dml', JSON.stringify(newDML)
-                        ]);
+                        const response = await this.engine.executeDml(newDML, this.txId ?? undefined);
 
                         if (response.status != 200) {
                             returnFormattedError(response.status, response.message);
+                            throw new Error(String(response.message));
                         }
                         const interceptor = await this.trigger.execute('after' + type, data);
-                        await interceptor.commit();
+                        await interceptor?.commit();
                     }
                 }
             } else {
-                const response = await this.engine.run('query_engine', [
-                    '--action', 'execute',
-                    '--dml', JSON.stringify(localDML)
-                ]);
+                const response = await this.engine.executeDml(localDML, this.txId ?? undefined);
 
                 if (response.status != 200) {
                     returnFormattedError(response.status, response.message);
+                    throw new Error(String(response.message));
                 }
 
                 arrayResult = response.data;
             }
         } else {
-            const response = await this.engine.run('query_engine', [
-                '--action', 'execute',
-                '--dml', JSON.stringify(localDML)
-            ]);
+            const response = await this.engine.executeDml(localDML, this.txId ?? undefined);
 
             if (response.status != 200) {
                 returnFormattedError(response.status, response.message);
+                throw new Error(String(response.message));
             }
 
             arrayResult = response.data;
@@ -990,9 +1462,10 @@ export class Table {
 
         if (computedFieldsNeeded.length > 0) {
             let newDataset: any = ComputedFieldProcessor.computedFields(arrayResult, computedFieldsNeeded);
+            const toRemove = dependeciesArrray.filter(key => !requestedColumns.has(key));
             const result = newDataset.map((obj: any) => {
                 const newObj = { ...obj };
-                dependeciesArrray.forEach(key => delete newObj[key]);
+                toRemove.forEach(key => delete newObj[key]);
                 return newObj;
             });
             return result;
@@ -1000,13 +1473,19 @@ export class Table {
         return arrayResult;
     }
 
-    private clone(): Table {
+    private clone(): Table<T> {
+        // Los builders de grupo (whereGroup) son mutables: el callback encadena
+        // sin usar el valor de retorno, así que clonar perdería las condiciones
+        if (this._mutable) return this;
         const cloned = Object.create(Object.getPrototypeOf(this));
         cloned.engine = this.engine;
+        cloned.instance = this.instance;
         cloned.nextType = this.nextType;
         cloned.computedFields = this.computedFields;
         cloned.trigger = this.trigger;
         cloned.triggers = this.triggers;
+        cloned.txId = this.txId;
+        cloned.relations = [...this.relations];
 
         cloned.dml = {
             ...this.dml,
@@ -1015,6 +1494,7 @@ export class Table {
             where: [...this.dml.where],
             orderBy: [...this.dml.orderBy],
             groupBy: [...this.dml.groupBy],
+            having: [...(this.dml.having ?? [])],
             // Clonar propiedades que faltaban para evitar mutación compartida
             data: this.dml.data ? (Array.isArray(this.dml.data) ? [...this.dml.data] : { ...this.dml.data }) : null,
             aggregation: this.dml.aggregation ? { ...this.dml.aggregation } : null
@@ -1022,6 +1502,77 @@ export class Table {
         return cloned;
     }
 
+}
+
+// ---- Cube relation metadata (cached scan of dbcube/*.table.cube) ----
+
+interface CubeForeign {
+    column_name: string;   // FK column on the owning table
+    table: string;         // referenced table
+    column: string;        // referenced column
+}
+
+let cubeRelationsCache: Record<string, { foreigns: CubeForeign[] }> | null = null;
+
+function loadCubeRelations(): Record<string, { foreigns: CubeForeign[] }> {
+    if (cubeRelationsCache) return cubeRelationsCache;
+    const result: Record<string, { foreigns: CubeForeign[] }> = {};
+
+    const scanDir = (dir: string) => {
+        let entries: fs.Dirent[];
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+        for (const entry of entries) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                if (entry.name !== 'node_modules' && entry.name !== 'triggers' && entry.name !== 'logs') {
+                    scanDir(full);
+                }
+            } else if (entry.name.endsWith('.table.cube')) {
+                try {
+                    const content = fs.readFileSync(full, 'utf8');
+                    const nameMatch = content.match(/@meta\s*\(\s*\{[\s\S]*?name\s*:\s*"([^"]+)"/);
+                    const tableName = nameMatch ? nameMatch[1] : path.basename(entry.name, '.table.cube');
+
+                    const foreigns: CubeForeign[] = [];
+                    const colRegex = /(\w+)\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?foreign\s*:\s*\{([^}]*)\}/g;
+                    let m: RegExpExecArray | null;
+                    while ((m = colRegex.exec(content)) !== null) {
+                        const fkTable = m[2].match(/table\s*:\s*"([^"]+)"/);
+                        const fkColumn = m[2].match(/column\s*:\s*"([^"]+)"/);
+                        if (fkTable) {
+                            foreigns.push({
+                                column_name: m[1],
+                                table: fkTable[1],
+                                column: fkColumn ? fkColumn[1] : 'id',
+                            });
+                        }
+                    }
+                    result[tableName] = { foreigns };
+                } catch { /* unreadable cube — skip */ }
+            }
+        }
+    };
+
+    scanDir(path.join(process.cwd(), 'dbcube'));
+    cubeRelationsCache = result;
+    return result;
+}
+
+function assertValidIdentifier(name: string, kind: string): void {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new Error(`Invalid ${kind} name: '${name}'. Only letters, numbers and underscore are allowed.`);
+    }
+}
+
+function singularize(word: string): string {
+    if (word.endsWith('ies')) return word.slice(0, -3) + 'y';
+    if (word.endsWith('ses')) return word.slice(0, -2);
+    if (word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+    return word;
 }
 
 function returnFormattedError(status: number, message: string) {

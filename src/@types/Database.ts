@@ -54,6 +54,28 @@ export interface DML {
     offset: number | null;
     data: any[] | Record<string, any> | null;
     aggregation: Aggregation | null;
+    having?: (WhereCondition | GroupedWhereCondition)[];
+}
+
+export interface PaginatedResult<T = DatabaseRecord> {
+    items: T[];
+    page: number;
+    perPage: number;
+    total: number;
+    totalPages: number;
+    hasNext: boolean;
+    hasPrev: boolean;
+}
+
+export interface RelationOptions {
+    /** Child/related table name (defaults to the relation name) */
+    table?: string;
+    /** FK column on the related table (hasMany) or on this table (belongsTo) */
+    foreignKey?: string;
+    /** Key on the parent table (defaults to 'id') */
+    localKey?: string;
+    /** 'many' attaches an array (hasMany), 'one' attaches a single record (belongsTo) */
+    type?: 'many' | 'one';
 }
 export interface ConnectionResult {
     code: number;
@@ -68,5 +90,33 @@ export interface DatabasePool {
     queries: number;
 }
 
-export type WhereCallback = (query: Table) => void;
+export type WhereCallback = (query: Table<DatabaseRecord>) => void;
 export type DatabaseRecord = Record<string, any>;
+
+/** Result row returned by write operations (update/delete/truncate/upsert). */
+export interface MutationInfo {
+    affectedRows?: number;
+    affected_rows?: number;
+    lastInsertId?: number | string;
+    [key: string]: unknown;
+}
+
+/** A computed-field definition loaded from dbcube_computes_config. */
+export interface ComputedFieldConfig {
+    column: string;
+    type: string;
+    instruction: string;
+    table_ref?: string;
+    database_ref?: string;
+    [key: string]: unknown;
+}
+
+/** A runtime-trigger definition loaded from dbcube_triggers_config. */
+export interface TriggerConfig {
+    type: string;
+    table_ref: string;
+    database_ref: string;
+    name?: string;
+    description?: string;
+    [key: string]: unknown;
+}
