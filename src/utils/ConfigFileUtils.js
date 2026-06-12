@@ -78,8 +78,9 @@ class ConfigFileUtils {
             }
             return arrayDatabases;
         } catch (error) {
-            console.error('Error al cargar las bases de datos desde ' + configPath, error);
-            return ['test1']; // Valor por defecto
+            // Fallar claro: devolver una DB inventada ocultaría el problema
+            // y haría que los comandos operen contra una base inexistente
+            throw new Error(`No se pudo cargar la configuración desde ${configPath}: ${error.message}`);
         }
     }
 

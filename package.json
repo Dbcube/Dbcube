@@ -1,22 +1,38 @@
 {
   "name": "@dbcube/cli",
-  "version": "5.1.4",
-  "main": "index.js",
+  "version": "5.2.2",
+  "main": "src/index.js",
   "scripts": {
     "dbcube": "node src/index.js"
   },
   "bin": {
     "dbcube": "./src/index.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "description": "",
+  "files": [
+    "src"
+  ],
+  "keywords": [
+    "dbcube",
+    "cli",
+    "database",
+    "migrations",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "orm"
+  ],
+  "author": "Albert Araya",
+  "license": "MIT",
+  "description": "Command-line interface for DBCube: schema management (.cube files), migrations with rollback, seeders, triggers, TypeScript type generation and database introspection.",
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "@dbcube/schema-builder": "^5.1.6",
-    "@inquirer/prompts": "^8.4.2",
+    "@dbcube/schema-builder": "^5.2.2",
+    "@inquirer/prompts": "^8.5.2",
     "alwait": "^1.0.0",
     "chalk": "4.1.2",
+    "dbcube": "^5.2.2",
     "dotenv": "^17.4.2",
     "fs-extra": "^11.3.5",
     "glob": "^13.0.6",

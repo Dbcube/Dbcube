@@ -3,7 +3,7 @@ const alwait = require('alwait');
 const ConfigFileUtils = require('../../../../utils/ConfigFileUtils');
 const { select, input } = require('@inquirer/prompts');
 const ora = require('ora');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const path = require('path');
 
 /**
@@ -18,10 +18,9 @@ async function createNewDatabase() {
 
         // Fase 1: Ejecutar addDatabaseConfig.js
         console.log('🔧 Iniciando configuración de base de datos...');
-        const configCommand = `node "${path.join(__dirname, 'addDatabaseConfig.js')}"`;
 
         try {
-            execSync(configCommand, {
+            execFileSync(process.execPath, [path.join(__dirname, 'addDatabaseConfig.js')], {
                 stdio: 'inherit',
                 cwd: process.cwd()
             });
@@ -37,20 +36,20 @@ async function createNewDatabase() {
 
         try {
             databaseName = fs.readFileSync(tempFile, 'utf8');
-            // Limpiar el archivo temporal
-            fs.unlinkSync(tempFile);
         } catch (error) {
             console.error('❌ Error: No se pudo obtener el nombre de la base de datos configurada');
             process.exit(1);
+        } finally {
+            // Limpiar el archivo temporal pase lo que pase
+            try { fs.unlinkSync(tempFile); } catch { /* ya no existe */ }
         }
 
         console.log('\n🏗️ Iniciando creación física de la base de datos...');
 
-        // Fase 2: Ejecutar createDatabase.js
-        const createCommand = `node "${path.join(__dirname, 'createDatabase.js')}" --name="${databaseName}"`;
-
+        // Fase 2: Ejecutar createDatabase.js. execFileSync con array de
+        // argumentos: el nombre no pasa por el shell (sin inyección de comandos)
         try {
-            execSync(createCommand, {
+            execFileSync(process.execPath, [path.join(__dirname, 'createDatabase.js'), `--name=${databaseName}`], {
                 stdio: 'inherit',
                 cwd: process.cwd()
             });
@@ -75,10 +74,9 @@ async function createNewDatabase() {
 async function useExistingDatabase(databaseName) {
     try {
         // Ejecutar createDatabase.js con el nombre de la base de datos existente
-        const createCommand = `node "${path.join(__dirname, 'createDatabase.js')}" --name="${databaseName}"`;
-
+        // (execFileSync: el nombre no pasa por el shell, sin inyección de comandos)
         try {
-            execSync(createCommand, {
+            execFileSync(process.execPath, [path.join(__dirname, 'createDatabase.js'), `--name=${databaseName}`], {
                 stdio: 'inherit',
                 cwd: process.cwd()
             });

@@ -10,7 +10,14 @@ async function showHelp() {
         
         console.log(`${chalk.cyan.bold('USAGE:')}`);
         console.log(`  ${chalk.white('npx dbcube')} ${chalk.yellow('<command>')} ${chalk.gray('[options]')}\n`);
-        
+
+        console.log(`${chalk.cyan.bold('PROJECT COMMANDS:')}`);
+        console.log(`  ${chalk.yellow('init')}                      ${chalk.white('Scaffold a new DBCube project (config + dbcube/ + example)')}`);
+        console.log(`  ${chalk.yellow('generate')}                  ${chalk.white('Generate TypeScript types from .table.cube files')}`);
+        console.log(`  ${chalk.yellow('validate')}                  ${chalk.white('Validate every .cube file without executing (CI-friendly)')}`);
+        console.log(`  ${chalk.yellow('doctor')}                    ${chalk.white('Diagnose config, binaries, and database connectivity')}`);
+        console.log(`  ${chalk.yellow('dev')}                       ${chalk.white('Watch mode: .cube changes apply automatically')}\n`);
+
         console.log(`${chalk.cyan.bold('DATABASE COMMANDS:')}`);
         console.log(`  ${chalk.yellow('database:create')}           ${chalk.white('Create a new database with interactive setup')}`);
         console.log(`  ${chalk.yellow('run database:create')}       ${chalk.white('Alternative syntax for database creation')}`);
@@ -20,7 +27,13 @@ async function showHelp() {
         console.log(`${chalk.cyan.bold('TABLE COMMANDS:')}`);
         console.log(`  ${chalk.yellow('run table:fresh')}           ${chalk.white('Drop and recreate all tables from .cube files')}`);
         console.log(`  ${chalk.yellow('run table:refresh')}         ${chalk.white('Refresh table structures without dropping data')}`);
-        console.log(`  ${chalk.yellow('run table:alter')}           ${chalk.white('Apply ALTER TABLE changes from .alter.cube files')}\n`);
+        console.log(`  ${chalk.yellow('run table:alter')}           ${chalk.white('Apply PENDING .alter.cube migrations (tracked)')}`);
+        console.log(`  ${chalk.gray('  Options:')} --dry-run ${chalk.gray('(print SQL only)')} · --all ${chalk.gray('(ignore history)')}\n`);
+
+        console.log(`${chalk.cyan.bold('MIGRATION COMMANDS:')}`);
+        console.log(`  ${chalk.yellow('migrate:status')}            ${chalk.white('Show applied and pending migrations')}`);
+        console.log(`  ${chalk.yellow('migrate:rollback')}          ${chalk.white('Revert the last applied migration batch')}`);
+        console.log(`  ${chalk.yellow('run pull [database]')}       ${chalk.white('Generate .table.cube files FROM an existing database')}\n`);
         
         console.log(`${chalk.cyan.bold('TRIGGER COMMANDS:')}`);
         console.log(`  ${chalk.yellow('run trigger:fresh')}         ${chalk.white('Recreate all database triggers from .cube files')}\n`);
@@ -67,12 +80,15 @@ async function showHelp() {
         console.log(`  ${chalk.white('npx dbcube update')}\n`);
         
         console.log(`${chalk.cyan.bold('CONFIGURATION:')}`);
-        console.log(`  ${chalk.white('Create a')} ${chalk.yellow('dbcube.config.js')} ${chalk.white('file in your project root:')}`);
-        console.log(`  ${chalk.gray('module.exports = (config) => {')}`);
-        console.log(`  ${chalk.gray('  config.addDatabase({')}`);
-        console.log(`  ${chalk.gray('    name: "myapp",')}`);
-        console.log(`  ${chalk.gray('    type: "sqlite", // mysql, postgres, sqlite, mongodb')}`);
-        console.log(`  ${chalk.gray('    // ... connection settings')}`);
+        console.log(`  ${chalk.white('Create a')} ${chalk.yellow('dbcube.config.js')} ${chalk.white('file in your project root (or run')} ${chalk.yellow('npx dbcube init')}${chalk.white('):')}`);
+        console.log(`  ${chalk.gray("module.exports = function (config) {")}`);
+        console.log(`  ${chalk.gray('  config.set({')}`);
+        console.log(`  ${chalk.gray('    databases: {')}`);
+        console.log(`  ${chalk.gray('      myapp: {')}`);
+        console.log(`  ${chalk.gray('        type: "sqlite", // mysql, postgres, sqlite, mongodb')}`);
+        console.log(`  ${chalk.gray('        config: { DATABASE: process.env.DBCUBE_MYAPP_DATABASE }')}`);
+        console.log(`  ${chalk.gray('      }')}`);
+        console.log(`  ${chalk.gray('    }')}`);
         console.log(`  ${chalk.gray('  });')}`);
         console.log(`  ${chalk.gray('};')}\n`);
         
