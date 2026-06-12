@@ -3,6 +3,13 @@ name = "query-engine"
 version = "0.1.0"
 edition = "2021"
 
+# Un core, dos artefactos por compilación:
+#   - bin query-engine: CLI one-shot + daemon TCP
+#   - cdylib query_engine.{dll,so,dylib}: motor embebido vía FFI (ver src/ffi.rs)
+[lib]
+name = "query_engine"
+crate-type = ["cdylib", "rlib"]
+
 [[bin]]
 name = "query-engine"
 path = "src/main.rs"
