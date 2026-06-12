@@ -97,11 +97,14 @@ impl Args {
                     if self.port.is_none() {
                         return Err(anyhow::anyhow!("--port is required for database type: {}", self.motor));
                     }
-                    if self.user.is_none() {
-                        return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
-                    }
-                    if self.password.is_none() {
-                        return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+                    // MongoDB permite instancias sin autenticación
+                    if self.motor != "mongodb" {
+                        if self.user.is_none() {
+                            return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
+                        }
+                        if self.password.is_none() {
+                            return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+                        }
                     }
                 } else {
                     if self.database.is_empty() {
@@ -438,49 +441,75 @@ async fn main() -> Result<()> {
 
             let db_manager = DatabaseManager::new();
 
-            // Si el modo es 'refresh', eliminar y recrear la base de datos completa
+            // refresh = NO destructivo (estilo migrate): jamás borra la base ni tablas.
+            // Solo asegura que la base exista para poder crear las tablas faltantes.
             if mode == "refresh" {
-                println!("\n🗑️  Mode is 'refresh' - dropping and recreating entire database...");
-
-                // Paso 1: Eliminar la base de datos completa (archivo SQLite o DROP DATABASE)
-                match db_manager.drop_database(&args).await {
-                    Ok(()) => {
-                        println!("✅ Database dropped successfully");
-                    }
-                    Err(e) => {
-                        let response = ProcessResponse::new(
-                            500,
-                            &format!("[error] Failed to drop database: {}", e),
-                            None
-                        );
-                        response.print();
-                        return Err(anyhow::anyhow!("Failed to drop database: {}", e));
-                    }
-                }
-
-                // Paso 2: Recrear la base de datos
-                match db_manager.create_database_if_not_exists(&args).await {
-                    Ok(()) => {
-                        println!("✅ Database recreated successfully");
-                    }
-                    Err(e) => {
-                        let response = ProcessResponse::new(
-                            500,
-                            &format!("[error] Failed to recreate database: {}", e),
-                            None
-                        );
-                        response.print();
-                        return Err(anyhow::anyhow!("Failed to recreate database: {}", e));
-                    }
+                println!("\n🔄 Mode is 'refresh' - non-destructive: creating missing tables / applying diffs...");
+                if let Err(e) = db_manager.create_database_if_not_exists(&args).await {
+                    let response = ProcessResponse::new(
+                        500,
+                        &format!("[error] Failed to ensure database exists: {}", e),
+                        None
+                    );
+                    response.print();
+                    return Err(anyhow::anyhow!("Failed to ensure database exists: {}", e));
                 }
             }
 
             // Filtrar queries según el modo
             let filtered_regular_queries = if mode == "create" || mode == "refresh" {
-                // Modo create o refresh: excluir DROP TABLE (refresh ya eliminó la base de datos completa)
+                // Modo create o refresh: excluir DROP TABLE y hacer los CREATE idempotentes
                 execute_dml.regular_queries.into_iter()
                     .filter(|query| !query.trim().to_uppercase().starts_with("DROP TABLE"))
+                    .map(|query| {
+                        if mode == "refresh" {
+                            // CREATE TABLE → CREATE TABLE IF NOT EXISTS (tablas existentes quedan intactas)
+                            let trimmed = query.trim_start();
+                            let upper = trimmed.to_uppercase();
+                            if upper.starts_with("CREATE TABLE") && !upper.starts_with("CREATE TABLE IF NOT EXISTS") {
+                                let rest = &trimmed["CREATE TABLE".len()..];
+                                format!("CREATE TABLE IF NOT EXISTS{}", rest)
+                            } else {
+                                query
+                            }
+                        } else {
+                            query
+                        }
+                    })
                     .collect::<Vec<_>>()
+            } else if mode == "fresh" {
+                // Modo fresh = DESTRUCTIVO: dropear cada tabla antes de su CREATE
+                // para garantizar una recreación limpia desde el .cube
+                let mut out: Vec<String> = Vec::new();
+                for query in execute_dml.regular_queries.into_iter() {
+                    let trimmed = query.trim_start();
+                    let upper = trimmed.to_uppercase();
+                    if upper.starts_with("CREATE TABLE") {
+                        let rest = if upper.starts_with("CREATE TABLE IF NOT EXISTS") {
+                            &trimmed["CREATE TABLE IF NOT EXISTS".len()..]
+                        } else {
+                            &trimmed["CREATE TABLE".len()..]
+                        };
+                        let table_name: String = rest
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| !c.is_whitespace() && *c != '(')
+                            .collect::<String>()
+                            .trim_matches(|c| c == '`' || c == '"')
+                            .to_string();
+                        if !table_name.is_empty() {
+                            let drop_stmt = format!("DROP TABLE IF EXISTS {};", table_name);
+                            if !out.iter().any(|q| q == &drop_stmt) {
+                                out.push(drop_stmt);
+                            }
+                        }
+                    }
+                    // Evitar duplicar DROPs que ya vengan generados
+                    if !upper.starts_with("DROP TABLE") || !out.iter().any(|q| q.trim().to_uppercase() == upper) {
+                        out.push(query);
+                    }
+                }
+                out
             } else {
                 execute_dml.regular_queries
             };
@@ -540,7 +569,7 @@ async fn main() -> Result<()> {
                     "regular_queries_count": filtered_regular_queries.len(),
                     "mode": mode,
                     "database_type": args.motor,
-                    "database_dropped_and_recreated": mode == "refresh"
+                    "database_dropped_and_recreated": false
                 }))
             );
             response.print();

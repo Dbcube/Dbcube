@@ -372,10 +372,8 @@ impl QueryGenerator {
                 }
 
                 match database_type {
-                    "sqlite" => {
-                        Ok(format!("-- SQLite requiere recrear la tabla para eliminar columnas\n-- DROP COLUMN {} FROM {}", column_name, operation.target))
-                    }
-                    "mysql" | "postgresql" => Ok(format!(
+                    // SQLite >= 3.35 (2021) soporta DROP COLUMN nativo
+                    "sqlite" | "mysql" | "postgresql" => Ok(format!(
                         "ALTER TABLE {} DROP COLUMN {};",
                         operation.target, column_name
                     )),
@@ -1426,8 +1424,8 @@ impl QueryGenerator {
                 Ok(format!("ALTER TABLE {} ALTER COLUMN {} TYPE {};", table, col_name, type_expr))
             }
             "sqlite" => {
-                Ok(format!(
-                    "-- SQLite no soporta MODIFY COLUMN directamente.\n-- Para cambiar {} de la columna '{}' en '{}' recrea la tabla con el nuevo esquema.",
+                Err(anyhow::anyhow!(
+                    "SQLite no soporta MODIFY COLUMN. Para cambiar {} de la columna '{}' en '{}' actualiza el .table.cube y ejecuta table:refresh (recrea la tabla preservando datos), o usa table:fresh.",
                     change, col_name, table
                 ))
             }
@@ -1454,19 +1452,22 @@ impl QueryGenerator {
                 if is_drop {
                     Ok(format!("ALTER TABLE `{}` ALTER COLUMN `{}` DROP DEFAULT;", table, col_name))
                 } else {
-                    Ok(format!("ALTER TABLE `{}` ALTER COLUMN `{}` SET DEFAULT '{}';", table, col_name, new_val))
+                    // MySQL trata '\' como escape: duplicar backslashes y comillas
+                    let escaped = new_val.replace('\\', "\\\\").replace('\'', "''");
+                    Ok(format!("ALTER TABLE `{}` ALTER COLUMN `{}` SET DEFAULT '{}';", table, col_name, escaped))
                 }
             }
             "postgresql" => {
                 if is_drop {
                     Ok(format!("ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT;", table, col_name))
                 } else {
-                    Ok(format!("ALTER TABLE {} ALTER COLUMN {} SET DEFAULT '{}';", table, col_name, new_val))
+                    let escaped = new_val.replace('\'', "''");
+                    Ok(format!("ALTER TABLE {} ALTER COLUMN {} SET DEFAULT '{}';", table, col_name, escaped))
                 }
             }
             "sqlite" => {
-                Ok(format!(
-                    "-- SQLite no soporta ALTER COLUMN SET DEFAULT directamente.\n-- Para cambiar el default de '{}' en '{}' recrea la tabla con el nuevo esquema.",
+                Err(anyhow::anyhow!(
+                    "SQLite no soporta ALTER COLUMN SET DEFAULT. Para cambiar el default de '{}' en '{}' usa @deleteColumn + @addColumn en un .alter.cube, o recrea la tabla con table:fresh.",
                     col_name, table
                 ))
             }
@@ -1510,7 +1511,10 @@ impl QueryGenerator {
                     "sqlite" => format!("CREATE INDEX IF NOT EXISTS idx_{}_{} ON {}({});", table, col_name, table, col_name),
                     _ => format!("-- ADD INDEX para '{}' en '{}'", col_name, table),
                 },
-                other => format!("-- La opción '{}' requiere MODIFY/ALTER COLUMN con el tipo completo de la columna '{}'", other, col_name),
+                other => return Err(anyhow::anyhow!(
+                    "La opción '{}' no se puede agregar con @changeOptions: requiere MODIFY/ALTER COLUMN con el tipo completo de la columna '{}'. Usa @changeType en el .alter.cube.",
+                    other, col_name
+                )),
             };
             queries.push(query);
         }
@@ -1529,7 +1533,10 @@ impl QueryGenerator {
                     "postgresql" | "sqlite" => format!("DROP INDEX IF EXISTS idx_{}_{};", table, col_name),
                     _ => format!("-- DROP INDEX para '{}' en '{}'", col_name, table),
                 },
-                other => format!("-- Eliminar la opción '{}' de '{}' requiere MODIFY/ALTER COLUMN con el tipo completo", other, col_name),
+                other => return Err(anyhow::anyhow!(
+                    "La opción '{}' no se puede eliminar con @changeOptions: requiere MODIFY/ALTER COLUMN con el tipo completo de la columna '{}'. Usa @changeType en el .alter.cube.",
+                    other, col_name
+                )),
             };
             queries.push(query);
         }
@@ -1552,23 +1559,25 @@ impl QueryGenerator {
             .unwrap_or_default();
         let table = &operation.target;
 
-        let enum_values_sql = values.iter()
-            .map(|v| format!("'{}'", v))
-            .collect::<Vec<_>>()
-            .join(", ");
-
         match database_type {
-            "mysql" => Ok(format!(
-                "ALTER TABLE `{}` MODIFY COLUMN `{}` ENUM({});",
-                table, col_name, enum_values_sql
+            "mysql" => {
+                // MySQL trata '\' como escape: duplicar backslashes y comillas
+                let enum_values_sql = values.iter()
+                    .map(|v| format!("'{}'", v.replace('\\', "\\\\").replace('\'', "''")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Ok(format!(
+                    "ALTER TABLE `{}` MODIFY COLUMN `{}` ENUM({});",
+                    table, col_name, enum_values_sql
+                ))
+            },
+            "postgresql" => Err(anyhow::anyhow!(
+                "@changeEnumValues no está soportado en PostgreSQL: cambiar un ENUM requiere recrear el tipo (ALTER TYPE). Para la columna '{}' en '{}' hazlo manualmente con ALTER TYPE <tipo_enum> ADD VALUE, o recrea la tabla con table:fresh.",
+                col_name, table
             )),
-            "postgresql" => Ok(format!(
-                "-- PostgreSQL: Para cambiar valores de ENUM, actualiza el tipo personalizado:\n-- ALTER TYPE <nombre_del_tipo_enum> ADD VALUE 'nuevo_valor';\n-- Para reemplazar completamente: recrea el tipo y altera la columna.\n-- Valores deseados: {}\nALTER TABLE {} ALTER COLUMN {} TYPE TEXT;\n-- Después vuelve a aplicar el ENUM con el nuevo tipo si es necesario.",
-                enum_values_sql, table, col_name
-            )),
-            "sqlite" => Ok(format!(
-                "-- SQLite no soporta ENUM de forma nativa.\n-- Para la columna '{}' en '{}', usa CHECK constraint:\n-- Recrear la tabla con: {} TEXT CHECK({} IN ({})) NOT NULL",
-                col_name, table, col_name, col_name, enum_values_sql
+            "sqlite" => Err(anyhow::anyhow!(
+                "@changeEnumValues no está soportado en SQLite (no tiene ENUM nativo). Para la columna '{}' en '{}' recrea la tabla con table:fresh, que regenera el CHECK constraint con los valores nuevos.",
+                col_name, table
             )),
             "mongodb" => Ok(format!(
                 "-- MongoDB no tiene tipos ENUM. Valida los valores en tu aplicación o usa validación de esquema:\n-- db.runCommand({{collMod: '{}', validator: {{$jsonSchema: {{properties: {{'{}': {{enum: [{}]}}}}}}}}}})",

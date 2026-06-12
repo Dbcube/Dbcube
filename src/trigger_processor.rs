@@ -211,16 +211,15 @@ impl TriggerProcessor {
         }))
     }
 
-    /// Genera consultas para el modo 'fresh' (eliminar y recrear)
+    /// Genera consultas para el modo 'fresh' (eliminar y recrear).
+    /// La config de triggers SIEMPRE vive en config.db (SQLite local): los
+    /// triggers DBCube se ejecutan en JS en el write-path del query-builder,
+    /// por lo que funcionan igual para MySQL, PostgreSQL, SQLite y MongoDB.
     fn generate_fresh_queries(
         &self,
         parsed_trigger: &ParsedTrigger,
         db_type: &str,
     ) -> Result<String> {
-        if db_type == "mongodb" {
-            return self.generate_mongodb_queries(parsed_trigger, "fresh");
-        }
-
         let mut queries = String::new();
 
         // 1. Crear la tabla triggers si no existe
@@ -325,6 +324,8 @@ impl TriggerProcessor {
         table: &str,
         db_type: &str,
     ) -> Result<String> {
+        let table = self.escape_sql_string(table);
+        let database = self.escape_sql_string(database);
         let query = match db_type {
             "mysql" => format!(
                 "DELETE FROM `dbcube_triggers_config` WHERE `table_ref` = '{}' AND `database_ref` = '{}';\n",
@@ -355,6 +356,8 @@ impl TriggerProcessor {
         let escaped_name = self.escape_sql_string(&trigger.name);
         let escaped_description = self.escape_sql_string(&trigger.description);
         let escaped_type = self.escape_sql_string(&trigger.trigger_type);
+        let database = self.escape_sql_string(database);
+        let table = self.escape_sql_string(table);
 
         let query = match db_type {
             "mysql" => format!(
@@ -427,9 +430,6 @@ impl TriggerProcessor {
     ) -> Result<String> {
         let mut content = String::new();
 
-        // Importar Dbcube
-        content.push_str("const { Dbcube } = require('@dbcube/orm');\n");
-
         // Generar imports/requires
         if !uses.is_empty() {
             for use_stmt in uses {
@@ -453,10 +453,12 @@ impl TriggerProcessor {
         }
         content.push_str("\n");
 
-        // Generar la función principal async
+        // Generar la función principal async. `gdb` da acceso al ORM global
+        // (otras bases) si el paquete `dbcube` está instalado; con solo el
+        // query-builder queda en null y el trigger sigue funcionando con `db`.
         content.push_str("async function GeneralTriggerExecuteFunction({db, oldData, newData}){\n");
-        content.push_str("    const orm = new Dbcube();\n");
-        content.push_str("    await orm.init();\n");
+        content.push_str("    let gdb = null;\n");
+        content.push_str("    try { gdb = require('dbcube').dbcube; } catch (e) { /* optional */ }\n");
         content.push_str("    \n");
 
         // Extraer el cuerpo de la función
@@ -470,7 +472,7 @@ impl TriggerProcessor {
         content.push_str(&format!("    {}", function_body));
         content.push_str("}\n");
         content.push_str(&format!(
-            "    await {}({{db, oldData, newData, gdb: orm}});\n",
+            "    await {}({{db, oldData, newData, gdb}});\n",
             trigger.trigger_type
         ));
         content.push_str("}\n\n");
@@ -520,32 +522,12 @@ impl TriggerProcessor {
             .replace('\t', "\\t")
     }
 
-    /// Genera consultas para MongoDB
-    fn generate_mongodb_queries(
-        &self,
-        _parsed_trigger: &ParsedTrigger,
-        _mode: &str,
-    ) -> Result<String> {
-        // Implementación básica para MongoDB
-        let result = serde_json::json!({
-            "operation": "insertMany",
-            "collection": "triggers",
-            "documents": []
-        });
-
-        Ok(serde_json::to_string_pretty(&result)?)
-    }
-
     fn generate_fresh_queries_with_output(
         &self,
         parsed_trigger: &ParsedTrigger,
         db_type: &str,
         output_dir: &str,
     ) -> Result<String> {
-        if db_type == "mongodb" {
-            return self.generate_mongodb_queries(parsed_trigger, "fresh");
-        }
-
         let mut queries = String::new();
         queries.push_str(&self.generate_create_triggers_table_query(db_type)?);
         queries.push_str(&self.generate_delete_triggers_query(

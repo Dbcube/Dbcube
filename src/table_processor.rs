@@ -1005,6 +1005,7 @@ impl ColumnProcessor {
                         "id": {"type": "INTEGER", "primary": true, "auto_increment": true, "nullable": false},
                         "table_ref": {"type": "TEXT", "nullable": false},
                         "column": {"type": "TEXT", "nullable": false},
+                        "database_ref": {"type": "TEXT", "nullable": false},
                         "type": {"type": "TEXT", "nullable": false},
                         "instruction": {"type": "TEXT", "nullable": false}
                     },

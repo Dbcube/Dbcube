@@ -271,21 +271,18 @@ impl SeederProcessor {
                     final_values.insert(0, Uuid::new_v4().to_string());
                 }
 
-                // Para MongoDB, crear un documento JSON
-                let mut document_fields = Vec::new();
+                // Comando estructurado que el ejecutor corre con el driver
+                // (la sintaxis shell `db.X.insertOne(...)` no es ejecutable)
+                let mut doc = serde_json::Map::new();
                 for (field, value) in final_fields.iter().zip(final_values.iter()) {
-                    document_fields.push(format!(
-                        "\"{}\": \"{}\"",
-                        field,
-                        value.replace("\"", "\\\"")
-                    ));
+                    doc.insert(field.clone(), serde_json::Value::String(value.clone()));
                 }
-
-                Ok(format!(
-                    "db.{}.insertOne({{{}}});",
-                    table,
-                    document_fields.join(", ")
-                ))
+                let op = serde_json::json!({
+                    "dbcube_op": "insertMany",
+                    "collection": table,
+                    "documents": [doc]
+                });
+                Ok(op.to_string())
             }
             _ => Err(anyhow::anyhow!(
                 "Unsupported database type: {}",
@@ -295,9 +292,17 @@ impl SeederProcessor {
     }
 
     fn format_value_for_sql(&self, value: &str) -> String {
-        // Escapar comillas simples y envolver en comillas
-        format!("'{}'", value.replace("'", "''"))
+        // Escapar comillas simples y envolver en comillas.
+        // MySQL trata '\' como carácter de escape por defecto, así que también
+        // hay que duplicarlo: sin esto, un valor como `\'` rompe el quoting.
+        let escaped = if self.database_type == "mysql" {
+            value.replace('\\', "\\\\").replace('\'', "''")
+        } else {
+            value.replace('\'', "''")
+        };
+        format!("'{}'", escaped)
     }
+
 
     // Método para ejecutar múltiples archivos .cube
     pub fn execute_multiple_seeders(&self, cube_files: &[&str]) -> Result<Vec<String>> {
@@ -385,7 +390,8 @@ impl SeederProcessor {
                     final_fields.insert(0, "uuid".to_string());
                 }
 
-                // Para MongoDB, crear inserciones múltiples
+                // Para MongoDB, crear inserciones múltiples como comandos
+                // estructurados que el ejecutor corre con el driver
                 for chunk in cube_data.dataset.chunks(batch_size) {
                     let mut documents = Vec::new();
 
@@ -404,23 +410,19 @@ impl SeederProcessor {
                             final_values.insert(0, Uuid::new_v4().to_string());
                         }
 
-                        let mut document_fields = Vec::new();
+                        let mut doc = serde_json::Map::new();
                         for (field, value) in final_fields.iter().zip(final_values.iter()) {
-                            document_fields.push(format!(
-                                "\"{}\": \"{}\"",
-                                field,
-                                value.replace("\"", "\\\"")
-                            ));
+                            doc.insert(field.clone(), serde_json::Value::String(value.clone()));
                         }
-
-                        documents.push(format!("{{{}}}", document_fields.join(", ")));
+                        documents.push(serde_json::Value::Object(doc));
                     }
 
-                    queries.push(format!(
-                        "db.{}.insertMany([{}]);",
-                        cube_data.table,
-                        documents.join(", ")
-                    ));
+                    let op = serde_json::json!({
+                        "dbcube_op": "insertMany",
+                        "collection": cube_data.table,
+                        "documents": documents
+                    });
+                    queries.push(op.to_string());
                 }
             }
             _ => {

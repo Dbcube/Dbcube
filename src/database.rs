@@ -18,6 +18,32 @@ pub enum DatabasePool {
     MongoDB(Database),
 }
 
+/// URI de MongoDB con credenciales opcionales (instancias locales sin auth)
+/// y directConnection=true (replica sets de un nodo detrás de port-mapping).
+fn build_mongodb_uri(args: &Args) -> Result<String> {
+    fn pct(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
+                | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+                _ => out.push_str(&format!("%{:02X}", b)),
+            }
+        }
+        out
+    }
+    let host = args.host.as_deref()
+        .ok_or_else(|| anyhow::anyhow!("Missing --host for MongoDB connection"))?;
+    let port = args.port
+        .ok_or_else(|| anyhow::anyhow!("Missing --port for MongoDB connection"))?;
+    let credentials = match (args.user.as_deref(), args.password.as_deref()) {
+        (Some(u), Some(p)) if !u.is_empty() => format!("{}:{}@", pct(u), pct(p)),
+        (Some(u), None) if !u.is_empty() => format!("{}@", pct(u)),
+        _ => String::new(),
+    };
+    Ok(format!("mongodb://{}{}:{}/?directConnection=true", credentials, host, port))
+}
+
 impl DatabasePool {
     pub async fn connect_without_database(args: &Args) -> Result<Self> {
         match args.motor.as_str() {
@@ -50,13 +76,7 @@ impl DatabasePool {
                 Ok(DatabasePool::Sqlite(pool))
             }
             "mongodb" => {
-                let database_url = format!(
-                    "mongodb://{}:{}@{}:{}/",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap()
-                );
+                let database_url = build_mongodb_uri(args)?;
                 let client = Client::with_uri_str(&database_url).await?;
                 let db = client.database(&args.database);
                 Ok(DatabasePool::MongoDB(db))
@@ -106,13 +126,7 @@ impl DatabasePool {
                 Ok(DatabasePool::Sqlite(pool))
             }
             "mongodb" => {
-                let database_url = format!(
-                    "mongodb://{}:{}@{}:{}/",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap()
-                );
+                let database_url = build_mongodb_uri(args)?;
                 let client = Client::with_uri_str(&database_url).await?;
                 let db = client.database(&args.database);
                 Ok(DatabasePool::MongoDB(db))
@@ -214,6 +228,12 @@ impl DatabaseManager {
         println!("Creating dbcube_schemas_config table...");
             sqlx::query(create_schemas_table).execute(&config_pool).await
                 .map_err(|e| anyhow::anyhow!("Failed to create dbcube_schemas_config table: {}", e))?;
+
+        // Self-healing: config.db antiguos crearon dbcube_computes_config sin database_ref.
+        // ALTER falla silenciosamente si la columna ya existe (comportamiento deseado).
+        let _ = sqlx::query("ALTER TABLE dbcube_computes_config ADD COLUMN database_ref TEXT NOT NULL DEFAULT ''")
+            .execute(&config_pool).await;
+
         Ok(())
     }
 
@@ -562,9 +582,38 @@ impl DatabaseManager {
                 }))
             }
             DatabasePool::MongoDB(db) => {
+                // Comandos estructurados de DBCube (seeders): JSON con dbcube_op
+                let trimmed = query.trim();
+                if trimmed.starts_with('{') {
+                    if let Ok(op) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                        if op.get("dbcube_op").and_then(|v| v.as_str()) == Some("insertMany") {
+                            let collection_name = op.get("collection").and_then(|v| v.as_str())
+                                .ok_or_else(|| anyhow::anyhow!("dbcube_op insertMany: missing 'collection'"))?;
+                            let documents = op.get("documents").and_then(|v| v.as_array())
+                                .ok_or_else(|| anyhow::anyhow!("dbcube_op insertMany: missing 'documents'"))?;
+
+                            let mut docs = Vec::with_capacity(documents.len());
+                            for d in documents {
+                                docs.push(mongodb::bson::to_document(d)
+                                    .map_err(|e| anyhow::anyhow!("Invalid seeder document: {}", e))?);
+                            }
+                            let count = docs.len();
+                            let collection = db.collection::<mongodb::bson::Document>(collection_name);
+                            collection.insert_many(docs).await?;
+
+                            return Ok(serde_json::json!({
+                                "rows_affected": count,
+                                "motor": "mongodb",
+                                "operation": "insert_many",
+                                "collection": collection_name
+                            }));
+                        }
+                    }
+                }
+
                 // Para MongoDB, intentar parsear operaciones SQL básicas
                 let query_upper = query.trim().to_uppercase();
-                
+
                 if query_upper.starts_with("CREATE TABLE") {
                     // Para CREATE TABLE, crear una colección
                     let table_name = extract_table_name_from_create(query);
