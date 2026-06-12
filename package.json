@@ -1,7 +1,7 @@
 {
   "name": "dbcube",
-  "version": "5.1.4",
-  "description": "",
+  "version": "5.2.2",
+  "description": "DBCube ORM: the fastest way to work with MySQL, PostgreSQL, SQLite and MongoDB in Node.js — daemon-powered query engine (sub-millisecond queries), fluent query builder, transactions, eager loading and .cube schema files.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -54,20 +54,23 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/core": "^5.1.13",
-    "@dbcube/query-builder": "^5.1.5"
+    "@dbcube/core": "^5.2.2",
+    "@dbcube/query-builder": "^5.2.2"
   },
+  "files": [
+    "dist/**/*"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Dbcube/query-builder"
   },
   "devDependencies": {
-    "@types/node": "^25.6.2",
+    "@types/node": "^25.9.3",
     "alwait": "^1.0.0",
     "chalk": "^5.6.2",
     "dotenv": "^17.4.2",
     "dts-bundle-generator": "^9.5.1",
-    "rollup": "^4.60.3",
+    "rollup": "^4.61.1",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3"
   }

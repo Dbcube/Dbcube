@@ -31,8 +31,8 @@ import { createRequire } from 'module';
 export class Dbcube {
     private static instance: Dbcube;
     private configPath!: string;
-    private config: any;
-    private databases!: Record<string, any>;
+    private config!: Config;
+    private databases!: Record<string, Database>;
 
     /**
      * Creates a new Dbcube instance (Singleton pattern)
@@ -152,8 +152,21 @@ export class Dbcube {
      * await db.table('users').where('id', 1).delete();
      * ```
      */
-    database(databaseName: string) {
-        return this.databases[databaseName];
+    database(databaseName: string): Database {
+        // Lazy init: cubre el caso en que la config aún no se había cargado
+        // cuando se importó el módulo (p. ej. bundlers que reordenan side effects)
+        if (!this.databases[databaseName] && Object.keys(this.databases).length === 0) {
+            this.init();
+        }
+        const db = this.databases[databaseName];
+        if (!db) {
+            const known = Object.keys(this.databases);
+            throw new Error(
+                `Database '${databaseName}' is not defined in dbcube.config.js.` +
+                (known.length ? ` Available: ${known.join(', ')}` : ' No databases were loaded — check that dbcube.config.js exists and calls config.set().')
+            );
+        }
+        return db;
     }
 }
 
