@@ -1540,7 +1540,11 @@ fn build_limit_clause(limit: Option<u32>, offset: Option<u32>, motor: &str) -> S
 }
 
 // Configuración de optimizaciones para máximo rendimiento
-const BATCH_SIZE: usize = 100; // Optimal batch size
+// Medido contra Postgres real: statements multi-VALUES grandes ganan por
+// mucho a muchos statements chicos (menos round-trips y menos overhead de
+// parseo por statement). 500 filas/statement × 4 en paralelo cubre 2000
+// filas por ola sin acercarse a límites de tamaño de query.
+const BATCH_SIZE: usize = 500;
 const MAX_PARALLEL_BATCHES: usize = 4; // Parallel execution limit
 const ENABLE_PREPARED_CACHE: bool = true; // Prepared statements cache
 const ENABLE_QUERY_BATCHING: bool = true; // Advanced query batching

@@ -14,7 +14,15 @@ crate-type = ["cdylib", "rlib"]
 name = "query-engine"
 path = "src/main.rs"
 
+[features]
+default = []
+# Addon Node.js (napi): activa la segunda ventanilla de la cdylib.
+# Off por defecto para que el binario/daemon no dependa de headers de Node.
+node = ["dep:napi", "dep:napi-derive"]
+
 [dependencies]
+napi = { version = "2", default-features = false, features = ["napi8", "async", "serde-json"], optional = true }
+napi-derive = { version = "2", optional = true }
 anyhow = "1.0"
 clap = { version = "4.0", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -37,3 +45,6 @@ lazy_static = "1.4"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.27", features = ["process", "signal"] }
+
+[build-dependencies]
+napi-build = "2"

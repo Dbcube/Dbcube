@@ -29,6 +29,71 @@ lazy_static::lazy_static! {
 
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
+// ── registro compartido con el addon napi (src/node.rs) ─────────────────
+// Mismos handles para ambas ventanillas: una conexión abierta por C-ABI es
+// usable desde napi y viceversa.
+
+pub(crate) fn register_pool(pools: engine::SmartDatabasePools) -> Result<u64, String> {
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
+    POOLS.lock().map_err(|_| "pool registry poisoned".to_string())?.insert(handle, pools);
+    Ok(handle)
+}
+
+pub(crate) fn lookup_pool(handle: u64) -> Option<engine::SmartDatabasePools> {
+    POOLS.lock().ok()?.get(&handle).cloned()
+}
+
+pub(crate) fn unregister_pool(handle: u64) {
+    if let Ok(mut map) = POOLS.lock() {
+        map.remove(&handle);
+    }
+}
+
+/// Construye Args de conexión desde el JSON de config (compartido por FFI y napi).
+pub(crate) fn args_from_config(cfg: &serde_json::Value) -> Result<engine::Args, String> {
+    let mut argv: Vec<String> = vec![
+        "query-engine".into(),
+        "--action".into(), "connect".into(),
+        "--id".into(), format!("embedded-{}", std::process::id()),
+        "--database-ref".into(), cfg["databaseRef"].as_str().unwrap_or("embedded").to_string(),
+        "--motor".into(), cfg["motor"].as_str().unwrap_or("").to_string(),
+        "--database".into(), cfg["database"].as_str().unwrap_or("").to_string(),
+    ];
+    if let Some(host) = cfg["host"].as_str() {
+        argv.push("--host".into());
+        argv.push(host.to_string());
+    }
+    if let Some(port) = cfg["port"].as_u64() {
+        argv.push("--port".into());
+        argv.push(port.to_string());
+    }
+    if let Some(user) = cfg["user"].as_str() {
+        if !user.is_empty() {
+            argv.push("--user".into());
+            argv.push(user.to_string());
+        }
+    }
+    if let Some(pw) = cfg["password"].as_str() {
+        if !pw.is_empty() {
+            argv.push("--password".into());
+            argv.push(pw.to_string());
+        }
+    }
+    for (json_key, flag) in [
+        ("maxConnections", "--max-connections"),
+        ("minConnections", "--min-connections"),
+        ("acquireTimeoutMs", "--acquire-timeout-ms"),
+        ("idleTimeoutMs", "--idle-timeout-ms"),
+    ] {
+        if let Some(v) = cfg[json_key].as_u64() {
+            argv.push(flag.into());
+            argv.push(v.to_string());
+        }
+    }
+    <engine::Args as clap::Parser>::try_parse_from(&argv)
+        .map_err(|e| format!("invalid connect config: {}", e))
+}
+
 // ── helpers ──────────────────────────────────────────────────────────────
 
 fn to_cstring(value: serde_json::Value) -> *mut c_char {
@@ -55,7 +120,7 @@ unsafe fn read_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 }
 
 fn get_pool(handle: u64) -> Option<engine::SmartDatabasePools> {
-    POOLS.lock().ok()?.get(&handle).cloned()
+    lookup_pool(handle)
 }
 
 /// Envuelve el cuerpo en catch_unwind: un panic cruzando FFI es UB y
@@ -82,62 +147,16 @@ pub extern "C" fn dbc_connect(config_json: *const c_char) -> *mut c_char {
             Err(e) => return err_response(&format!("invalid config JSON: {}", e)),
         };
 
-        // Construir Args vía clap (reusa defaults y validación del CLI)
-        let mut argv: Vec<String> = vec![
-            "query-engine".into(),
-            "--action".into(), "connect".into(),
-            "--id".into(), format!("embedded-{}", std::process::id()),
-            "--database-ref".into(), cfg["databaseRef"].as_str().unwrap_or("embedded").to_string(),
-            "--motor".into(), cfg["motor"].as_str().unwrap_or("").to_string(),
-            "--database".into(), cfg["database"].as_str().unwrap_or("").to_string(),
-        ];
-        if let Some(host) = cfg["host"].as_str() {
-            argv.push("--host".into());
-            argv.push(host.to_string());
-        }
-        if let Some(port) = cfg["port"].as_u64() {
-            argv.push("--port".into());
-            argv.push(port.to_string());
-        }
-        if let Some(user) = cfg["user"].as_str() {
-            if !user.is_empty() {
-                argv.push("--user".into());
-                argv.push(user.to_string());
-            }
-        }
-        if let Some(pw) = cfg["password"].as_str() {
-            if !pw.is_empty() {
-                argv.push("--password".into());
-                argv.push(pw.to_string());
-            }
-        }
-        for (json_key, flag) in [
-            ("maxConnections", "--max-connections"),
-            ("minConnections", "--min-connections"),
-            ("acquireTimeoutMs", "--acquire-timeout-ms"),
-            ("idleTimeoutMs", "--idle-timeout-ms"),
-        ] {
-            if let Some(v) = cfg[json_key].as_u64() {
-                argv.push(flag.into());
-                argv.push(v.to_string());
-            }
-        }
-
-        let args = match <engine::Args as clap::Parser>::try_parse_from(&argv) {
+        let args = match args_from_config(&cfg) {
             Ok(a) => a,
-            Err(e) => return err_response(&format!("invalid connect config: {}", e)),
+            Err(e) => return err_response(&e),
         };
 
         match RUNTIME.block_on(engine::SmartDatabasePools::connect(&args)) {
-            Ok(pools) => {
-                let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
-                if let Ok(mut map) = POOLS.lock() {
-                    map.insert(handle, pools);
-                } else {
-                    return err_response("pool registry poisoned");
-                }
-                ok_response(serde_json::json!({ "handle": handle }))
-            }
+            Ok(pools) => match register_pool(pools) {
+                Ok(handle) => ok_response(serde_json::json!({ "handle": handle })),
+                Err(e) => err_response(&e),
+            },
             Err(e) => err_response(&e.to_string()),
         }
     }))
@@ -257,9 +276,7 @@ pub extern "C" fn dbc_rollback(_handle: u64, tx_id: *const c_char) -> *mut c_cha
 #[no_mangle]
 pub extern "C" fn dbc_disconnect(handle: u64) -> *mut c_char {
     guarded(AssertUnwindSafe(|| {
-        if let Ok(mut map) = POOLS.lock() {
-            map.remove(&handle);
-        }
+        unregister_pool(handle);
         ok_response(serde_json::Value::Null)
     }))
 }
