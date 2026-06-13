@@ -80,6 +80,17 @@ pub async fn raw(handle: i64, query: String, params: Option<Vec<serde_json::Valu
     result.map(data_value).map_err(napi_err)
 }
 
+/// Transacción atómica en un solo cruce: ejecuta todas las operaciones DML
+/// dentro de una transacción (begin/commit internos). Devuelve el array de
+/// resultados por operación. Cualquier error → rollback total.
+#[napi]
+pub async fn execute_batch(handle: i64, ops: Vec<serde_json::Value>) -> napi::Result<serde_json::Value> {
+    let pools = ffi::lookup_pool(handle as u64)
+        .ok_or_else(|| napi_err("invalid connection handle"))?;
+    let results = engine::execute_batch_tx(&pools, ops).await.map_err(napi_err)?;
+    Ok(serde_json::json!(results))
+}
+
 /// Inicia una transacción y devuelve su id.
 #[napi]
 pub async fn begin(handle: i64) -> napi::Result<String> {

@@ -229,6 +229,30 @@ pub extern "C" fn dbc_raw(handle: u64, query: *const c_char, params_json: *const
     }))
 }
 
+/// Transacción atómica en una sola llamada: ops_json es un array JSON de
+/// planes DML; begin/commit ocurren dentro. Devuelve {"data":[resultados]}.
+#[no_mangle]
+pub extern "C" fn dbc_execute_batch(handle: u64, ops_json: *const c_char) -> *mut c_char {
+    guarded(AssertUnwindSafe(|| {
+        let ops_str = match unsafe { read_str(ops_json) } {
+            Some(s) => s,
+            None => return err_response("ops_json is null or not valid UTF-8"),
+        };
+        let ops: Vec<serde_json::Value> = match serde_json::from_str(ops_str) {
+            Ok(v) => v,
+            Err(e) => return err_response(&format!("invalid ops JSON: {}", e)),
+        };
+        let pools = match get_pool(handle) {
+            Some(p) => p,
+            None => return err_response("invalid connection handle"),
+        };
+        match RUNTIME.block_on(engine::execute_batch_tx(&pools, ops)) {
+            Ok(results) => ok_response(serde_json::json!(results)),
+            Err(e) => err_response(&e.to_string()),
+        }
+    }))
+}
+
 /// Inicia una transacción. Devuelve {"data":{"tx_id":"..."}}.
 #[no_mangle]
 pub extern "C" fn dbc_begin(handle: u64) -> *mut c_char {

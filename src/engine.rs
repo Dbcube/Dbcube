@@ -3237,261 +3237,174 @@ async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<Quer
 }
 
 // Función para convertir valores de SQLite
+// ── Decode tipado ────────────────────────────────────────────────────────
+// El tipo de la columna se consulta UNA vez (type_info) y se despacha con un
+// match — sin las cadenas de try_get por ensayo y error, donde cada intento
+// fallido construía y descartaba un error de sqlx (asignación de memoria por
+// CELDA). En una lista de 20 filas × 7 columnas eran ~400 errores basura.
+
+macro_rules! cell {
+    ($row:expr, $idx:expr, $t:ty, $conv:expr) => {
+        match $row.try_get::<Option<$t>, _>($idx) {
+            Ok(Some(v)) => $conv(v),
+            Ok(None) => serde_json::Value::Null,
+            Err(_) => serde_json::Value::Null,
+        }
+    };
+}
+
+fn num_f64(v: f64) -> serde_json::Value {
+    serde_json::Number::from_f64(v)
+        .map(serde_json::Value::Number)
+        .unwrap_or(serde_json::Value::Null)
+}
+
+fn num_decimal(v: sqlx::types::BigDecimal) -> serde_json::Value {
+    let s = v.to_string();
+    s.parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map(serde_json::Value::Number)
+        .unwrap_or(serde_json::Value::String(s))
+}
+
 fn convert_sqlite_value(row: &sqlx::sqlite::SqliteRow, index: usize) -> serde_json::Value {
-    use sqlx::Row;
-    
-    // Primero intentar obtener el valor como diferentes tipos
-    if let Ok(value) = row.try_get::<Option<i64>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
+    use sqlx::{Row, Column, TypeInfo};
+
+    // SQLite es dinámico: el nombre refleja el tipo declarado de la columna,
+    // pero la celda puede contener otro tipo. Despachamos por el declarado y
+    // caemos al chain corto solo si no coincide.
+    let type_name = row.columns()[index].type_info().name();
+    match type_name {
+        "INTEGER" | "INT" | "BIGINT" => {
+            if let Ok(Some(v)) = row.try_get::<Option<i64>, _>(index) {
+                return serde_json::Value::Number(v.into());
+            }
+        }
+        "REAL" | "FLOAT" | "DOUBLE" | "NUMERIC" => {
+            if let Ok(Some(v)) = row.try_get::<Option<f64>, _>(index) {
+                return num_f64(v);
+            }
+        }
+        "TEXT" | "VARCHAR" | "DATE" | "DATETIME" => {
+            if let Ok(Some(v)) = row.try_get::<Option<String>, _>(index) {
+                return serde_json::Value::String(v);
+            }
+        }
+        "BOOLEAN" | "BOOL" => {
+            if let Ok(Some(v)) = row.try_get::<Option<bool>, _>(index) {
+                return serde_json::Value::Bool(v);
+            }
+        }
+        _ => {}
     }
-    
-    if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Number::from_f64(v)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            None => serde_json::Value::Null,
-        };
+
+    // Fallback dinámico (celda NULL o de tipo distinto al declarado)
+    if let Ok(Some(v)) = row.try_get::<Option<i64>, _>(index) {
+        return serde_json::Value::Number(v.into());
     }
-    
-    if let Ok(value) = row.try_get::<Option<String>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v),
-            None => serde_json::Value::Null,
-        };
+    if let Ok(Some(v)) = row.try_get::<Option<f64>, _>(index) {
+        return num_f64(v);
     }
-    
-    if let Ok(value) = row.try_get::<Option<bool>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Bool(v),
-            None => serde_json::Value::Null,
-        };
+    if let Ok(Some(v)) = row.try_get::<Option<String>, _>(index) {
+        return serde_json::Value::String(v);
     }
-    
-    // Si no se puede convertir a ningún tipo conocido, devolver null
     serde_json::Value::Null
 }
 
-// Función para convertir valores de MySQL
+// Función para convertir valores de MySQL (despacho tipado)
 fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json::Value {
-    use sqlx::Row;
+    use sqlx::{Row, Column, TypeInfo};
     use chrono::{NaiveDateTime, NaiveDate, DateTime, Utc};
 
-    // Try DATE type first (solo fecha sin hora)
-    if let Ok(value) = row.try_get::<Option<NaiveDate>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d").to_string()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    // Try DateTime types (TIMESTAMP, DATETIME)
-    if let Ok(value) = row.try_get::<Option<NaiveDateTime>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<DateTime<Utc>>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.to_rfc3339()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<i64>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<i32>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<i16>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Number::from_f64(v)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<f32>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Number::from_f64(v as f64)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<String>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<bool>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Bool(v),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    // DECIMAL → número JSON (o string si no cabe en f64)
-    if let Ok(value) = row.try_get::<Option<sqlx::types::BigDecimal>, _>(index) {
-        return match value {
-            Some(v) => {
-                let s = v.to_string();
-                s.parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(serde_json::Value::Number)
-                    .unwrap_or(serde_json::Value::String(s))
+    let type_name = row.columns()[index].type_info().name();
+    match type_name {
+        "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" | "YEAR" => {
+            cell!(row, index, i64, |v: i64| serde_json::Value::Number(v.into()))
+        }
+        "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED" | "BIGINT UNSIGNED" => {
+            cell!(row, index, u64, |v: u64| serde_json::json!(v))
+        }
+        "BOOLEAN" => cell!(row, index, bool, serde_json::Value::Bool),
+        "FLOAT" => cell!(row, index, f32, |v: f32| num_f64(v as f64)),
+        "DOUBLE" => cell!(row, index, f64, num_f64),
+        "DECIMAL" => cell!(row, index, sqlx::types::BigDecimal, num_decimal),
+        "DATE" => cell!(row, index, NaiveDate, |v: NaiveDate| {
+            serde_json::Value::String(v.format("%Y-%m-%d").to_string())
+        }),
+        "DATETIME" => cell!(row, index, NaiveDateTime, |v: NaiveDateTime| {
+            serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string())
+        }),
+        "TIMESTAMP" => cell!(row, index, DateTime<Utc>, |v: DateTime<Utc>| {
+            serde_json::Value::String(v.to_rfc3339())
+        }),
+        "JSON" => cell!(row, index, serde_json::Value, |v| v),
+        "CHAR" | "VARCHAR" | "TEXT" | "TINYTEXT" | "MEDIUMTEXT" | "LONGTEXT" | "ENUM" | "SET" => {
+            cell!(row, index, String, serde_json::Value::String)
+        }
+        // Tipo no mapeado: intentos en orden de probabilidad (camino frío)
+        _ => {
+            if let Ok(Some(v)) = row.try_get::<Option<String>, _>(index) {
+                return serde_json::Value::String(v);
             }
-            None => serde_json::Value::Null,
-        };
+            if let Ok(Some(v)) = row.try_get::<Option<i64>, _>(index) {
+                return serde_json::Value::Number(v.into());
+            }
+            if let Ok(Some(v)) = row.try_get::<Option<f64>, _>(index) {
+                return num_f64(v);
+            }
+            serde_json::Value::Null
+        }
     }
-
-    // JSON
-    if let Ok(value) = row.try_get::<Option<serde_json::Value>, _>(index) {
-        return value.unwrap_or(serde_json::Value::Null);
-    }
-
-    serde_json::Value::Null
 }
 
-// Función para convertir valores de PostgreSQL
+// Función para convertir valores de PostgreSQL (despacho tipado)
 fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_json::Value {
-    use sqlx::Row;
+    use sqlx::{Row, Column, TypeInfo};
     use chrono::{NaiveDateTime, NaiveDate, DateTime, Utc};
 
-    // Try DATE type first (solo fecha sin hora)
-    if let Ok(value) = row.try_get::<Option<NaiveDate>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d").to_string()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    // Try DateTime types (TIMESTAMP, TIMESTAMPTZ)
-    if let Ok(value) = row.try_get::<Option<NaiveDateTime>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<DateTime<Utc>>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.to_rfc3339()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    // sqlx-postgres es estricto con los tipos: INT4 SOLO se lee como i32,
-    // INT8 como i64, etc. Hay que probar cada ancho — sin esto, SERIAL/INT
-    // (los ids de casi todas las tablas) se devolvían como null.
-    if let Ok(value) = row.try_get::<Option<i64>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<i32>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<i16>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Number(v.into()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<f64>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Number::from_f64(v)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<f32>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Number::from_f64(v as f64)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<String>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    if let Ok(value) = row.try_get::<Option<bool>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::Bool(v),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    // NUMERIC/DECIMAL → número JSON (o string si no cabe en f64)
-    if let Ok(value) = row.try_get::<Option<sqlx::types::BigDecimal>, _>(index) {
-        return match value {
-            Some(v) => {
-                let s = v.to_string();
-                s.parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(serde_json::Value::Number)
-                    .unwrap_or(serde_json::Value::String(s))
+    let type_name = row.columns()[index].type_info().name();
+    match type_name {
+        "INT2" => cell!(row, index, i16, |v: i16| serde_json::Value::Number(v.into())),
+        "INT4" => cell!(row, index, i32, |v: i32| serde_json::Value::Number(v.into())),
+        "INT8" => cell!(row, index, i64, |v: i64| serde_json::Value::Number(v.into())),
+        "FLOAT4" => cell!(row, index, f32, |v: f32| num_f64(v as f64)),
+        "FLOAT8" => cell!(row, index, f64, num_f64),
+        "NUMERIC" => cell!(row, index, sqlx::types::BigDecimal, num_decimal),
+        "BOOL" => cell!(row, index, bool, serde_json::Value::Bool),
+        "TEXT" | "VARCHAR" | "CHAR" | "BPCHAR" | "NAME" | "CITEXT" => {
+            cell!(row, index, String, serde_json::Value::String)
+        }
+        "UUID" => cell!(row, index, sqlx::types::Uuid, |v: sqlx::types::Uuid| {
+            serde_json::Value::String(v.to_string())
+        }),
+        "JSON" | "JSONB" => cell!(row, index, serde_json::Value, |v| v),
+        "DATE" => cell!(row, index, NaiveDate, |v: NaiveDate| {
+            serde_json::Value::String(v.format("%Y-%m-%d").to_string())
+        }),
+        "TIMESTAMP" => cell!(row, index, NaiveDateTime, |v: NaiveDateTime| {
+            serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string())
+        }),
+        "TIMESTAMPTZ" => cell!(row, index, DateTime<Utc>, |v: DateTime<Utc>| {
+            serde_json::Value::String(v.to_rfc3339())
+        }),
+        // Tipo no mapeado (arrays, rangos, custom): camino frío con intentos
+        _ => {
+            if let Ok(Some(v)) = row.try_get::<Option<String>, _>(index) {
+                return serde_json::Value::String(v);
             }
-            None => serde_json::Value::Null,
-        };
+            if let Ok(Some(v)) = row.try_get::<Option<i64>, _>(index) {
+                return serde_json::Value::Number(v.into());
+            }
+            if let Ok(Some(v)) = row.try_get::<Option<f64>, _>(index) {
+                return num_f64(v);
+            }
+            if let Ok(Some(v)) = row.try_get::<Option<serde_json::Value>, _>(index) {
+                return v;
+            }
+            serde_json::Value::Null
+        }
     }
-
-    // UUID nativo de postgres
-    if let Ok(value) = row.try_get::<Option<sqlx::types::Uuid>, _>(index) {
-        return match value {
-            Some(v) => serde_json::Value::String(v.to_string()),
-            None => serde_json::Value::Null,
-        };
-    }
-
-    // JSON/JSONB
-    if let Ok(value) = row.try_get::<Option<serde_json::Value>, _>(index) {
-        return value.unwrap_or(serde_json::Value::Null);
-    }
-
-    serde_json::Value::Null
 }
 
 async fn run_daemon(args: Args) -> Result<()> {
@@ -3823,6 +3736,36 @@ pub async fn rollback_transaction(tx_id: &str) -> Result<()> {
         ActiveTransaction::Mongo { mut session, .. } => session.abort_transaction().await?,
     }
     Ok(())
+}
+
+/// Transacción atómica en UNA sola llamada: begin + todas las operaciones +
+/// commit ocurren dentro del engine. Un cruce de frontera en vez de N+2 —
+/// para el patrón más común (secuencia de escrituras sin lecturas
+/// intermedias). Cualquier error → rollback de todo.
+pub async fn execute_batch_tx(
+    pools: &SmartDatabasePools,
+    ops: Vec<serde_json::Value>,
+) -> Result<Vec<Vec<serde_json::Value>>> {
+    if ops.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx_id = begin_transaction(pools).await?;
+    let motor = motor_name(pools);
+    let mut results = Vec::with_capacity(ops.len());
+    for op in ops {
+        let dml_json = op.to_string();
+        match execute_dml_on_transaction(&tx_id, &dml_json, motor).await {
+            Ok(r) => results.push(r.data),
+            Err(e) => {
+                if let Err(rb) = rollback_transaction(&tx_id).await {
+                    eprintln!("❌ Rollback after batch failure also failed: {}", rb);
+                }
+                return Err(e);
+            }
+        }
+    }
+    commit_transaction(&tx_id).await?;
+    Ok(results)
 }
 
 // Rollback de transacciones sin actividad (cliente muerto sin commit/rollback)
