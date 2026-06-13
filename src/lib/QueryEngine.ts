@@ -210,6 +210,34 @@ class QueryEngine {
     }
 
     /**
+     * Atomic batch: N write plans inside one transaction with a single
+     * engine round-trip. Falls back to begin/ops/commit over the daemon
+     * when the embedded engine is not available.
+     */
+    async executeBatch(ops: object[]): Promise<ResponseEngine> {
+        if (this.useEmbedded()) {
+            return EmbeddedEngine.executeBatch(this.connectionId, this.config, ops);
+        }
+        // Fallback daemon: misma atomicidad, N+2 cruces
+        const txId = await this.beginTransaction();
+        try {
+            const results: any[] = [];
+            for (const op of ops) {
+                const res = await this.executeDml(op, txId);
+                if (res.status !== 200) {
+                    throw new Error(String(res.message));
+                }
+                results.push(res.data);
+            }
+            await this.commitTransaction(txId);
+            return { status: 200, message: 'Batch committed', data: results };
+        } catch (error: any) {
+            try { await this.rollbackTransaction(txId); } catch { /* secundario */ }
+            return { status: 500, message: error?.message ?? String(error), data: null };
+        }
+    }
+
+    /**
      * Executes raw SQL (or a MongoDB command document) with bound parameters.
      */
     async rawQuery(query: string, params: any[] = [], txId?: string): Promise<ResponseEngine> {

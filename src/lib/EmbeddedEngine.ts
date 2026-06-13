@@ -33,6 +33,8 @@ interface EngineBackend {
     /** Devuelve el handle de conexión; lanza si falla. */
     connect(cfgJson: string): Promise<number>;
     execute(handle: number, dml: object, txId: string | null): Promise<ResponseEngine>;
+    /** Transacción atómica de N escrituras en UNA llamada (begin/commit internos). */
+    executeBatch(handle: number, ops: object[]): Promise<ResponseEngine>;
     raw(handle: number, query: string, params: unknown[], txId: string | null): Promise<ResponseEngine>;
     begin(handle: number): Promise<ResponseEngine>;
     commit(handle: number, txId: string): Promise<ResponseEngine>;
@@ -96,6 +98,12 @@ function loadNapiBackend(): EngineBackend | null {
                     return ok(rows);
                 } catch (e) { return errResp(e); }
             },
+            async executeBatch(handle, ops) {
+                try {
+                    const results = await addon.executeBatch(handle, ops);
+                    return ok(results);
+                } catch (e) { return errResp(e); }
+            },
             async raw(handle, query, params, txId) {
                 try {
                     const rows = await addon.raw(handle, query, params, txId ?? undefined);
@@ -143,6 +151,7 @@ function loadKoffiBackend(): EngineBackend | null {
 
         const cConnect = lib.func('dbc_connect', 'void *', ['str']);
         const cExecute = lib.func('dbc_execute', 'void *', ['uint64', 'str', 'str']);
+        const cExecuteBatch = lib.func('dbc_execute_batch', 'void *', ['uint64', 'str']);
         const cRaw = lib.func('dbc_raw', 'void *', ['uint64', 'str', 'str', 'str']);
         const cBegin = lib.func('dbc_begin', 'void *', ['uint64']);
         const cCommit = lib.func('dbc_commit', 'void *', ['uint64', 'str']);
@@ -179,6 +188,7 @@ function loadKoffiBackend(): EngineBackend | null {
                 return Number(res.data.handle);
             },
             execute: (handle, dml, txId) => call(cExecute, handle, JSON.stringify(dml), txId),
+            executeBatch: (handle, ops) => call(cExecuteBatch, handle, JSON.stringify(ops)),
             raw: (handle, query, params, txId) => call(cRaw, handle, query, JSON.stringify(params ?? []), txId),
             begin: (handle) => call(cBegin, handle),
             commit: (handle, txId) => call(cCommit, handle, txId),
@@ -254,6 +264,12 @@ export class EmbeddedEngine {
         const be = loadBackend()!;
         const handle = await this.handleFor(connectionId, config);
         return be.execute(handle, dml, txId ?? null);
+    }
+
+    static async executeBatch(connectionId: string, config: any, ops: object[]): Promise<ResponseEngine> {
+        const be = loadBackend()!;
+        const handle = await this.handleFor(connectionId, config);
+        return be.executeBatch(handle, ops);
     }
 
     static async rawQuery(connectionId: string, config: any, query: string, params: any[], txId?: string): Promise<ResponseEngine> {
