@@ -228,7 +228,9 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
         this.instance = instance;
         this.computedFields = computedFields;
         this.triggers = triggers;
-        this.trigger = new Trigger(instance, databaseName, triggers);
+        // Lazy: sin triggers configurados (el caso común) no se construye el
+        // runner — db.table() está en el hot path de cada query
+        this.trigger = triggers.length > 0 ? new Trigger(instance, databaseName, triggers) : (null as any);
         this.nextType = 'AND';
         this.txId = txId;
 
@@ -1539,8 +1541,8 @@ clone.dml.columns = [`MIN(${column}) AS min`];
 
         let arrayResult = [];
         if (type) {
-            const beffore = this.trigger.get('before' + type);
-            const after = this.trigger.get('after' + type);
+            const beffore = this.trigger ? this.trigger.get('before' + type) : undefined;
+            const after = this.trigger ? this.trigger.get('after' + type) : undefined;
             if (this.triggers.length > 0 && (beffore || after)) {
                 const dataset = localDML.data;
                 for (let index = 0; index < dataset.length; index++) {
