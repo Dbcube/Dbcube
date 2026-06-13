@@ -145,7 +145,15 @@ pub enum SmartDatabasePools {
         circuit_breaker: Arc<CircuitBreaker>,
     },
     Postgres {
-        pool: Arc<Pool<Postgres>>,
+        // Conexiones COMPARTIDAS para queries autocommit (DML simple + raw). Cada
+        // PgConn pipelinea múltiples queries en vuelo por el mismo socket → 100
+        // lookups concurrentes ≈ 1 round-trip (la palanca del ciclo 7 que sqlx no
+        // tenía) y cachea prepared statements por conexión. Round-robin con `next`.
+        clients: Vec<Arc<PgConn>>,
+        next: Arc<std::sync::atomic::AtomicUsize>,
+        // Pool de conexiones EXCLUSIVAS para transacciones y batch_tx (BEGIN/COMMIT
+        // necesitan aislamiento — no se pueden multiplexar en un cliente compartido).
+        tx_pool: deadpool_postgres::Pool,
         circuit_breaker: Arc<CircuitBreaker>,
     },
     Sqlite {
@@ -220,43 +228,63 @@ impl SmartDatabasePools {
                 })
             }
             "postgresql" | "postgres" => {
-                // ConnectOptions en vez de URL: evita panic por args faltantes y
-                // soporta contraseñas con caracteres especiales (@, #, /)
                 let user = args.user.as_deref()
                     .ok_or_else(|| anyhow::anyhow!("Missing --user for PostgreSQL connection"))?;
                 let host = args.host.as_deref()
                     .ok_or_else(|| anyhow::anyhow!("Missing --host for PostgreSQL connection"))?;
                 let port = args.port
                     .ok_or_else(|| anyhow::anyhow!("Missing --port for PostgreSQL connection"))?;
-                let mut connect_options = sqlx::postgres::PgConnectOptions::new()
+                let _ = (min_conns, idle_timeout, acquire_timeout); // sqlx-only knobs
+
+                // --- Conexiones compartidas con pipelining (autocommit) ---
+                let mut pg_config = tokio_postgres::Config::new();
+                pg_config
                     .host(host)
                     .port(port)
-                    .username(user)
-                    .database(&args.database);
+                    .user(user)
+                    .dbname(&args.database)
+                    .application_name("dbcube")
+                    // statement_timeout evita queries colgadas (antes: SET en after_connect)
+                    .options("-c statement_timeout=30000");
                 if let Some(pw) = args.password.as_deref() {
-                    connect_options = connect_options.password(pw);
+                    pg_config.password(pw);
                 }
 
-                // Pool con auto-reconexión y validación
-                let pool = Arc::new(sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(max_conns)
-                    .min_connections(min_conns)
-                    .acquire_timeout(acquire_timeout)
-                    .idle_timeout(Some(idle_timeout))
-                    .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
-                    .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
-                    .after_connect(|conn, _meta| {
-                        Box::pin(async move {
-                            // Set statement timeout to prevent hung queries
-                            sqlx::query("SET statement_timeout = '30s'").execute(&mut *conn).await?;
-                            Ok(())
-                        })
-                    })
-                    .connect_with(connect_options).await
-                    .with_context(|| "Failed to connect PostgreSQL pool")?);
+                let n_shared = (max_conns as usize).max(1);
+                let mut clients = Vec::with_capacity(n_shared);
+                for _ in 0..n_shared {
+                    let (client, connection) = pg_config.connect(tokio_postgres::NoTls).await
+                        .with_context(|| "Failed to connect PostgreSQL (tokio-postgres)")?;
+                    // La conexión corre en su propia task; al cerrarse el cliente la task termina.
+                    tokio::spawn(async move {
+                        if let Err(e) = connection.await {
+                            eprintln!("🔴 PostgreSQL connection error: {}", e);
+                        }
+                    });
+                    clients.push(Arc::new(PgConn::new(client)));
+                }
+
+                // --- Pool de transacciones (deadpool, conexiones exclusivas) ---
+                let mut dp_cfg = deadpool_postgres::Config::new();
+                dp_cfg.host = Some(host.to_string());
+                dp_cfg.port = Some(port);
+                dp_cfg.user = Some(user.to_string());
+                dp_cfg.password = args.password.clone();
+                dp_cfg.dbname = Some(args.database.clone());
+                dp_cfg.application_name = Some("dbcube-tx".to_string());
+                dp_cfg.options = Some("-c statement_timeout=30000".to_string());
+                dp_cfg.manager = Some(deadpool_postgres::ManagerConfig {
+                    recycling_method: deadpool_postgres::RecyclingMethod::Fast,
+                });
+                dp_cfg.pool = Some(deadpool_postgres::PoolConfig::new((max_conns as usize).max(1)));
+                let tx_pool = dp_cfg
+                    .create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls)
+                    .with_context(|| "Failed to create PostgreSQL transaction pool")?;
 
                 Ok(SmartDatabasePools::Postgres {
-                    pool,
+                    clients,
+                    next: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                    tx_pool,
                     circuit_breaker,
                 })
             }
@@ -342,8 +370,10 @@ impl SmartDatabasePools {
         match self {
             SmartDatabasePools::MySql { pool, .. } =>
                 Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
-            SmartDatabasePools::Postgres { pool, .. } =>
-                Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
+            // Postgres ya no expone un Pool<Postgres> de sqlx (usa tokio-postgres);
+            // este getter genérico no se usa para Postgres.
+            SmartDatabasePools::Postgres { .. } =>
+                Ok(Arc::new(()) as Arc<dyn std::any::Any + Send + Sync>),
             SmartDatabasePools::Sqlite { pool, .. } =>
                 Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
             SmartDatabasePools::MongoDB { database, .. } =>
@@ -375,8 +405,13 @@ impl SmartDatabasePools {
                 SmartDatabasePools::MySql { pool, .. } => {
                     sqlx::query("SELECT 1").fetch_one(pool.as_ref()).await.map(|_| ())
                 }
-                SmartDatabasePools::Postgres { pool, .. } => {
-                    sqlx::query("SELECT 1").fetch_one(pool.as_ref()).await.map(|_| ())
+                SmartDatabasePools::Postgres { clients, .. } => {
+                    match clients.first() {
+                        Some(c) => c.client.simple_query("SELECT 1").await
+                            .map(|_| ())
+                            .map_err(|e| sqlx::Error::Protocol(e.to_string())),
+                        None => Err(sqlx::Error::Protocol("no postgres clients".into())),
+                    }
                 }
                 SmartDatabasePools::Sqlite { pool, .. } => {
                     sqlx::query("SELECT 1").fetch_one(pool.as_ref()).await.map(|_| ())
@@ -423,8 +458,10 @@ impl SmartDatabasePools {
             SmartDatabasePools::MySql { pool, .. } => {
                 pool.close().await;
             }
-            SmartDatabasePools::Postgres { pool, .. } => {
-                pool.close().await;
+            SmartDatabasePools::Postgres { tx_pool, .. } => {
+                // Cerrar el pool de transacciones; las conexiones compartidas se
+                // cierran al dropear sus Arc<Client> (sus tasks terminan solas).
+                tx_pool.close();
             }
             SmartDatabasePools::Sqlite { pool, .. } => {
                 pool.close().await;
@@ -2150,8 +2187,9 @@ async fn execute_single_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Re
         SmartDatabasePools::MySql { pool, .. } => {
             execute_mysql_query(&mut dml.clone(), pool.as_ref()).await
         }
-        SmartDatabasePools::Postgres { pool, .. } => {
-            execute_postgresql_query(&mut dml.clone(), pool.as_ref()).await
+        SmartDatabasePools::Postgres { clients, next, .. } => {
+            let client = pg_pick_client(clients, next);
+            execute_postgresql_query(&mut dml.clone(), &client).await
         }
         SmartDatabasePools::Sqlite { pool, .. } => {
             execute_sqlite_query(&mut dml.clone(), pool.as_ref()).await
@@ -2572,8 +2610,9 @@ async fn execute_dml_parsed(mut dml: DMLQuery, pools: &SmartDatabasePools) -> Re
             SmartDatabasePools::MySql { pool, .. } => {
                 execute_mysql_query(&mut dml, pool.as_ref()).await
             }
-            SmartDatabasePools::Postgres { pool, .. } => {
-                execute_postgresql_query(&mut dml, pool.as_ref()).await
+            SmartDatabasePools::Postgres { clients, next, .. } => {
+                let client = pg_pick_client(clients, next);
+                execute_postgresql_query(&mut dml, &client).await
             }
             SmartDatabasePools::Sqlite { pool, .. } => {
                 execute_sqlite_query(&mut dml, pool.as_ref()).await
@@ -2775,9 +2814,154 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
     }
 }
 
-async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> Result<QueryResult> {
+// ---- tokio-postgres: puente de parámetros, decodificación y helpers ----
+
+/// Conexión compartida con caché de prepared statements por SQL. tokio-postgres
+/// con `query(&str)` re-prepara en cada llamada (round-trip extra); cacheando el
+/// Statement el hot path queda en un solo round-trip (Bind+Execute), como sqlx,
+/// pero conservando el pipelining de queries concurrentes en el mismo socket.
+pub struct PgConn {
+    client: tokio_postgres::Client,
+    cache: tokio::sync::Mutex<HashMap<String, tokio_postgres::Statement>>,
+}
+
+impl PgConn {
+    fn new(client: tokio_postgres::Client) -> Self {
+        PgConn { client, cache: tokio::sync::Mutex::new(HashMap::new()) }
+    }
+
+    /// Devuelve el Statement cacheado para `sql`, preparándolo en el primer uso.
+    async fn prepare_cached(&self, sql: &str) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
+        if let Some(s) = self.cache.lock().await.get(sql) {
+            return Ok(s.clone());
+        }
+        // No mantenemos el lock durante el prepare (await) para no serializar
+        // las demás queries; una doble preparación concurrente es inocua.
+        let stmt = self.client.prepare(sql).await?;
+        self.cache.lock().await.insert(sql.to_string(), stmt.clone());
+        Ok(stmt)
+    }
+}
+
+/// Round-robin sobre las conexiones compartidas (cada una pipelinea).
+fn pg_pick_client(
+    clients: &[Arc<PgConn>],
+    next: &std::sync::atomic::AtomicUsize,
+) -> Arc<PgConn> {
+    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % clients.len();
+    clients[i].clone()
+}
+
+/// Formatea un error de tokio-postgres conservando el SQLSTATE en el string,
+/// para que `is_system_error`/`extract_clean_error_message` (basados en texto)
+/// sigan clasificando igual que con sqlx (p.ej. "42p01", "23505").
+fn pg_err(e: tokio_postgres::Error) -> anyhow::Error {
+    if let Some(db) = e.as_db_error() {
+        anyhow::anyhow!("postgres error (code: {}): {}", db.code().code(), db.message())
+    } else {
+        anyhow::anyhow!("postgres connection error: {}", e)
+    }
+}
+
+/// Adaptador serde_json::Value → tokio_postgres ToSql, dirigido por el tipo de
+/// columna que el servidor infiere para cada placeholder. Espejo de
+/// `convert_pg_tokio_value` en el lado de lectura.
+#[derive(Debug)]
+struct PgParam<'a>(&'a serde_json::Value);
+
+impl<'a> tokio_postgres::types::ToSql for PgParam<'a> {
+    fn to_sql(
+        &self,
+        ty: &tokio_postgres::types::Type,
+        out: &mut bytes::BytesMut,
+    ) -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        use serde_json::Value as J;
+        use chrono::{NaiveDate, NaiveDateTime, DateTime, Utc};
+        match self.0 {
+            J::Null => Ok(tokio_postgres::types::IsNull::Yes),
+            J::Bool(b) => b.to_sql(ty, out),
+            J::Number(n) => match ty.name() {
+                "int2" => (n.as_i64().ok_or("not an i64")? as i16).to_sql(ty, out),
+                "int4" => (n.as_i64().ok_or("not an i64")? as i32).to_sql(ty, out),
+                "int8" => (n.as_i64().ok_or("not an i64")?).to_sql(ty, out),
+                "float4" => (n.as_f64().ok_or("not an f64")? as f32).to_sql(ty, out),
+                "float8" => (n.as_f64().ok_or("not an f64")?).to_sql(ty, out),
+                "numeric" => {
+                    let d = rust_decimal::Decimal::from_str_exact(&n.to_string())?;
+                    d.to_sql(ty, out)
+                }
+                _ => {
+                    // Tipo no numérico inferido (raro): entero → i64, si no → f64.
+                    if let Some(i) = n.as_i64() { i.to_sql(ty, out) }
+                    else { n.as_f64().unwrap_or(0.0).to_sql(ty, out) }
+                }
+            },
+            J::String(s) => match ty.name() {
+                "uuid" => uuid::Uuid::parse_str(s)?.to_sql(ty, out),
+                "json" | "jsonb" => {
+                    let v: serde_json::Value =
+                        serde_json::from_str(s).unwrap_or_else(|_| J::String(s.clone()));
+                    v.to_sql(ty, out)
+                }
+                "timestamptz" => {
+                    let dt = DateTime::parse_from_rfc3339(s)
+                        .map(|d| d.with_timezone(&Utc))
+                        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
+                            .map(|nd| DateTime::<Utc>::from_naive_utc_and_offset(nd, Utc)))?;
+                    dt.to_sql(ty, out)
+                }
+                "timestamp" => {
+                    let nd = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
+                        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
+                        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f"))
+                        .or_else(|_| DateTime::parse_from_rfc3339(s).map(|d| d.naive_utc()))?;
+                    nd.to_sql(ty, out)
+                }
+                "date" => NaiveDate::parse_from_str(s, "%Y-%m-%d")?.to_sql(ty, out),
+                "int2" | "int4" | "int8" => {
+                    let i: i64 = s.parse()?;
+                    match ty.name() {
+                        "int2" => (i as i16).to_sql(ty, out),
+                        "int4" => (i as i32).to_sql(ty, out),
+                        _ => i.to_sql(ty, out),
+                    }
+                }
+                "float4" => (s.parse::<f64>()? as f32).to_sql(ty, out),
+                "float8" => s.parse::<f64>()?.to_sql(ty, out),
+                "bool" => s.parse::<bool>()?.to_sql(ty, out),
+                "numeric" => rust_decimal::Decimal::from_str_exact(s)?.to_sql(ty, out),
+                // text, varchar, bpchar, name, citext, enums, etc.
+                _ => s.as_str().to_sql(ty, out),
+            },
+            other => match ty.name() {
+                "json" | "jsonb" => other.to_sql(ty, out),
+                _ => other.to_string().to_sql(ty, out),
+            },
+        }
+    }
+
+    fn accepts(_ty: &tokio_postgres::types::Type) -> bool { true }
+
+    tokio_postgres::types::to_sql_checked!();
+}
+
+/// Construye el vector de referencias `&dyn ToSql` que tokio-postgres espera.
+fn pg_bind<'a>(wrapped: &'a [PgParam<'a>]) -> Vec<&'a (dyn tokio_postgres::types::ToSql + Sync)> {
+    wrapped.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect()
+}
+
+/// Convierte una fila de tokio-postgres a un objeto JSON (espejo del decoder sqlx).
+fn pg_row_to_json(row: &tokio_postgres::Row) -> serde_json::Value {
+    let mut record = serde_json::Map::new();
+    for (i, column) in row.columns().iter().enumerate() {
+        record.insert(column.name().to_string(), convert_pg_tokio_value(row, i));
+    }
+    serde_json::Value::Object(record)
+}
+
+async fn execute_postgresql_query(dml: &mut DMLQuery, conn: &PgConn) -> Result<QueryResult> {
     // Extract and add UUIDs BEFORE generating the query
-    let uuids = if dml.query_type == "insert" {
+    let _uuids = if dml.query_type == "insert" {
         extract_and_add_uuids_to_dml(dml)
     } else {
         Vec::new()
@@ -2785,83 +2969,49 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
 
     match dml.query_type.as_str() {
         "select" => {
-            // Bind params: el SQL es idéntico entre llamadas (`WHERE "id" = $1`)
-            // → sqlx cachea el prepared statement por conexión y solo manda
-            // BIND+EXECUTE. Con valores interpolados cada query era un string
-            // único y pagaba PARSE+DESCRIBE cada vez (~1.5ms de overhead).
+            // El SQL es idéntico entre llamadas (`WHERE "id" = $1`) → Statement
+            // cacheado por conexión; tokio-postgres pipelinea ejecuciones
+            // concurrentes en el mismo socket.
             let (query, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
-            let mut data = Vec::new();
-
-            for row in rows {
-                let mut record = serde_json::Map::new();
-                for (i, column) in row.columns().iter().enumerate() {
-                    let column_name = column.name();
-                    let value = convert_postgresql_value(&row, i);
-                    record.insert(column_name.to_string(), value);
-                }
-                data.push(serde_json::Value::Object(record));
-            }
-
-            Ok(QueryResult {
-                success: true,
-                data,
-                message: "Query executed successfully".to_string(),
-            })
+            let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
+            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
+            let rows = conn.client.query(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+            let data = rows.iter().map(pg_row_to_json).collect();
+            Ok(QueryResult { success: true, data, message: "Query executed successfully".to_string() })
         }
         "insert" => {
             // RETURNING *: una sola query devuelve las filas insertadas.
-            // Bind params: prepared statement reutilizable.
-            let _ = &uuids;
             let (base, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             let query = format!("{} RETURNING *", base);
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
-            let mut data = Vec::new();
-            for row in rows {
-                let mut record = serde_json::Map::new();
-                for (i, column) in row.columns().iter().enumerate() {
-                    record.insert(column.name().to_string(), convert_postgresql_value(&row, i));
-                }
-                data.push(serde_json::Value::Object(record));
-            }
-            Ok(QueryResult {
-                success: true,
-                data,
-                message: "Insert executed successfully".to_string(),
-            })
+            let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
+            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
+            let rows = conn.client.query(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+            let data = rows.iter().map(pg_row_to_json).collect();
+            Ok(QueryResult { success: true, data, message: "Insert executed successfully".to_string() })
         }
         "columns" => {
-            let query = format!(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = '{}' ORDER BY ordinal_position",
-                dml.table
-            );
+            let query = "SELECT column_name FROM information_schema.columns WHERE table_name = $1 ORDER BY ordinal_position";
             vlog!("🔍 Getting columns for table: {}", dml.table);
-
-            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let stmt = conn.prepare_cached(query).await.map_err(pg_err)?;
+            let rows = conn.client.query(&stmt, &[&dml.table]).await.map_err(pg_err)?;
             let mut data = Vec::new();
-
-            for row in rows {
-                let column_name: String = row.try_get("column_name")?;
-                data.push(serde_json::json!({
-                    "column_name": column_name
-                }));
+            for row in &rows {
+                let column_name: String = row.get(0);
+                data.push(serde_json::json!({ "column_name": column_name }));
             }
-
-            Ok(QueryResult {
-                success: true,
-                data,
-                message: "Columns retrieved successfully".to_string(),
-            })
+            Ok(QueryResult { success: true, data, message: "Columns retrieved successfully".to_string() })
         }
         _ => {
             let (query, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let result = bind_json_params!(sqlx::query(&query), &params).execute(pool).await?;
+            let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
+            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
+            let affected = conn.client.execute(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?;
             Ok(QueryResult {
                 success: true,
-                data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
+                data: vec![serde_json::json!({"affected_rows": affected})],
                 message: "Query executed successfully".to_string(),
             })
         }
@@ -3294,13 +3444,14 @@ fn num_f64(v: f64) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
-fn num_decimal(v: sqlx::types::BigDecimal) -> serde_json::Value {
-    let s = v.to_string();
+/// NUMERIC/DECIMAL → JSON. Intenta número f64; si no cabe, preserva el string
+/// exacto (evita pérdida silenciosa de precisión en decimales grandes).
+fn decimal_to_json(s: &str) -> serde_json::Value {
     s.parse::<f64>()
         .ok()
         .and_then(serde_json::Number::from_f64)
         .map(serde_json::Value::Number)
-        .unwrap_or(serde_json::Value::String(s))
+        .unwrap_or_else(|| serde_json::Value::String(s.to_string()))
 }
 
 fn convert_sqlite_value(row: &sqlx::sqlite::SqliteRow, index: usize) -> serde_json::Value {
@@ -3363,7 +3514,7 @@ fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json:
         "BOOLEAN" => cell!(row, index, bool, serde_json::Value::Bool),
         "FLOAT" => cell!(row, index, f32, |v: f32| num_f64(v as f64)),
         "DOUBLE" => cell!(row, index, f64, num_f64),
-        "DECIMAL" => cell!(row, index, sqlx::types::BigDecimal, num_decimal),
+        "DECIMAL" => cell!(row, index, sqlx::types::BigDecimal, |v: sqlx::types::BigDecimal| decimal_to_json(&v.to_string())),
         "DATE" => cell!(row, index, NaiveDate, |v: NaiveDate| {
             serde_json::Value::String(v.format("%Y-%m-%d").to_string())
         }),
@@ -3394,47 +3545,58 @@ fn convert_mysql_value(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json:
 }
 
 // Función para convertir valores de PostgreSQL (despacho tipado)
-fn convert_postgresql_value(row: &sqlx::postgres::PgRow, index: usize) -> serde_json::Value {
-    use sqlx::{Row, Column, TypeInfo};
+/// Decodifica una celda de tokio-postgres a JSON, dirigido por el tipo de columna
+/// (espejo del decoder sqlx anterior). `tcell!` mapea NULL → Null y mismatch → Null.
+macro_rules! tcell {
+    ($row:expr, $idx:expr, $t:ty, $conv:expr) => {
+        match $row.try_get::<_, Option<$t>>($idx) {
+            Ok(Some(v)) => $conv(v),
+            Ok(None) => serde_json::Value::Null,
+            Err(_) => serde_json::Value::Null,
+        }
+    };
+}
+
+fn convert_pg_tokio_value(row: &tokio_postgres::Row, index: usize) -> serde_json::Value {
     use chrono::{NaiveDateTime, NaiveDate, DateTime, Utc};
 
-    let type_name = row.columns()[index].type_info().name();
+    let type_name = row.columns()[index].type_().name();
     match type_name {
-        "INT2" => cell!(row, index, i16, |v: i16| serde_json::Value::Number(v.into())),
-        "INT4" => cell!(row, index, i32, |v: i32| serde_json::Value::Number(v.into())),
-        "INT8" => cell!(row, index, i64, |v: i64| serde_json::Value::Number(v.into())),
-        "FLOAT4" => cell!(row, index, f32, |v: f32| num_f64(v as f64)),
-        "FLOAT8" => cell!(row, index, f64, num_f64),
-        "NUMERIC" => cell!(row, index, sqlx::types::BigDecimal, num_decimal),
-        "BOOL" => cell!(row, index, bool, serde_json::Value::Bool),
-        "TEXT" | "VARCHAR" | "CHAR" | "BPCHAR" | "NAME" | "CITEXT" => {
-            cell!(row, index, String, serde_json::Value::String)
+        "int2" => tcell!(row, index, i16, |v: i16| serde_json::Value::Number(v.into())),
+        "int4" => tcell!(row, index, i32, |v: i32| serde_json::Value::Number(v.into())),
+        "int8" => tcell!(row, index, i64, |v: i64| serde_json::Value::Number(v.into())),
+        "float4" => tcell!(row, index, f32, |v: f32| num_f64(v as f64)),
+        "float8" => tcell!(row, index, f64, num_f64),
+        "numeric" => tcell!(row, index, rust_decimal::Decimal, |v: rust_decimal::Decimal| decimal_to_json(&v.to_string())),
+        "bool" => tcell!(row, index, bool, serde_json::Value::Bool),
+        "text" | "varchar" | "char" | "bpchar" | "name" | "citext" => {
+            tcell!(row, index, String, serde_json::Value::String)
         }
-        "UUID" => cell!(row, index, sqlx::types::Uuid, |v: sqlx::types::Uuid| {
+        "uuid" => tcell!(row, index, uuid::Uuid, |v: uuid::Uuid| {
             serde_json::Value::String(v.to_string())
         }),
-        "JSON" | "JSONB" => cell!(row, index, serde_json::Value, |v| v),
-        "DATE" => cell!(row, index, NaiveDate, |v: NaiveDate| {
+        "json" | "jsonb" => tcell!(row, index, serde_json::Value, |v| v),
+        "date" => tcell!(row, index, NaiveDate, |v: NaiveDate| {
             serde_json::Value::String(v.format("%Y-%m-%d").to_string())
         }),
-        "TIMESTAMP" => cell!(row, index, NaiveDateTime, |v: NaiveDateTime| {
+        "timestamp" => tcell!(row, index, NaiveDateTime, |v: NaiveDateTime| {
             serde_json::Value::String(v.format("%Y-%m-%d %H:%M:%S").to_string())
         }),
-        "TIMESTAMPTZ" => cell!(row, index, DateTime<Utc>, |v: DateTime<Utc>| {
+        "timestamptz" => tcell!(row, index, DateTime<Utc>, |v: DateTime<Utc>| {
             serde_json::Value::String(v.to_rfc3339())
         }),
         // Tipo no mapeado (arrays, rangos, custom): camino frío con intentos
         _ => {
-            if let Ok(Some(v)) = row.try_get::<Option<String>, _>(index) {
+            if let Ok(Some(v)) = row.try_get::<_, Option<String>>(index) {
                 return serde_json::Value::String(v);
             }
-            if let Ok(Some(v)) = row.try_get::<Option<i64>, _>(index) {
+            if let Ok(Some(v)) = row.try_get::<_, Option<i64>>(index) {
                 return serde_json::Value::Number(v.into());
             }
-            if let Ok(Some(v)) = row.try_get::<Option<f64>, _>(index) {
+            if let Ok(Some(v)) = row.try_get::<_, Option<f64>>(index) {
                 return num_f64(v);
             }
-            if let Ok(Some(v)) = row.try_get::<Option<serde_json::Value>, _>(index) {
+            if let Ok(Some(v)) = row.try_get::<_, Option<serde_json::Value>>(index) {
                 return v;
             }
             serde_json::Value::Null
@@ -3609,25 +3771,18 @@ pub async fn execute_raw_query(
                 })
             }
         }
-        SmartDatabasePools::Postgres { pool, .. } => {
+        SmartDatabasePools::Postgres { clients, next, .. } => {
+            let conn = pg_pick_client(clients, next);
+            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
             if is_fetch_query(sql) {
-                let q = bind_json_params!(sqlx::query(sql), params);
-                let rows = q.fetch_all(pool.as_ref()).await?;
-                let mut data = Vec::new();
-                for row in rows {
-                    let mut record = serde_json::Map::new();
-                    for (i, column) in row.columns().iter().enumerate() {
-                        record.insert(column.name().to_string(), convert_postgresql_value(&row, i));
-                    }
-                    data.push(serde_json::Value::Object(record));
-                }
+                let rows = conn.client.query(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+                let data = rows.iter().map(pg_row_to_json).collect();
                 Ok(QueryResult { success: true, data, message: "Raw query executed".to_string() })
             } else {
-                let q = bind_json_params!(sqlx::query(sql), params);
-                let res = q.execute(pool.as_ref()).await?;
+                let affected = conn.client.execute(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?;
                 Ok(QueryResult {
                     success: true,
-                    data: vec![serde_json::json!({ "affectedRows": res.rows_affected() })],
+                    data: vec![serde_json::json!({ "affectedRows": affected })],
                     message: "Raw statement executed".to_string(),
                 })
             }
@@ -3679,7 +3834,11 @@ pub async fn execute_raw_query(
 
 pub enum ActiveTransaction {
     MySql(sqlx::Transaction<'static, MySql>),
-    Postgres(sqlx::Transaction<'static, Postgres>),
+    // tokio-postgres: una transacción retiene un cliente exclusivo del tx_pool.
+    // No usamos el tipo `Transaction` (que toma prestado el cliente y sería
+    // auto-referencial al guardarlo entre requests TCP); en su lugar gestionamos
+    // BEGIN/COMMIT/ROLLBACK como sentencias explícitas sobre el Object propio.
+    Postgres(deadpool_postgres::Object),
     Sqlite(sqlx::Transaction<'static, Sqlite>),
     // MongoDB usa sessions del driver; requiere replica set (un single-node
     // replica set también sirve: mongod --replSet rs0 + rs.initiate())
@@ -3722,8 +3881,11 @@ pub async fn begin_transaction(pools: &SmartDatabasePools) -> Result<String> {
         SmartDatabasePools::MySql { pool, .. } => {
             ActiveTransaction::MySql(pool.begin().await?)
         }
-        SmartDatabasePools::Postgres { pool, .. } => {
-            ActiveTransaction::Postgres(pool.begin().await?)
+        SmartDatabasePools::Postgres { tx_pool, .. } => {
+            let obj = tx_pool.get().await
+                .map_err(|e| anyhow::anyhow!("Failed to acquire PostgreSQL connection for transaction: {}", e))?;
+            obj.batch_execute("BEGIN").await.map_err(pg_err)?;
+            ActiveTransaction::Postgres(obj)
         }
         SmartDatabasePools::Sqlite { pool, .. } => {
             ActiveTransaction::Sqlite(pool.begin().await?)
@@ -3752,7 +3914,10 @@ pub async fn commit_transaction(tx_id: &str) -> Result<()> {
     drop(txs);
     match timed.tx {
         ActiveTransaction::MySql(tx) => tx.commit().await?,
-        ActiveTransaction::Postgres(tx) => tx.commit().await?,
+        ActiveTransaction::Postgres(obj) => {
+            obj.batch_execute("COMMIT").await.map_err(pg_err)?;
+            // obj se dropea aquí → vuelve al tx_pool
+        }
         ActiveTransaction::Sqlite(tx) => tx.commit().await?,
         ActiveTransaction::Mongo { mut session, .. } => session.commit_transaction().await?,
     }
@@ -3766,7 +3931,9 @@ pub async fn rollback_transaction(tx_id: &str) -> Result<()> {
     drop(txs);
     match timed.tx {
         ActiveTransaction::MySql(tx) => tx.rollback().await?,
-        ActiveTransaction::Postgres(tx) => tx.rollback().await?,
+        ActiveTransaction::Postgres(obj) => {
+            obj.batch_execute("ROLLBACK").await.map_err(pg_err)?;
+        }
         ActiveTransaction::Sqlite(tx) => tx.rollback().await?,
         ActiveTransaction::Mongo { mut session, .. } => session.abort_transaction().await?,
     }
@@ -3806,15 +3973,17 @@ pub async fn execute_batch_tx(
     };
 
     match pools {
-        SmartDatabasePools::Postgres { pool, .. } => {
+        SmartDatabasePools::Postgres { tx_pool, .. } => {
+            // BEGIN;ops;COMMIT como UN script vía simple-query (batch_execute) =
+            // un solo round-trip. Conexión exclusiva del tx_pool (no compartida).
             let script = build_script(&ops)?;
-            let mut conn = pool.acquire().await?;
-            use sqlx::Executor;
-            match conn.execute(script.as_str()).await {
+            let obj = tx_pool.get().await
+                .map_err(|e| anyhow::anyhow!("Failed to acquire PostgreSQL connection for batch: {}", e))?;
+            match obj.batch_execute(script.as_str()).await {
                 Ok(_) => Ok(vec![Vec::new(); ops.len()]),
                 Err(e) => {
-                    let _ = conn.execute("ROLLBACK").await;
-                    Err(anyhow::anyhow!("batch transaction failed (rolled back): {}", e))
+                    let _ = obj.batch_execute("ROLLBACK").await;
+                    Err(anyhow::anyhow!("batch transaction failed (rolled back): {}", pg_err(e)))
                 }
             }
         }
@@ -3911,25 +4080,17 @@ pub async fn execute_sql_on_transaction(
                 })
             }
         }
-        ActiveTransaction::Postgres(tx) => {
+        ActiveTransaction::Postgres(obj) => {
+            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
             if is_fetch_query(sql) {
-                let q = bind_json_params!(sqlx::query(sql), params);
-                let rows = q.fetch_all(&mut **tx).await?;
-                let mut data = Vec::new();
-                for row in rows {
-                    let mut record = serde_json::Map::new();
-                    for (i, column) in row.columns().iter().enumerate() {
-                        record.insert(column.name().to_string(), convert_postgresql_value(&row, i));
-                    }
-                    data.push(serde_json::Value::Object(record));
-                }
+                let rows = obj.query(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+                let data = rows.iter().map(pg_row_to_json).collect();
                 Ok(QueryResult { success: true, data, message: "Query executed in transaction".to_string() })
             } else {
-                let q = bind_json_params!(sqlx::query(sql), params);
-                let res = q.execute(&mut **tx).await?;
+                let affected = obj.execute(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?;
                 Ok(QueryResult {
                     success: true,
-                    data: vec![serde_json::json!({ "affectedRows": res.rows_affected() })],
+                    data: vec![serde_json::json!({ "affectedRows": affected })],
                     message: "Statement executed in transaction".to_string(),
                 })
             }

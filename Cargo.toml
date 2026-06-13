@@ -43,6 +43,14 @@ uuid = { version = "1.0", features = ["v4"] }
 futures = "0.3"
 lazy_static = "1.4"
 
+# Postgres: driver nativo con pipelining del protocolo (ciclo 7). A diferencia
+# de sqlx, tokio-postgres permite múltiples queries en vuelo por conexión, lo
+# que cierra la brecha de concurrencia. MySQL/SQLite siguen con sqlx.
+tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
+deadpool-postgres = "0.14"
+rust_decimal = { version = "1", features = ["db-tokio-postgres"] }
+bytes = "1"
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.27", features = ["process", "signal"] }
 
