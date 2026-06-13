@@ -3749,23 +3749,73 @@ pub async fn execute_batch_tx(
     if ops.is_empty() {
         return Ok(Vec::new());
     }
-    let tx_id = begin_transaction(pools).await?;
     let motor = motor_name(pools);
-    let mut results = Vec::with_capacity(ops.len());
-    for op in ops {
-        let dml_json = op.to_string();
-        match execute_dml_on_transaction(&tx_id, &dml_json, motor).await {
-            Ok(r) => results.push(r.data),
-            Err(e) => {
-                if let Err(rb) = rollback_transaction(&tx_id).await {
-                    eprintln!("❌ Rollback after batch failure also failed: {}", rb);
+
+    // Postgres/SQLite: TODO el batch viaja como UN script por simple-query
+    // protocol — BEGIN + N ops + COMMIT en UN solo round-trip de red (antes:
+    // N+2 viajes secuenciales; eso dominaba la latencia de transacciones).
+    // Si un statement falla, la TX queda abortada y el COMMIT final actúa
+    // como ROLLBACK; igual se envía ROLLBACK de limpieza antes de devolver
+    // la conexión al pool.
+    let build_script = |ops: &[serde_json::Value]| -> Result<String> {
+        let mut sqls = Vec::with_capacity(ops.len());
+        for op in ops {
+            let mut dml: DMLQuery = serde_json::from_value(op.clone())
+                .map_err(|e| anyhow::anyhow!("invalid batch op: {}", e))?;
+            if dml.query_type == "insert" {
+                extract_and_add_uuids_to_dml(&mut dml);
+            }
+            sqls.push(translate_dml_to_sql(&dml, motor)?);
+        }
+        Ok(format!("BEGIN;{};COMMIT;", sqls.join(";")))
+    };
+
+    match pools {
+        SmartDatabasePools::Postgres { pool, .. } => {
+            let script = build_script(&ops)?;
+            let mut conn = pool.acquire().await?;
+            use sqlx::Executor;
+            match conn.execute(script.as_str()).await {
+                Ok(_) => Ok(vec![Vec::new(); ops.len()]),
+                Err(e) => {
+                    let _ = conn.execute("ROLLBACK").await;
+                    Err(anyhow::anyhow!("batch transaction failed (rolled back): {}", e))
                 }
-                return Err(e);
             }
         }
+        SmartDatabasePools::Sqlite { pool, .. } => {
+            let script = build_script(&ops)?;
+            let mut conn = pool.acquire().await?;
+            use sqlx::Executor;
+            match conn.execute(script.as_str()).await {
+                Ok(_) => Ok(vec![Vec::new(); ops.len()]),
+                Err(e) => {
+                    let _ = conn.execute("ROLLBACK").await;
+                    Err(anyhow::anyhow!("batch transaction failed (rolled back): {}", e))
+                }
+            }
+        }
+        // MySQL (multi-statement deshabilitado por seguridad) y MongoDB:
+        // transacción clásica — sigue siendo 1 solo cruce JS↔engine.
+        _ => {
+            let tx_id = begin_transaction(pools).await?;
+            let mut results = Vec::with_capacity(ops.len());
+            for op in ops {
+                let dml_json = op.to_string();
+                match execute_dml_on_transaction(&tx_id, &dml_json, motor).await {
+                    Ok(r) => results.push(r.data),
+                    Err(e) => {
+                        if let Err(rb) = rollback_transaction(&tx_id).await {
+                            eprintln!("❌ Rollback after batch failure also failed: {}", rb);
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            commit_transaction(&tx_id).await?;
+            Ok(results)
+        }
     }
-    commit_transaction(&tx_id).await?;
-    Ok(results)
 }
 
 // Rollback de transacciones sin actividad (cliente muerto sin commit/rollback)
