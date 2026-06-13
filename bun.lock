@@ -4,11 +4,11 @@
     "": {
       "name": "@dbcube/cli",
       "dependencies": {
-        "@dbcube/schema-builder": "^5.2.2",
+        "@dbcube/schema-builder": "^5.2.3",
         "@inquirer/prompts": "^8.5.2",
         "alwait": "^1.0.0",
         "chalk": "4.1.2",
-        "dbcube": "^5.2.2",
+        "dbcube": "^5.2.3",
         "dotenv": "^17.4.2",
         "fs-extra": "^11.3.5",
         "glob": "^13.0.6",
@@ -22,11 +22,11 @@
     "ora": "5.4.1",
   },
   "packages": {
-    "@dbcube/core": ["@dbcube/core@5.2.2", "", { "dependencies": { "chalk": "4.1.2", "deasync": "^0.1.31", "follow-redirects": "^1.16.0", "ora": "5.4.1", "unzipper": "^0.12.3" }, "bin": { "dbcube-core": "dist/bin.cjs" } }, "sha512-9r0ovRNRp0AfToqXoki13UGFWbqllLBzTua3uhEBf1uwant3bAA9Io2BGS4JZTC+BoUqx5KKcRMbNRBzF0d1vQ=="],
+    "@dbcube/core": ["@dbcube/core@5.2.3", "", { "dependencies": { "chalk": "4.1.2", "deasync": "^0.1.31", "follow-redirects": "^1.16.0", "koffi": "^3.0.2", "ora": "5.4.1", "unzipper": "^0.12.3" }, "bin": { "dbcube-core": "dist/bin.cjs" } }, "sha512-3bt8SKkaU1WGujBdwHepLxjUQ6/DHxxYLt7eGJkyKN0NQWQkTAjCHuGI6v8sYa4XGMAHz8kkTwdhVgkNV2TvZw=="],
 
-    "@dbcube/query-builder": ["@dbcube/query-builder@5.2.2", "", { "dependencies": { "@dbcube/core": "^5.2.2" } }, "sha512-UC2MKm9k+opH+hx0OaaU5W36+I7ea1LE6HueD8KqIQk3M0s1saHusxG36mMHpYeyN5XGreu3G62bYiEN2JPeig=="],
+    "@dbcube/query-builder": ["@dbcube/query-builder@5.2.3", "", { "dependencies": { "@dbcube/core": "^5.2.3" } }, "sha512-xaGnS/qiyl7OIbyJGfjdG2eqs/iMNnpjNlE7PHIAw/dW890Pg4L7EdtuLmELU/p0Sw8FGUSWQ3ePbZQIXo53OQ=="],
 
-    "@dbcube/schema-builder": ["@dbcube/schema-builder@5.2.2", "", { "dependencies": { "@dbcube/core": "^5.2.2", "chalk": "^5.6.2", "ora": "^9.4.0" } }, "sha512-FlUwDAU7pSusodjgTNyU5pxs8xWZZ/fjqk9SYZw7q1/VT7RqpgFz6mYoZSzBUa9hvfNEdC0JPcBzJK6v/fVQLg=="],
+    "@dbcube/schema-builder": ["@dbcube/schema-builder@5.2.3", "", { "dependencies": { "@dbcube/core": "^5.2.3", "chalk": "^5.6.2", "ora": "^9.4.0" } }, "sha512-gEYgiGEIfrvWh5ABThYzpYPfO98Crr3AKmNw0tSmIQkGvXbRhxFZQd5YRcGA9nwAPyrNRztL54uMOJskIgwPcw=="],
 
     "@inquirer/ansi": ["@inquirer/ansi@2.0.7", "", {}, "sha512-3eTuUO1vH2cZm2ZKHeQxnOqlTi9EfZDGgIe3BL3I4u+rJHocr9Fz86M4fjYABPvFnQG/gGK551HqDiIcETwU6Q=="],
 
@@ -59,6 +59,34 @@
     "@inquirer/select": ["@inquirer/select@5.2.1", "", { "dependencies": { "@inquirer/ansi": "^2.0.7", "@inquirer/core": "^11.2.1", "@inquirer/figures": "^2.0.7", "@inquirer/type": "^4.0.7" }, "peerDependencies": { "@types/node": ">=18" }, "optionalPeers": ["@types/node"] }, "sha512-FlDndEUww8m7BfukO2nJa25vhD+H5jxxCv4oGioKqzyWz3nPHhhw4LKdYRSlXuAx7DsdWia7iyaBPKKS95Evfw=="],
 
     "@inquirer/type": ["@inquirer/type@4.0.7", "", { "peerDependencies": { "@types/node": ">=18" }, "optionalPeers": ["@types/node"] }, "sha512-t28inv14nMQ1PhKpsJPY+kEs/c00qzeCOS2gTNRyTjG5d6qsVA2fItxW4hkvGZ5lvanGLdtCzVIx5dwdRpN1+g=="],
+
+    "@koromix/koffi-darwin-arm64": ["@koromix/koffi-darwin-arm64@3.0.2", "", { "os": "darwin", "cpu": "arm64" }, "sha512-OaL5EViEvsdbc8Ut90zY44AKF3mq6JBqkK/xLkGaSXcLsOJUsD+XaPAZb/WOWcKVg7On31wP+4hB7MwHQPdiUg=="],
+
+    "@koromix/koffi-darwin-x64": ["@koromix/koffi-darwin-x64@3.0.2", "", { "os": "darwin", "cpu": "x64" }, "sha512-ZkBKudZkIOy5yVcp8cUTFCrE5DSgxkcH26mUxV6m8JgUtvtps4iMIGAAZLSq5aouvQQKhbKpXtZ3YdzpcytM+g=="],
+
+    "@koromix/koffi-freebsd-arm64": ["@koromix/koffi-freebsd-arm64@3.0.2", "", { "os": "freebsd", "cpu": "arm64" }, "sha512-eVHMjYL6yMc7GOdH0juDVEYFU4D9Az6cqyI7+ytWwovwAjHNtf96S17Ag/aI2qs7WVCoHceKDdMUATzs5grvMw=="],
+
+    "@koromix/koffi-freebsd-ia32": ["@koromix/koffi-freebsd-ia32@3.0.2", "", { "os": "freebsd", "cpu": "ia32" }, "sha512-qiSkR5fF/oa8MIukjsXMmFPC/FWGfUtw3ee+jgURg0R+Tuhlvqlfh50W4rQ0Y0faITJcF+3wmCI6WSt7p4iCkA=="],
+
+    "@koromix/koffi-freebsd-x64": ["@koromix/koffi-freebsd-x64@3.0.2", "", { "os": "freebsd", "cpu": "x64" }, "sha512-RDqoD8tBiRoe1C/lZEdMWETKk2dTR298XgJ9PBXbw2ETMVpIX+ci++X+j+4e7J3kVldxHLdFCykNei6d1wmhTA=="],
+
+    "@koromix/koffi-linux-arm64": ["@koromix/koffi-linux-arm64@3.0.2", "", { "os": "linux", "cpu": "arm64" }, "sha512-zIm5NlzFuxt4f6mDjwTDgfzu8oZngcALTmOkWbp7HSeWdjQeiy8JRaSOEpfzlIlqWoPxhRUX5Yniqkt8564VnA=="],
+
+    "@koromix/koffi-linux-ia32": ["@koromix/koffi-linux-ia32@3.0.2", "", { "os": "linux", "cpu": "ia32" }, "sha512-Le3JxJswxBhO3OeeSWA400/v2sTPwTWz/IIc6ARc4SbTGUcz2jm6jXXQviW01r5OvCQ+w2Q2T4PxP+eaRa2+fQ=="],
+
+    "@koromix/koffi-linux-loong64": ["@koromix/koffi-linux-loong64@3.0.2", "", { "os": "linux", "cpu": "none" }, "sha512-TiPOFy4OX0tLhKwL6oSOhDIhwd5b48x7nxCBT8u6IW+nLXMIo2j+jla1h9niQ8HVGknGOzu48k55KVl0YMsaew=="],
+
+    "@koromix/koffi-linux-riscv64": ["@koromix/koffi-linux-riscv64@3.0.2", "", { "os": "linux", "cpu": "none" }, "sha512-U44szVAHW4WKTV0s6K6rjeZEURJ0CFHbZC0Ik3lpzvEidbOu8dTft7OGNr4hhBvx/XaeLMCCebPLBoYZZNW2Dg=="],
+
+    "@koromix/koffi-linux-x64": ["@koromix/koffi-linux-x64@3.0.2", "", { "os": "linux", "cpu": "x64" }, "sha512-bm4qT+e59KWn4V/jK8uF1RV2k0/JJvmGPUj4qCJ3E9663H+6ZLqz1rpCdgXSEA95f5CNR3RWcgjQwxgKO9xFtQ=="],
+
+    "@koromix/koffi-openbsd-ia32": ["@koromix/koffi-openbsd-ia32@3.0.2", "", { "os": "openbsd", "cpu": "ia32" }, "sha512-tUu2LMSyeCSe1DbJKZrjGOKRQzDhj/RAw4rVdlHXlU/B26sdyKZjEwE3GxVlYDdEBX4FiYYmoVuG3BwGWSefCw=="],
+
+    "@koromix/koffi-openbsd-x64": ["@koromix/koffi-openbsd-x64@3.0.2", "", { "os": "openbsd", "cpu": "x64" }, "sha512-o4QZwsKIQvlMSIJaCXsu8d2sz4bbKEJrZhmnCeT/SKEU1VEiegmDn/I6DYrg5mOMDC15GWlUP1qP6AsVlrxqXA=="],
+
+    "@koromix/koffi-win32-ia32": ["@koromix/koffi-win32-ia32@3.0.2", "", { "os": "win32", "cpu": "ia32" }, "sha512-Yz/iP2xLaq8t3TFy5+f2Oww7rBpXgZ4YRexdYffSm2EwcnDeCtPudQSjIiKyEBdvDsU2vQetTrxyqDHStXXocw=="],
+
+    "@koromix/koffi-win32-x64": ["@koromix/koffi-win32-x64@3.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-zozoHzvSi61jch4sKqFi3ATsDC7lviFthoivzPKVk4VeJvFeSdqueKoYGHNXEzfhIXn9Y5K85l9a59nwfutkUA=="],
 
     "alwait": ["alwait@1.0.0", "", {}, "sha512-o+jEoGVTJyvYDT5mOWkj2i4IsOC7SNCWGc/+o6rAfGx1x3jCBIeFsCwgW/3ZiNJ2dE3Hr1lzxC2a++6dLRLGqQ=="],
 
@@ -98,7 +126,7 @@
 
     "core-util-is": ["core-util-is@1.0.3", "", {}, "sha512-ZQBvi1DcpJ4GDqanjucZ2Hj3wEO5pZDS89BWbkcrvdxksJorwUDDZamX9ldFkp9aw2lmBDLgkObEA4DWNJ9FYQ=="],
 
-    "dbcube": ["dbcube@5.2.2", "", { "dependencies": { "@dbcube/core": "^5.2.2", "@dbcube/query-builder": "^5.2.2" } }, "sha512-FFj99aLlYc3a5cMoHLjEdUzQlN4G5/ICUAAI1tXsMV9B0j4W8pgOWN1rW6e+fC+KfUEjxKD8RXQv9G71AzWHJA=="],
+    "dbcube": ["dbcube@5.2.3", "", { "dependencies": { "@dbcube/core": "^5.2.3", "@dbcube/query-builder": "^5.2.3" } }, "sha512-ezjT1K/8XJ15HGZOtwHu1G0NFd6Ss6Smp7KcK0WwzOsOTw+zM7J8yVZDnwvtloDqy1yXn2gSjTDGJaYuDxSZhw=="],
 
     "deasync": ["deasync@0.1.31", "", { "dependencies": { "bindings": "^1.5.0", "node-addon-api": "^1.7.1" } }, "sha512-/6/cXqkw4LPqBVK6H0Y3L4zT7yI3pxykxPXErQ2tDCw0LJyThWL5VpBCpUOWX0vPq2OnF1pzcXvlNnvCiOQJuA=="],
 
@@ -139,6 +167,8 @@
     "isarray": ["isarray@1.0.0", "", {}, "sha512-VLghIWNM6ELQzo7zwmcg0NmTVyWKYjvIeM83yjp0wRDTmUnrM678fQbcKBo6n2CJEF0szoG//ytg+TKla89ALQ=="],
 
     "jsonfile": ["jsonfile@6.2.0", "", { "dependencies": { "universalify": "^2.0.0" }, "optionalDependencies": { "graceful-fs": "^4.1.6" } }, "sha512-FGuPw30AdOIUTRMC2OMRtQV+jkVj2cfPqSeWXv1NEAJ1qZ5zb1X6z1mFhbfOB/iy3ssJCD+3KuZ8r8C3uVFlAg=="],
+
+    "koffi": ["koffi@3.0.2", "", { "optionalDependencies": { "@koromix/koffi-darwin-arm64": "3.0.2", "@koromix/koffi-darwin-x64": "3.0.2", "@koromix/koffi-freebsd-arm64": "3.0.2", "@koromix/koffi-freebsd-ia32": "3.0.2", "@koromix/koffi-freebsd-x64": "3.0.2", "@koromix/koffi-linux-arm64": "3.0.2", "@koromix/koffi-linux-ia32": "3.0.2", "@koromix/koffi-linux-loong64": "3.0.2", "@koromix/koffi-linux-riscv64": "3.0.2", "@koromix/koffi-linux-x64": "3.0.2", "@koromix/koffi-openbsd-ia32": "3.0.2", "@koromix/koffi-openbsd-x64": "3.0.2", "@koromix/koffi-win32-ia32": "3.0.2", "@koromix/koffi-win32-x64": "3.0.2" } }, "sha512-YS4sGzlVMhFNNkKbkB3tcLKJxH9WGP3jHTxi4Eyx+ieMRKVz4K2i+6rebYr9ngHN36jhIW6YXnxkzBeOQ51lsw=="],
 
     "log-symbols": ["log-symbols@4.1.0", "", { "dependencies": { "chalk": "^4.1.0", "is-unicode-supported": "^0.1.0" } }, "sha512-8XPvpAA8uyhfteu8pIvQxpJZ7SYYdpUivZpGy6sFsBuKRY/7rQGavedeB8aK+Zkyq6upMFVL/9AW6vOYzfRyLg=="],
 
