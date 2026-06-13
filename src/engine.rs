@@ -1203,6 +1203,14 @@ macro_rules! bind_json_params {
                 serde_json::Value::Null => q.bind(None::<String>),
                 serde_json::Value::Bool(b) => q.bind(*b),
                 serde_json::Value::Number(n) => {
+                    // Bind exacto por tipo de valor: enteros como i64 (preserva el
+                    // uso del índice btree en columnas int), floats como f64. La
+                    // estabilidad de tipo del prepared statement la garantiza el
+                    // cast `::double precision` que SqlParams::bind añade a los
+                    // placeholders de valores float en Postgres (ver SqlParams),
+                    // de modo que las queries con valor entero y con valor float
+                    // generan SQL distinto → statements cacheados distintos, sin
+                    // que un int8 fijado trunque un float posterior.
                     if let Some(i) = n.as_i64() {
                         q.bind(i)
                     } else {
@@ -1237,8 +1245,28 @@ impl SqlParams {
             }
             other => other.clone(),
         };
+        // ¿El valor es float? (Number sin representación entera exacta.)
+        let is_float = matches!(&stored, serde_json::Value::Number(n) if n.as_i64().is_none());
         self.params.push(stored);
-        if self.pg { format!("${}", self.params.len()) } else { "?".to_string() }
+        if self.pg {
+            // Type-stability del prepared statement cacheado: en Postgres sqlx
+            // fija el tipo del parámetro al del PRIMER bind sobre ese SQL y, en
+            // los siguientes usos, castea el valor a ese tipo. Si el statement
+            // `WHERE num = $1` se cachea con un entero (int8), un float posterior
+            // (-99999.5) se truncaría a -99999 y la fila no haría match (bug
+            // dependiente de la conexión del pool). Añadiendo `::double precision`
+            // SOLO a los placeholders de valores float, las queries con valor
+            // entero y con valor float generan SQL distinto → statements distintos,
+            // cada uno con su tipo consistente. Los enteros quedan como `$N` puro,
+            // preservando el uso del índice btree (columna int = $N int8).
+            if is_float {
+                format!("${}::double precision", self.params.len())
+            } else {
+                format!("${}", self.params.len())
+            }
+        } else {
+            "?".to_string()
+        }
     }
 }
 
@@ -2757,9 +2785,13 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
 
     match dml.query_type.as_str() {
         "select" => {
-            let query = translate_dml_to_sql(dml, "postgresql")?;
+            // Bind params: el SQL es idéntico entre llamadas (`WHERE "id" = $1`)
+            // → sqlx cachea el prepared statement por conexión y solo manda
+            // BIND+EXECUTE. Con valores interpolados cada query era un string
+            // único y pagaba PARSE+DESCRIBE cada vez (~1.5ms de overhead).
+            let (query, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
             let mut data = Vec::new();
 
             for row in rows {
@@ -2779,12 +2811,13 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
             })
         }
         "insert" => {
-            // RETURNING *: una sola query devuelve las filas insertadas
-            // (antes: INSERT + SELECT por uuid = 2 round-trips a la DB)
+            // RETURNING *: una sola query devuelve las filas insertadas.
+            // Bind params: prepared statement reutilizable.
             let _ = &uuids;
-            let query = format!("{} RETURNING *", translate_dml_to_sql(dml, "postgresql")?);
+            let (base, params) = translate_dml_to_sql_params(dml, "postgresql")?;
+            let query = format!("{} RETURNING *", base);
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
             let mut data = Vec::new();
             for row in rows {
                 let mut record = serde_json::Map::new();
@@ -2823,9 +2856,9 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, pool: &Pool<Postgres>) -> 
             })
         }
         _ => {
-            let query = translate_dml_to_sql(dml, "postgresql")?;
+            let (query, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let result = sqlx::query(&query).execute(pool).await?;
+            let result = bind_json_params!(sqlx::query(&query), &params).execute(pool).await?;
             Ok(QueryResult {
                 success: true,
                 data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
@@ -2845,9 +2878,10 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
 
     match dml.query_type.as_str() {
         "select" => {
-            let query = translate_dml_to_sql(dml, "sqlite")?;
+            // Bind params → prepared statement reutilizable (ver Postgres)
+            let (query, params) = translate_dml_to_sql_params(dml, "sqlite")?;
             vlog!("🔍 Generated SQLite query: {}", query);
-            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
             let mut data = Vec::new();
 
             for row in rows {
@@ -2868,11 +2902,12 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
         }
         "insert" => {
             // RETURNING * (SQLite ≥ 3.35): una sola query devuelve las filas
-            // insertadas (antes: INSERT + SELECT por uuid = 2 round-trips)
+            // insertadas. Bind params → prepared statement reutilizable.
             let _ = &uuids;
-            let query = format!("{} RETURNING *", translate_dml_to_sql(dml, "sqlite")?);
+            let (base, params) = translate_dml_to_sql_params(dml, "sqlite")?;
+            let query = format!("{} RETURNING *", base);
             vlog!("🔍 Generated SQLite query: {}", query);
-            let rows = sqlx::query(&query).fetch_all(pool).await?;
+            let rows = bind_json_params!(sqlx::query(&query), &params).fetch_all(pool).await?;
             let mut data = Vec::new();
             for row in rows {
                 let mut record = serde_json::Map::new();
@@ -2908,9 +2943,9 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
             })
         }
         _ => {
-            let query = translate_dml_to_sql(dml, "sqlite")?;
+            let (query, params) = translate_dml_to_sql_params(dml, "sqlite")?;
             vlog!("🔍 Generated SQLite query: {}", query);
-            let result = sqlx::query(&query).execute(pool).await?;
+            let result = bind_json_params!(sqlx::query(&query), &params).execute(pool).await?;
             Ok(QueryResult {
                 success: true,
                 data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
