@@ -460,42 +460,55 @@ class Downloader {
 
     private static extractBinary(zipPath: string, outputPath: string, prefix: string): Promise<void> {
         return new Promise((resolve, reject) => {
-            let extracted = false;
+            // Los ZIPs traen el binario principal (primer archivo) y, desde
+            // v1.1.0, también la cdylib embebida (query-engine-embedded-*.dll/
+            // .so/.dylib). El binario va a outputPath; el resto conserva su
+            // nombre junto a él.
+            const outDir = path.dirname(outputPath);
+            let extracted = 0;
+            const pending: Promise<void>[] = [];
 
             fs.createReadStream(zipPath)
                 .pipe(unzipper.Parse())
                 .on('entry', (entry: unzipper.Entry) => {
-                    if (entry.type === 'File' && !extracted) {
-                        extracted = true;
-                        const writeStream = fs.createWriteStream(outputPath);
+                    if (entry.type !== 'File') {
+                        entry.autodrain();
+                        return;
+                    }
+                    const isMain = extracted === 0;
+                    extracted++;
+                    const target = isMain ? outputPath : path.join(outDir, path.basename(entry.path));
 
+                    pending.push(new Promise<void>((res, rej) => {
+                        const writeStream = fs.createWriteStream(target);
                         entry.pipe(writeStream);
-
                         writeStream.on('finish', () => {
                             if (process.platform !== 'win32') {
-                                fs.chmodSync(outputPath, 0o755);
+                                try { fs.chmodSync(target, 0o755); } catch { /* fs sin permisos */ }
                             }
-                            this.cleanupFile(zipPath);
-                            resolve();
+                            res();
                         });
-
-                        writeStream.on('error', (err: Error) => {
-                            this.cleanupFile(zipPath);
-                            reject(err);
-                        });
-                    } else {
-                        entry.autodrain();
-                    }
+                        writeStream.on('error', rej);
+                    }));
                 })
                 .on('error', (err: Error) => {
                     this.cleanupFile(zipPath);
                     reject(err);
                 })
                 .on('close', () => {
-                    if (!extracted) {
-                        this.cleanupFile(zipPath);
-                        reject(new Error(`No se encontró archivo válido en el ZIP para ${prefix}`));
-                    }
+                    Promise.all(pending)
+                        .then(() => {
+                            this.cleanupFile(zipPath);
+                            if (extracted === 0) {
+                                reject(new Error(`No se encontró archivo válido en el ZIP para ${prefix}`));
+                            } else {
+                                resolve();
+                            }
+                        })
+                        .catch((err) => {
+                            this.cleanupFile(zipPath);
+                            reject(err);
+                        });
                 });
         });
     }

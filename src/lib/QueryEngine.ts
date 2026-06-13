@@ -1,6 +1,7 @@
 import path from "path";
 import { Binary } from "./Binary";
 import { Config as ConfigClass } from './Config';
+import { EmbeddedEngine } from './EmbeddedEngine';
 import { ProcessResponse, ResponseEngine } from "../@types/Engine";
 import { BinaryType } from "../@types/Binary";
 import { createRequire } from 'module';
@@ -185,29 +186,46 @@ class QueryEngine {
         return command;
     }
 
+    /** El motor embebido (FFI) es el camino por defecto cuando la librería
+     *  nativa está disponible; el daemon TCP queda como fallback y como modo
+     *  multi-proceso explícito. */
+    private useEmbedded(): boolean {
+        return EmbeddedEngine.available();
+    }
+
     /**
-     * Executes a DML plan over the persistent TCP server.
+     * Executes a DML plan. Embedded engine when available (in-process FFI,
+     * no network hop); persistent TCP daemon otherwise.
      * Pass txId to run it inside an active transaction.
      */
     async executeDml(dml: object, txId?: string): Promise<ResponseEngine> {
-        const command: Record<string, any> = { action: 'execute', dml: JSON.stringify(dml) };
+        if (this.useEmbedded()) {
+            return EmbeddedEngine.executeDml(this.connectionId, this.config, dml, txId);
+        }
+        // El DML viaja como objeto dentro del comando: una sola serialización
+        // (el server acepta objeto; el string anidado queda para clientes legacy)
+        const command: Record<string, any> = { action: 'execute', dml };
         if (txId) command.tx_id = txId;
         return this.executeWithTcpServer(command);
     }
 
     /**
-     * Executes raw SQL (or a MongoDB command document) with bound parameters
-     * over the persistent TCP server.
+     * Executes raw SQL (or a MongoDB command document) with bound parameters.
      */
     async rawQuery(query: string, params: any[] = [], txId?: string): Promise<ResponseEngine> {
+        if (this.useEmbedded()) {
+            return EmbeddedEngine.rawQuery(this.connectionId, this.config, query, params, txId);
+        }
         const command: Record<string, any> = { action: 'raw', query, params };
         if (txId) command.tx_id = txId;
         return this.executeWithTcpServer(command);
     }
 
-    /** Starts a server-side transaction and returns its id. */
+    /** Starts a transaction and returns its id. */
     async beginTransaction(): Promise<string> {
-        const res = await this.executeWithTcpServer({ action: 'begin' });
+        const res = this.useEmbedded()
+            ? await EmbeddedEngine.begin(this.connectionId, this.config)
+            : await this.executeWithTcpServer({ action: 'begin' });
         if (res.status !== 200 || !res.data?.tx_id) {
             throw new Error(String(res.message || 'Failed to begin transaction (update the query-engine binary: npx dbcube update)'));
         }
@@ -215,12 +233,16 @@ class QueryEngine {
     }
 
     async commitTransaction(txId: string): Promise<void> {
-        const res = await this.executeWithTcpServer({ action: 'commit', tx_id: txId });
+        const res = this.useEmbedded()
+            ? await EmbeddedEngine.commit(this.connectionId, this.config, txId)
+            : await this.executeWithTcpServer({ action: 'commit', tx_id: txId });
         if (res.status !== 200) throw new Error(String(res.message || 'Failed to commit transaction'));
     }
 
     async rollbackTransaction(txId: string): Promise<void> {
-        const res = await this.executeWithTcpServer({ action: 'rollback', tx_id: txId });
+        const res = this.useEmbedded()
+            ? await EmbeddedEngine.rollback(this.connectionId, this.config, txId)
+            : await this.executeWithTcpServer({ action: 'rollback', tx_id: txId });
         if (res.status !== 200) throw new Error(String(res.message || 'Failed to rollback transaction'));
     }
 
@@ -608,6 +630,9 @@ class QueryEngine {
     }
 
     async disconnect(): Promise<ResponseEngine> {
+        // Liberar la conexión del motor embebido si existe
+        await EmbeddedEngine.disconnect(this.connectionId);
+
         // Cerrar todos los sockets del pool
         const pool = socketPools.get(this.connectionId);
         if (pool) {

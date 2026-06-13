@@ -245,7 +245,7 @@ export class DaemonClient {
     }
 
     async execute(dml: object, txId?: string): Promise<DaemonResponse> {
-        const payload: Record<string, any> = { action: 'execute', dml: JSON.stringify(dml) };
+        const payload: Record<string, any> = { action: 'execute', dml };
         if (txId) payload.tx_id = txId;
         return this.send(payload);
     }
