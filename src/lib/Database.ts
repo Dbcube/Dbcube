@@ -82,6 +82,41 @@ export class Database {
         }
     }
 
+    /**
+     * Atomic batch: every write queued in the callback runs inside ONE
+     * transaction with a SINGLE engine round-trip (begin/commit included).
+     * The callback is synchronous — writes are collected, not awaited.
+     * Any failure rolls back everything.
+     *
+     * This is the fastest way to run a sequence of writes atomically.
+     * For transactions that need to READ intermediate results, use
+     * `transaction()` (interactive) instead. Triggers/computed fields do
+     * not run in batch mode.
+     *
+     * @example
+     * await db.batch(b => {
+     *     b.table('accounts').where('id', '=', 1).decrement('balance', 200);
+     *     b.table('accounts').where('id', '=', 2).increment('balance', 200);
+     * });
+     */
+    async batch(builder: (b: Database) => void): Promise<MutationInfo[][]> {
+        const ops: DML[] = [];
+        const collector = new Database(this.name);
+        collector.engine = this.engine;
+        collector.computedFields = this.computedFields;
+        collector.triggers = this.triggers;
+        (collector as any)._collectInto = ops;
+        builder(collector);
+        if (ops.length === 0) return [];
+
+        const response = await this.engine.executeBatch(ops);
+        if (response.status !== 200) {
+            returnFormattedError(response.status, response.message);
+            throw new Error(String(response.message));
+        }
+        return response.data as MutationInfo[][];
+    }
+
     async useComputes(): Promise<Database> {
         const newDatabase = new Database(this.name); 
         const arrayComputedFields = await ComputedFieldProcessor.getComputedFields(this.name);
@@ -149,7 +184,10 @@ export class Database {
      * const columns = await db.table('users').columns().get();
      */
     table<T extends DatabaseRecord = DatabaseRecord>(tableName: string): Table<T> {
-        return new Table<T>(this, this.name, tableName, this.engine, this.computedFields, this.triggers, this.txId);
+        const t = new Table<T>(this, this.name, tableName, this.engine, this.computedFields, this.triggers, this.txId);
+        const sink = (this as any)._collectInto;
+        if (sink) t._batchSink = sink;
+        return t;
     }
 
     private setComputedFields(computedFields: ComputedFieldConfig[]){
@@ -179,6 +217,9 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
     private relations: { name: string; options: RelationOptions }[] = [];
     /** Builders de grupo mutan en sitio (ver clone()) */
     private _mutable = false;
+    /** En modo batch (db.batch) las escrituras se encolan aquí en vez de
+     *  ejecutarse: toda la transacción viaja al engine en UN solo cruce. */
+    _batchSink: DML[] | null = null;
 
     private instance: Database;
 
@@ -951,7 +992,6 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * console.log(newUsers); // [{ id: 3, name: 'Alice', age: 28 }, { id: 4, name: 'Bob', age: 32 }]
      */
     async insert(data: Partial<T>[]): Promise<T[]> {
-        const clone = this.clone();
         if (!Array.isArray(data)) {
             throw new Error('The insert method requires an array of objects with key-value pairs.');
         }
@@ -960,6 +1000,25 @@ clone.dml.columns = [`MIN(${column}) AS min`];
             throw new Error('The array must contain only valid objects.');
         }
 
+        // Modo batch: encolar y salir (los triggers/computes no aplican en batch)
+        if (this._batchSink) {
+            this._batchSink.push({ ...this.dml, type: 'insert', data });
+            return undefined as any;
+        }
+
+        // Hot path: sin triggers ni computed fields no hay nada que orquestar —
+        // ejecutar directo sin la cadena de clones ni getResponse
+        if (this.triggers.length === 0 && this.computedFields.length === 0) {
+            const dml: DML = { ...this.dml, type: 'insert', data };
+            const response = await this.engine.executeDml(dml, this.txId ?? undefined);
+            if (response.status != 200) {
+                returnFormattedError(response.status, response.message);
+                throw new Error(String(response.message));
+            }
+            return (response.data ?? data) as T[];
+        }
+
+        const clone = this.clone();
         clone.dml.type = 'insert';
         clone.dml.data = data;
 
@@ -981,15 +1040,30 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * console.log(result); // { affectedRows: 1 }
      */
     async update(data: Partial<T>): Promise<MutationInfo[]> {
-        const clone = this.clone();
         if (typeof data !== 'object' || Array.isArray(data)) {
             throw new Error('The update method requires an object with key-value pairs.');
         }
 
-        if (clone.dml.where.length === 0) {
+        if (this.dml.where.length === 0) {
             throw new Error('You must specify at least one WHERE condition to perform an update.');
         }
 
+        if (this._batchSink) {
+            this._batchSink.push({ ...this.dml, type: 'update', data });
+            return undefined as any;
+        }
+
+        if (this.triggers.length === 0 && this.computedFields.length === 0) {
+            const dml: DML = { ...this.dml, type: 'update', data };
+            const response = await this.engine.executeDml(dml, this.txId ?? undefined);
+            if (response.status != 200) {
+                returnFormattedError(response.status, response.message);
+                throw new Error(String(response.message));
+            }
+            return response.data as MutationInfo[];
+        }
+
+        const clone = this.clone();
         clone.dml.type = 'update';
         clone.dml.data = data;
 
@@ -1006,11 +1080,26 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * console.log(result); // { affectedRows: 1 }
      */
     async delete(): Promise<MutationInfo[]> {
-        const clone = this.clone();
-        if (clone.dml.where.length === 0) {
+        if (this.dml.where.length === 0) {
             throw new Error('You must specify at least one WHERE condition to perform a delete.');
         }
 
+        if (this._batchSink) {
+            this._batchSink.push({ ...this.dml, type: 'delete', data: null });
+            return undefined as any;
+        }
+
+        if (this.triggers.length === 0 && this.computedFields.length === 0) {
+            const dml: DML = { ...this.dml, type: 'delete', data: null };
+            const response = await this.engine.executeDml(dml, this.txId ?? undefined);
+            if (response.status != 200) {
+                returnFormattedError(response.status, response.message);
+                throw new Error(String(response.message));
+            }
+            return response.data as MutationInfo[];
+        }
+
+        const clone = this.clone();
         clone.dml.type = 'delete';
 
         const deleteData = await clone.getResponse(clone.dml, 'Delete');
@@ -1174,12 +1263,29 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * await db.table('posts').where('id', '=', 1).increment('views', 1, { last_viewed_at: new Date().toISOString() });
      */
     async increment(column: string, amount: number = 1, extra: Partial<T> = {}): Promise<MutationInfo[]> {
-        const clone = this.clone();
-        if (clone.dml.where.length === 0) {
+        if (this.dml.where.length === 0) {
             throw new Error('You must specify at least one WHERE condition to perform an increment.');
         }
+        const data = { ...extra, [column]: { $inc: Number(amount) } };
+
+        if (this._batchSink) {
+            this._batchSink.push({ ...this.dml, type: 'update', data });
+            return undefined as any;
+        }
+
+        if (this.triggers.length === 0 && this.computedFields.length === 0) {
+            const dml: DML = { ...this.dml, type: 'update', data };
+            const response = await this.engine.executeDml(dml, this.txId ?? undefined);
+            if (response.status != 200) {
+                returnFormattedError(response.status, response.message);
+                throw new Error(String(response.message));
+            }
+            return response.data as MutationInfo[];
+        }
+
+        const clone = this.clone();
         clone.dml.type = 'update';
-        clone.dml.data = { ...extra, [column]: { $inc: Number(amount) } };
+        clone.dml.data = data;
         return clone.getResponse();
     }
 
@@ -1508,6 +1614,7 @@ clone.dml.columns = [`MIN(${column}) AS min`];
         const cloned = Object.create(Object.getPrototypeOf(this));
         cloned.engine = this.engine;
         cloned.instance = this.instance;
+        cloned._batchSink = this._batchSink; // el modo batch sobrevive a la cadena de where()
         cloned.nextType = this.nextType;
         cloned.computedFields = this.computedFields;
         cloned.trigger = this.trigger;
