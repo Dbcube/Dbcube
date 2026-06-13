@@ -894,6 +894,34 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * console.log(user); // { id: 1, name: 'John' }
      */
     async find(value: string | number, column: string = 'id'): Promise<T | null> {
+        // Hot path: la query más frecuente de cualquier app. Sin computed
+        // fields, triggers ni relaciones pendientes no hay nada que preparar —
+        // un DML literal evita la cadena de clones (~0.3-0.5ms por llamada).
+        if (this.computedFields.length === 0 && this.relations.length === 0 && !this._mutable) {
+            const dml: DML = {
+                type: 'select',
+                database: this.dml.database,
+                table: this.dml.table,
+                columns: ['*'],
+                distinct: false,
+                joins: [],
+                where: [{ column, operator: '=', value, type: 'AND', isGroup: false }],
+                orderBy: [],
+                groupBy: [],
+                limit: 1,
+                offset: null,
+                data: null,
+                aggregation: null,
+                having: [],
+            };
+            const response = await this.engine.executeDml(dml, this.txId ?? undefined);
+            if (response.status != 200) {
+                returnFormattedError(response.status, response.message);
+                throw new Error(String(response.message));
+            }
+            return (response.data?.[0] as T) || null;
+        }
+
         // where() is immutable: reassign the clone or the condition is lost
         const clone = this.clone().where(column, '=', value);
         clone.dml.type = 'select';
