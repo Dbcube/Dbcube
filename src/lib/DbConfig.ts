@@ -1,4 +1,4 @@
-import { SqliteExecutor } from './SqliteExecutor';
+import { QueryEngine } from './QueryEngine';
 import * as path from 'path';
 import fs from 'fs';
 
@@ -19,167 +19,89 @@ interface QueryResult {
     data: any | null;
 }
 
-interface RunResult {
-    changes: number;
-    lastID: number;
-}
-
 interface ParametrizedQueryResult {
     query: string;
     parameters: any[];
 }
 
+// La base interna de DBCube (computed fields, triggers y schemas registrados)
+// es un SQLite en `.dbcube/<database>.db`. Antes la leía un binario aparte
+// (sqlite-engine, un proceso por query); ahora va por el MISMO query-engine que
+// el resto de consultas SQLite — in-process vía el addon embebido (o el daemon
+// como fallback). Un binario menos que compilar/versionar/descargar.
 class SQLite {
-    private executor: SqliteExecutor | null = null;
-    private database?: string;
-    
+    private database: string;
+    private engine: QueryEngine | null = null;
+
     constructor(config: DatabaseConfig) {
-        this.database = config.DATABASE;
+        this.database = config.DATABASE || 'config';
+    }
+
+    /** Ruta del archivo SQLite interno (.dbcube/<database>.db). */
+    private dbFilePath(): string {
+        return path.join(rootPath, this.database + '.db');
+    }
+
+    /** QueryEngine sqlite apuntando al archivo interno, con config explícito
+     *  (no vive en dbcube.config.js). La ruta relativa `.dbcube/<db>` deja que
+     *  QueryEngine le añada `.db` → `.dbcube/<db>.db`, relativo al CWD. */
+    private getEngine(): QueryEngine {
+        if (!this.engine) {
+            const relativeDb = path.join('.dbcube', this.database).replace(/\\/g, '/');
+            this.engine = new QueryEngine(`dbcube-internal-${this.database}`, 30000, {
+                type: 'sqlite',
+                config: { DATABASE: relativeDb },
+            });
+        }
+        return this.engine;
     }
 
     async ifExist(): Promise<Boolean> {
-        if (this.database) {
-            const dbPath = this.database || ':memory:';
-            const configPath = path.join(rootPath, dbPath + ".db");
-            
-            // Create .dbcube directory if it doesn't exist
-            if (!fs.existsSync(rootPath)) {
-                fs.mkdirSync(rootPath, { recursive: true });
-            }
-            
-            if (fs.existsSync(configPath)) {
-                return true;
-            }
-            
-            // También verificar usando el executor
-            if (!this.executor) {
-                this.executor = new SqliteExecutor(configPath);
-            }
-            return await this.executor.exists();
+        // Crear .dbcube si no existe (no crea el .db: eso lo hace schema-engine)
+        if (!fs.existsSync(rootPath)) {
+            fs.mkdirSync(rootPath, { recursive: true });
         }
-        return false;
+        return fs.existsSync(this.dbFilePath());
     }
 
-    async connect(): Promise<SqliteExecutor> {
-        return new Promise(async (resolve, reject) => {
-            try {
-                if (!this.executor) {
-                    const dbPath = this.database || ':memory:';
-                    const configPath = path.join(rootPath, dbPath + ".db");
-                    
-                    // Create .dbcube directory if it doesn't exist
-                    if (!fs.existsSync(rootPath)) {
-                        fs.mkdirSync(rootPath, { recursive: true });
-                    }
-                    
-                    this.executor = new SqliteExecutor(configPath);
-                    const connected = await this.executor.connect();
-                    
-                    if (!connected) {
-                        throw new Error('Failed to connect to SQLite database');
-                    }
-                }
-                resolve(this.executor);
-            } catch (error) {
-                reject(error);
-            }
-        });
+    async connect(): Promise<QueryEngine> {
+        if (!fs.existsSync(rootPath)) {
+            fs.mkdirSync(rootPath, { recursive: true });
+        }
+        return this.getEngine();
     }
 
     async disconnect(): Promise<void> {
-        return new Promise((resolve) => {
-            if (this.executor) {
-                // SQLiteExecutor no necesita cerrar conexión persistente
-                this.executor = null;
-            }
-            resolve();
-        });
+        // Mantenemos el handle caliente entre llamadas (no hay proceso que matar).
+        // El engine embebido reutiliza la conexión por connectionId.
     }
 
     async query(sqlQuery: string): Promise<QueryResult> {
-        return new Promise(async (resolve) => {
-            try {
-                if (typeof sqlQuery !== 'string') {
-                    throw new Error('The SQL query must be a string.');
-                }
-                
-                if (!this.executor) {
-                    await this.connect();
-                }
-                
-                if (!this.executor) {
-                    throw new Error('Database connection is not available.');
-                }
-                
-                // Usar queryMultiple que maneja múltiples comandos SQL
-                const result = await this.executor.queryMultiple(sqlQuery);
-                
-                if (result.status === 'error') {
-                    resolve({
-                        status: 'error',
-                        message: result.message,
-                        data: null,
-                    });
-                } else {
-                    resolve({
-                        status: 'success',
-                        message: 'Query executed successfully',
-                        data: result.data,
-                    });
-                }
-            } catch (error) {
-                resolve({
-                    status: 'error',
-                    message: (error as Error).message || 'An error occurred while executing the query.',
-                    data: null,
-                });
-            }
-        });
+        return this.queryWithParameters(sqlQuery, []);
     }
 
     async queryWithParameters(sqlQuery: string, params: any[] = []): Promise<QueryResult> {
-        return new Promise(async (resolve) => {
-            try {
-                if (typeof sqlQuery !== 'string') {
-                    throw new Error('The SQL query must be a string.');
-                }
-                
-                if (!Array.isArray(params)) {
-                    throw new Error('Parameters must be an array.');
-                }
-                
-                if (!this.executor) {
-                    await this.connect();
-                }
-                
-                if (!this.executor) {
-                    throw new Error('Database connection is not available.');
-                }
-                
-                const result = await this.executor.query(sqlQuery, params);
-                
-                if (result.status === 'error') {
-                    resolve({
-                        status: 'error',
-                        message: result.message,
-                        data: null,
-                    });
-                } else {
-                    resolve({
-                        status: 'success',
-                        message: 'Query executed successfully',
-                        data: result.data,
-                    });
-                }
-            } catch (error) {
-                console.log(error);
-                resolve({
-                    status: 'error',
-                    message: (error as Error).message || 'An error occurred while executing the query.',
-                    data: null,
-                });
+        try {
+            if (typeof sqlQuery !== 'string') {
+                throw new Error('The SQL query must be a string.');
             }
-        });
+            if (!Array.isArray(params)) {
+                throw new Error('Parameters must be an array.');
+            }
+
+            const response = await this.getEngine().rawQuery(sqlQuery, params);
+
+            if (response.status !== 200) {
+                return { status: 'error', message: response.message || 'Query failed', data: null };
+            }
+            return { status: 'success', message: 'Query executed successfully', data: response.data };
+        } catch (error) {
+            return {
+                status: 'error',
+                message: (error as Error).message || 'An error occurred while executing the query.',
+                data: null,
+            };
+        }
     }
 
     convertToParameterizedQuery(sql: string): ParametrizedQueryResult {

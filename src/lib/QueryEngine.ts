@@ -36,9 +36,12 @@ class QueryEngine {
     private connectionId: string;
     private tcpPort: number;
 
-    constructor(name: string, timeout = 30000) {
+    constructor(name: string, timeout = 30000, explicitConfig?: any) {
         this.name = name;
-        this.config = this.setConfig(name);
+        // `explicitConfig` permite conexiones internas que NO viven en
+        // dbcube.config.js (p. ej. el config.db de DBCube). El resto resuelve
+        // su config por nombre desde dbcube.config.js.
+        this.config = explicitConfig ?? this.setConfig(name);
         this.arguments = this.setArguments();
         // daemon.requestTimeoutMs de dbcube.config.js manda sobre el default
         this.timeout = this.config?.daemon?.requestTimeoutMs ?? timeout;

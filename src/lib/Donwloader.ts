@@ -31,14 +31,13 @@ class Downloader {
     private static currentSpinner: any = null;
     private static readonly VERSION_URLS = {
         query: 'https://raw.githubusercontent.com/Dbcube/binaries/main/query-engines.json',
-        schema: 'https://raw.githubusercontent.com/Dbcube/binaries/main/schema-engines.json',
-        sqlite: 'https://raw.githubusercontent.com/Dbcube/binaries/main/sqlite-engines.json'
+        schema: 'https://raw.githubusercontent.com/Dbcube/binaries/main/schema-engines.json'
     };
 
     /**
      * Fetch latest version from GitHub
      */
-    private static async fetchLatestVersion(prefix: 'query' | 'schema' | 'sqlite'): Promise<string> {
+    private static async fetchLatestVersion(prefix: 'query' | 'schema'): Promise<string> {
         const url = this.VERSION_URLS[prefix];
 
         return new Promise((resolve, reject) => {
@@ -187,7 +186,7 @@ class Downloader {
     /**
      * Get binary info with actual version from GitHub
      */
-    static async getWithVersion(prefix: 'query' | 'schema' | 'sqlite'): Promise<BinaryType & { name: string; url: string; version: string }> {
+    static async getWithVersion(prefix: 'query' | 'schema'): Promise<BinaryType & { name: string; url: string; version: string }> {
         const arch = new Arquitecture();
         const platform = arch.getPlatform();
         const architecture = arch.getArchitecture();
@@ -242,10 +241,11 @@ class Downloader {
             spinner: 'dots12'
         }).start();
 
-        const binariesToProcess: Array<{ prefix: 'query' | 'schema' | 'sqlite'; needsUpdate: boolean; localVersion: string | null; remoteVersion: string }> = [];
+        const binariesToProcess: Array<{ prefix: 'query' | 'schema'; needsUpdate: boolean; localVersion: string | null; remoteVersion: string }> = [];
 
-        // Check versions for all engines
-        for (const prefix of ['query', 'schema', 'sqlite'] as const) {
+        // Check versions for all engines (sqlite-engine retirado: el config.db
+        // interno ahora lo lee el query-engine)
+        for (const prefix of ['query', 'schema'] as const) {
             try {
                 const localVersion = this.getLocalVersion(binDir, prefix);
                 const remoteVersion = await this.fetchLatestVersion(prefix);
