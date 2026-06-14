@@ -242,6 +242,9 @@ export class EmbeddedEngine {
                 port: config.config.PORT != null ? Number(config.config.PORT) : undefined,
                 user: config.config.USER,
                 password: config.config.PASSWORD,
+                // Connection string (Supabase/PlanetScale/Atlas...). Si está
+                // presente, el engine la usa y aplica TLS.
+                url: config.config.URL,
                 maxConnections: config.pool?.maxConnections,
                 minConnections: config.pool?.minConnections,
                 acquireTimeoutMs: config.pool?.acquireTimeoutMs,

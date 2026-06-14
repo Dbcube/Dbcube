@@ -126,17 +126,21 @@ class Engine {
             args = [
                 '--id', 'dbcube-' + this.name,
                 '--database-ref', this.name,
-                '--database', this.config.config.DATABASE,
-                '--host', this.config.config.HOST,
-                '--port', String(this.config.config.PORT),
+                '--database', this.config.config.DATABASE ?? '',
                 '--motor', motor
             ];
-            // Credenciales opcionales (p. ej. MongoDB local sin auth)
-            if (this.config.config.USER != null && this.config.config.USER !== '') {
-                args.push('--user', this.config.config.USER);
-            }
-            if (this.config.config.PASSWORD != null && this.config.config.PASSWORD !== '') {
-                args.push('--password', this.config.config.PASSWORD);
+            // Connection string (Supabase/PlanetScale/Atlas...): si está, aporta
+            // host/credenciales/TLS; si no, se pasan los campos sueltos.
+            if (this.config.config.URL != null && this.config.config.URL !== '') {
+                args.push('--url', this.config.config.URL);
+            } else {
+                args.push('--host', this.config.config.HOST, '--port', String(this.config.config.PORT));
+                if (this.config.config.USER != null && this.config.config.USER !== '') {
+                    args.push('--user', this.config.config.USER);
+                }
+                if (this.config.config.PASSWORD != null && this.config.config.PASSWORD !== '') {
+                    args.push('--password', this.config.config.PASSWORD);
+                }
             }
         }
         return args;

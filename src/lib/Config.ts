@@ -12,6 +12,15 @@ export interface DatabaseConnectionConfig {
   DATABASE: string;
   /** Port (not used by SQLite) */
   PORT?: number | string;
+  /**
+   * Full connection string. When set, it overrides HOST/USER/PASSWORD/PORT and
+   * enables TLS for cloud databases:
+   *   postgresql://user:pass@host:5432/db?sslmode=require   (Supabase/Neon/RDS)
+   *   mysql://user:pass@host:3306/db?ssl-mode=REQUIRED       (PlanetScale/Aiven)
+   *   mongodb+srv://user:pass@cluster.mongodb.net/db         (Atlas)
+   * For MongoDB also set DATABASE to select the database.
+   */
+  URL?: string;
 }
 
 /**

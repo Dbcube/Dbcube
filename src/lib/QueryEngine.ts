@@ -47,7 +47,7 @@ class QueryEngine {
         this.arguments = this.setArguments();
         // daemon.requestTimeoutMs de dbcube.config.js manda sobre el default
         this.timeout = this.config?.daemon?.requestTimeoutMs ?? timeout;
-        this.connectionId = `${name}_query_engine_${this.config.type}_${this.config.config.DATABASE}_${this.config.config.HOST || 'localhost'}`;
+        this.connectionId = `${name}_query_engine_${this.config.type}_${this.config.config.DATABASE ?? ''}_${this.config.config.HOST || this.config.config.URL || 'localhost'}`;
         this.tcpPort = this.generatePort();
     }
 
@@ -100,17 +100,22 @@ class QueryEngine {
             args = [
                 '--id', 'dbcube-' + this.name,
                 '--database-ref', this.name,
-                '--database', this.config.config.DATABASE,
-                '--host', this.config.config.HOST,
-                '--port', String(this.config.config.PORT),
+                '--database', this.config.config.DATABASE ?? '',
                 '--motor', motor
             ];
-            // Credenciales opcionales (p. ej. MongoDB local sin auth)
-            if (this.config.config.USER != null && this.config.config.USER !== '') {
-                args.push('--user', this.config.config.USER);
-            }
-            if (this.config.config.PASSWORD != null && this.config.config.PASSWORD !== '') {
-                args.push('--password', this.config.config.PASSWORD);
+            // Connection string (Supabase/PlanetScale/Atlas...): si está, aporta
+            // host/credenciales/TLS; si no, se pasan los campos sueltos.
+            if (this.config.config.URL != null && this.config.config.URL !== '') {
+                args.push('--url', this.config.config.URL);
+            } else {
+                args.push('--host', this.config.config.HOST, '--port', String(this.config.config.PORT));
+                // Credenciales opcionales (p. ej. MongoDB local sin auth)
+                if (this.config.config.USER != null && this.config.config.USER !== '') {
+                    args.push('--user', this.config.config.USER);
+                }
+                if (this.config.config.PASSWORD != null && this.config.config.PASSWORD !== '') {
+                    args.push('--password', this.config.config.PASSWORD);
+                }
             }
         }
 
