@@ -19,8 +19,11 @@ export interface DatabaseConnectionConfig {
    *   mysql://user:pass@host:3306/db?ssl-mode=REQUIRED       (PlanetScale/Aiven)
    *   mongodb+srv://user:pass@cluster.mongodb.net/db         (Atlas)
    * For MongoDB also set DATABASE to select the database.
+   * For Turso/libSQL use type "sqlite" + URL "libsql://your-db.turso.io" + AUTH_TOKEN.
    */
   URL?: string;
+  /** Auth token for Turso/libSQL (type "sqlite" with a libsql:// URL). */
+  AUTH_TOKEN?: string;
 }
 
 /**

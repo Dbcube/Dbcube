@@ -234,17 +234,25 @@ export class EmbeddedEngine {
             if (!be) throw new Error('embedded engine not available');
 
             const motor = config.type === 'postgres' ? 'postgresql' : config.type;
+            // SQLite local añade .db al nombre de archivo; pero Turso (sqlite +
+            // URL libsql://) NO es un archivo — el nombre va tal cual (o vacío).
+            const isTurso = config.type === 'sqlite' && !!config.config.URL;
+            const database = (config.type === 'sqlite' && !isTurso)
+                ? `${config.config.DATABASE}.db`
+                : config.config.DATABASE;
             const cfg: Record<string, unknown> = {
                 databaseRef: connectionId,
                 motor,
-                database: config.type === 'sqlite' ? `${config.config.DATABASE}.db` : config.config.DATABASE,
+                database,
                 host: config.config.HOST,
                 port: config.config.PORT != null ? Number(config.config.PORT) : undefined,
                 user: config.config.USER,
                 password: config.config.PASSWORD,
-                // Connection string (Supabase/PlanetScale/Atlas...). Si está
+                // Connection string (Supabase/PlanetScale/Atlas/Turso). Si está
                 // presente, el engine la usa y aplica TLS.
                 url: config.config.URL,
+                // Auth token de Turso/libSQL.
+                authToken: config.config.AUTH_TOKEN,
                 maxConnections: config.pool?.maxConnections,
                 minConnections: config.pool?.minConnections,
                 acquireTimeoutMs: config.pool?.acquireTimeoutMs,

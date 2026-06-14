@@ -90,12 +90,26 @@ class QueryEngine {
         // "postgres" es alias de "postgresql"; los engines esperan el largo.
         const motor = this.config.type === 'postgres' ? 'postgresql' : this.config.type;
         if (this.config.type == 'sqlite') {
-            args = [
-                '--id', 'dbcube-' + this.name,
-                '--database-ref', this.name,
-                '--database', this.config.config.DATABASE + ".db",
-                '--motor', motor
-            ];
+            // Turso (sqlite + URL libsql://): conexión remota, NO archivo local.
+            if (this.config.config.URL != null && this.config.config.URL !== '') {
+                args = [
+                    '--id', 'dbcube-' + this.name,
+                    '--database-ref', this.name,
+                    '--database', this.config.config.DATABASE ?? '',
+                    '--motor', motor,
+                    '--url', this.config.config.URL,
+                ];
+                if (this.config.config.AUTH_TOKEN != null && this.config.config.AUTH_TOKEN !== '') {
+                    args.push('--auth-token', this.config.config.AUTH_TOKEN);
+                }
+            } else {
+                args = [
+                    '--id', 'dbcube-' + this.name,
+                    '--database-ref', this.name,
+                    '--database', this.config.config.DATABASE + ".db",
+                    '--motor', motor
+                ];
+            }
         } else {
             args = [
                 '--id', 'dbcube-' + this.name,
