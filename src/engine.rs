@@ -164,6 +164,12 @@ pub enum SmartDatabasePools {
         database: Database,
         circuit_breaker: Arc<CircuitBreaker>,
     },
+    // Turso / libSQL remoto (cliente HTTP hrana). Se elige cuando motor=sqlite
+    // y la URL es libsql://... La SQL generada es la misma de SQLite.
+    Turso {
+        db: Arc<libsql::Database>,
+        circuit_breaker: Arc<CircuitBreaker>,
+    },
 }
 
 /// Conector TLS (rustls) para tokio-postgres / deadpool, con las raíces de CA de
@@ -329,6 +335,21 @@ impl SmartDatabasePools {
                 })
             }
             "sqlite" => {
+                // Turso / libSQL: si la URL es remota (libsql://, http(s)://) se
+                // usa el cliente remoto de libsql en vez del SQLite local de sqlx.
+                if let Some(url) = args.url.as_deref().filter(|u| {
+                    u.starts_with("libsql://") || u.starts_with("http://") || u.starts_with("https://")
+                }) {
+                    let token = args.auth_token.clone().unwrap_or_default();
+                    let db = libsql::Builder::new_remote(url.to_string(), token)
+                        .build().await
+                        .with_context(|| "Failed to connect Turso/libSQL")?;
+                    return Ok(SmartDatabasePools::Turso {
+                        db: Arc::new(db),
+                        circuit_breaker,
+                    });
+                }
+
                 let database_url = format!("sqlite:{}", args.database);
 
                 // Pool optimizado con WAL mode para múltiples lecturas concurrentes
@@ -426,6 +447,8 @@ impl SmartDatabasePools {
                 Ok(pool.clone() as Arc<dyn std::any::Any + Send + Sync>),
             SmartDatabasePools::MongoDB { database, .. } =>
                 Ok(Arc::new(database.clone()) as Arc<dyn std::any::Any + Send + Sync>),
+            SmartDatabasePools::Turso { .. } =>
+                Ok(Arc::new(()) as Arc<dyn std::any::Any + Send + Sync>),
         }
     }
 
@@ -436,6 +459,7 @@ impl SmartDatabasePools {
             SmartDatabasePools::Postgres { circuit_breaker, .. } => circuit_breaker,
             SmartDatabasePools::Sqlite { circuit_breaker, .. } => circuit_breaker,
             SmartDatabasePools::MongoDB { circuit_breaker, .. } => circuit_breaker,
+            SmartDatabasePools::Turso { circuit_breaker, .. } => circuit_breaker,
         };
 
         if circuit_breaker.is_open() {
@@ -469,6 +493,14 @@ impl SmartDatabasePools {
                         .map(|_| ())
                         .map_err(|e| sqlx::Error::Protocol(e.to_string()))
                 }
+                SmartDatabasePools::Turso { db, .. } => {
+                    match db.connect() {
+                        Ok(conn) => conn.execute("SELECT 1", ()).await
+                            .map(|_| ())
+                            .map_err(|e| sqlx::Error::Protocol(e.to_string())),
+                        Err(e) => Err(sqlx::Error::Protocol(e.to_string())),
+                    }
+                }
             }
         }).await;
 
@@ -495,6 +527,7 @@ impl SmartDatabasePools {
             SmartDatabasePools::Postgres { circuit_breaker, .. } => circuit_breaker,
             SmartDatabasePools::Sqlite { circuit_breaker, .. } => circuit_breaker,
             SmartDatabasePools::MongoDB { circuit_breaker, .. } => circuit_breaker,
+            SmartDatabasePools::Turso { circuit_breaker, .. } => circuit_breaker,
         };
         circuit_breaker.record_success();
     }
@@ -515,6 +548,7 @@ impl SmartDatabasePools {
                 pool.close().await;
             }
             SmartDatabasePools::MongoDB { .. } => {} // MongoDB client cierra automáticamente
+            SmartDatabasePools::Turso { .. } => {} // cliente HTTP, sin pool que cerrar
         }
         println!("🔒 Database connection pool closed");
     }
@@ -561,8 +595,13 @@ pub struct Args {
     /// Postgres: postgresql://user:pass@host:5432/db?sslmode=require
     /// MySQL:    mysql://user:pass@host:3306/db?ssl-mode=REQUIRED
     /// MongoDB:  mongodb+srv://user:pass@cluster.mongodb.net/db
+    /// Turso:    libsql://your-db.turso.io   (con --auth-token)
     #[arg(long)]
     url: Option<String>,
+
+    /// Auth token para Turso/libSQL (motor sqlite + url libsql://...)
+    #[arg(long)]
+    auth_token: Option<String>,
 
     /// TCP server port for server mode (default: 9944)
     #[arg(long)]
@@ -2256,6 +2295,9 @@ async fn execute_single_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Re
         SmartDatabasePools::MongoDB { database, .. } => {
             execute_mongodb_query(&mut dml.clone(), database).await
         }
+        SmartDatabasePools::Turso { db, .. } => {
+            execute_turso_query(&mut dml.clone(), db).await
+        }
     }
 }
 
@@ -2679,6 +2721,9 @@ async fn execute_dml_parsed(mut dml: DMLQuery, pools: &SmartDatabasePools) -> Re
             SmartDatabasePools::MongoDB { database, .. } => {
                 execute_mongodb_query(&mut dml, database).await
             }
+            SmartDatabasePools::Turso { db, .. } => {
+                execute_turso_query(&mut dml, db).await
+            }
         }
     }).await;
 
@@ -2694,6 +2739,7 @@ async fn execute_dml_parsed(mut dml: DMLQuery, pools: &SmartDatabasePools) -> Re
                 SmartDatabasePools::Postgres { .. } => "postgresql",
                 SmartDatabasePools::Sqlite { .. } => "sqlite",
                 SmartDatabasePools::MongoDB { .. } => "mongodb",
+                SmartDatabasePools::Turso { .. } => "sqlite",
             };
 
             // Solo registrar fallo en circuit breaker si es un error de SISTEMA (conectividad)
@@ -2713,6 +2759,10 @@ async fn execute_dml_parsed(mut dml: DMLQuery, pools: &SmartDatabasePools) -> Re
                         eprintln!("🔴 System error detected - Circuit breaker failure recorded");
                     }
                     SmartDatabasePools::MongoDB { circuit_breaker, .. } => {
+                        circuit_breaker.record_failure();
+                        eprintln!("🔴 System error detected - Circuit breaker failure recorded");
+                    }
+                    SmartDatabasePools::Turso { circuit_breaker, .. } => {
                         circuit_breaker.record_failure();
                         eprintln!("🔴 System error detected - Circuit breaker failure recorded");
                     }
@@ -2746,6 +2796,9 @@ async fn execute_dml_parsed(mut dml: DMLQuery, pools: &SmartDatabasePools) -> Re
                     circuit_breaker.record_failure();
                 }
                 SmartDatabasePools::MongoDB { circuit_breaker, .. } => {
+                    circuit_breaker.record_failure();
+                }
+                SmartDatabasePools::Turso { circuit_breaker, .. } => {
                     circuit_breaker.record_failure();
                 }
             }
@@ -3158,6 +3211,105 @@ async fn execute_sqlite_query(dml: &mut DMLQuery, pool: &Pool<Sqlite>) -> Result
             Ok(QueryResult {
                 success: true,
                 data: vec![serde_json::json!({"affected_rows": result.rows_affected()})],
+                message: "Query executed successfully".to_string(),
+            })
+        }
+    }
+}
+
+// ---- Turso / libSQL: bind de params, decodificación y ejecución ----
+
+/// serde_json::Value → libsql::Value (SQLite no tiene bool: va como entero).
+fn json_to_libsql(v: &serde_json::Value) -> libsql::Value {
+    use serde_json::Value as J;
+    match v {
+        J::Null => libsql::Value::Null,
+        J::Bool(b) => libsql::Value::Integer(if *b { 1 } else { 0 }),
+        J::Number(n) => {
+            if let Some(i) = n.as_i64() { libsql::Value::Integer(i) }
+            else { libsql::Value::Real(n.as_f64().unwrap_or(0.0)) }
+        }
+        J::String(s) => libsql::Value::Text(s.clone()),
+        other => libsql::Value::Text(other.to_string()),
+    }
+}
+
+/// libsql::Value → serde_json::Value (espejo del decoder de SQLite).
+fn libsql_to_json(v: &libsql::Value) -> serde_json::Value {
+    match v {
+        libsql::Value::Null => serde_json::Value::Null,
+        libsql::Value::Integer(i) => serde_json::Value::Number((*i).into()),
+        libsql::Value::Real(f) => num_f64(*f),
+        libsql::Value::Text(s) => serde_json::Value::String(s.clone()),
+        // Blob como array de bytes (lossless, sin dependencia base64).
+        libsql::Value::Blob(b) => serde_json::Value::Array(
+            b.iter().map(|byte| serde_json::Value::Number((*byte).into())).collect()
+        ),
+    }
+}
+
+fn libsql_params(params: &[serde_json::Value]) -> Vec<libsql::Value> {
+    params.iter().map(json_to_libsql).collect()
+}
+
+/// Recorre las filas de un resultado libsql → Vec de objetos JSON.
+async fn libsql_rows_to_json(mut rows: libsql::Rows) -> Result<Vec<serde_json::Value>> {
+    let mut data = Vec::new();
+    let n = rows.column_count();
+    // Nombres de columna (estables durante la iteración).
+    let names: Vec<String> = (0..n)
+        .map(|i| rows.column_name(i).unwrap_or("?").to_string())
+        .collect();
+    while let Some(row) = rows.next().await? {
+        let mut record = serde_json::Map::new();
+        for i in 0..n {
+            let val = row.get_value(i as i32).unwrap_or(libsql::Value::Null);
+            record.insert(names[i as usize].clone(), libsql_to_json(&val));
+        }
+        data.push(serde_json::Value::Object(record));
+    }
+    Ok(data)
+}
+
+/// Ejecuta un DML contra Turso/libSQL (misma SQL que SQLite).
+async fn execute_turso_query(dml: &mut DMLQuery, db: &libsql::Database) -> Result<QueryResult> {
+    if dml.query_type == "insert" {
+        extract_and_add_uuids_to_dml(dml);
+    }
+    let conn = db.connect().with_context(|| "Failed to open Turso connection")?;
+
+    match dml.query_type.as_str() {
+        "select" => {
+            let (query, params) = translate_dml_to_sql_params(dml, "sqlite")?;
+            vlog!("🔍 Generated Turso query: {}", query);
+            let rows = conn.query(&query, libsql_params(&params)).await?;
+            let data = libsql_rows_to_json(rows).await?;
+            Ok(QueryResult { success: true, data, message: "Query executed successfully".to_string() })
+        }
+        "insert" => {
+            let (base, params) = translate_dml_to_sql_params(dml, "sqlite")?;
+            let query = format!("{} RETURNING *", base);
+            vlog!("🔍 Generated Turso query: {}", query);
+            let rows = conn.query(&query, libsql_params(&params)).await?;
+            let data = libsql_rows_to_json(rows).await?;
+            Ok(QueryResult { success: true, data, message: "Insert executed successfully".to_string() })
+        }
+        "columns" => {
+            let query = format!("PRAGMA table_info({})", dml.table);
+            let rows = conn.query(&query, ()).await?;
+            let all = libsql_rows_to_json(rows).await?;
+            let data = all.into_iter().filter_map(|r| {
+                r.get("name").cloned().map(|name| serde_json::json!({ "column_name": name }))
+            }).collect();
+            Ok(QueryResult { success: true, data, message: "Columns retrieved successfully".to_string() })
+        }
+        _ => {
+            let (query, params) = translate_dml_to_sql_params(dml, "sqlite")?;
+            vlog!("🔍 Generated Turso query: {}", query);
+            let affected = conn.execute(&query, libsql_params(&params)).await?;
+            Ok(QueryResult {
+                success: true,
+                data: vec![serde_json::json!({"affected_rows": affected})],
                 message: "Query executed successfully".to_string(),
             })
         }
@@ -3886,6 +4038,21 @@ pub async fn execute_raw_query(
                 message: "Raw command executed".to_string(),
             })
         }
+        SmartDatabasePools::Turso { db, .. } => {
+            let conn = db.connect().with_context(|| "Failed to open Turso connection")?;
+            if is_fetch_query(sql) {
+                let rows = conn.query(sql, libsql_params(params)).await?;
+                let data = libsql_rows_to_json(rows).await?;
+                Ok(QueryResult { success: true, data, message: "Raw query executed".to_string() })
+            } else {
+                let affected = conn.execute(sql, libsql_params(params)).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({ "affectedRows": affected })],
+                    message: "Raw statement executed".to_string(),
+                })
+            }
+        }
     }
 }
 
@@ -3905,6 +4072,9 @@ pub enum ActiveTransaction {
         session: mongodb::ClientSession,
         database: Database,
     },
+    // Turso/libSQL: retiene una conexión remota con BEGIN/COMMIT/ROLLBACK
+    // explícitos (igual patrón que Postgres).
+    Turso(libsql::Connection),
 }
 
 // Una transacción retiene una conexión del pool y posiblemente locks en la DB.
@@ -3960,6 +4130,12 @@ pub async fn begin_transaction(pools: &SmartDatabasePools) -> Result<String> {
             ))?;
             ActiveTransaction::Mongo { session, database: database.clone() }
         }
+        SmartDatabasePools::Turso { db, .. } => {
+            let conn = db.connect().with_context(|| "Failed to open Turso connection")?;
+            conn.execute("BEGIN", ()).await
+                .map_err(|e| anyhow::anyhow!("Failed to BEGIN Turso transaction: {}", e))?;
+            ActiveTransaction::Turso(conn)
+        }
     };
     let mut txs = ACTIVE_TRANSACTIONS.lock().await;
     txs.insert(tx_id.clone(), TimedTransaction { tx, last_used: std::time::Instant::now() });
@@ -3979,6 +4155,10 @@ pub async fn commit_transaction(tx_id: &str) -> Result<()> {
         }
         ActiveTransaction::Sqlite(tx) => tx.commit().await?,
         ActiveTransaction::Mongo { mut session, .. } => session.commit_transaction().await?,
+        ActiveTransaction::Turso(conn) => {
+            conn.execute("COMMIT", ()).await
+                .map_err(|e| anyhow::anyhow!("Failed to COMMIT Turso transaction: {}", e))?;
+        }
     }
     Ok(())
 }
@@ -3995,6 +4175,10 @@ pub async fn rollback_transaction(tx_id: &str) -> Result<()> {
         }
         ActiveTransaction::Sqlite(tx) => tx.rollback().await?,
         ActiveTransaction::Mongo { mut session, .. } => session.abort_transaction().await?,
+        ActiveTransaction::Turso(conn) => {
+            conn.execute("ROLLBACK", ()).await
+                .map_err(|e| anyhow::anyhow!("Failed to ROLLBACK Turso transaction: {}", e))?;
+        }
     }
     Ok(())
 }
@@ -4194,6 +4378,20 @@ pub async fn execute_sql_on_transaction(
                 message: "Raw command executed in transaction".to_string(),
             })
         }
+        ActiveTransaction::Turso(conn) => {
+            if is_fetch_query(sql) {
+                let rows = conn.query(sql, libsql_params(params)).await?;
+                let data = libsql_rows_to_json(rows).await?;
+                Ok(QueryResult { success: true, data, message: "Query executed in transaction".to_string() })
+            } else {
+                let affected = conn.execute(sql, libsql_params(params)).await?;
+                Ok(QueryResult {
+                    success: true,
+                    data: vec![serde_json::json!({ "affectedRows": affected })],
+                    message: "Statement executed in transaction".to_string(),
+                })
+            }
+        }
     }
 }
 
@@ -4365,6 +4563,8 @@ pub fn motor_name(pools: &SmartDatabasePools) -> &'static str {
         SmartDatabasePools::Postgres { .. } => "postgresql",
         SmartDatabasePools::Sqlite { .. } => "sqlite",
         SmartDatabasePools::MongoDB { .. } => "mongodb",
+        // Turso usa el dialecto SQLite para generar SQL.
+        SmartDatabasePools::Turso { .. } => "sqlite",
     }
 }
 

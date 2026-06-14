@@ -9,6 +9,10 @@ transactions and concurrent traffic.
 
 ## Highlights
 
+- **Cloud databases over TLS** — connect to Supabase, Neon, RDS, PlanetScale,
+  Aiven, MongoDB Atlas and **Turso (libSQL)** with a single `URL` connection
+  string. TLS is negotiated automatically; the same engine serves local and
+  cloud.
 - **Concurrency at parity with the fastest** — 100 concurrent lookups dropped
   **~3.5×** versus the previous release.
 - **Faster everywhere** — primary-key reads, filtered lists, counts, relation
@@ -58,13 +62,13 @@ dbcube run download query-engine v1.1.1   # a specific version
 ## Compatibility
 
 - Node.js 18+ · Windows x64, Linux x64, macOS x64 & arm64.
-- Works with MySQL, PostgreSQL, SQLite and MongoDB.
+- Works with MySQL, PostgreSQL, SQLite, MongoDB and Turso — local or cloud (TLS).
 
 ## Checksums (SHA-256)
 
 ```
-c6bcbb4397530f456ff27f5b5f14649a83f5caed611544eaeaac8e8f4dab8b07  query-engine-v1.1.1-windows-x64.zip
-608516a3ac6c64f6b1a5b5e87a04a21ca68d27e593dee2d35658dcc70be8f4b9  query-engine-v1.1.1-linux-x64.zip
-d98a2cc22688efd51e3ecc7bffd17f53fb8e16da74467807f66425c517e7fe65  query-engine-v1.1.1-macos-x64.zip
-8fe92d045b3431779160b5b51071ad5f250f53b1696d7400645669fca51bcafc  query-engine-v1.1.1-macos-arm64.zip
+99a39c5d1c50c10fa85bbc2081202e25cdd78bf93031febe5ef40a6c22a83c6e  query-engine-v1.1.1-windows-x64.zip
+bdd685fa39c3d9e5112c51f4884857afc3f204883d12b6266da8ee3579c76937  query-engine-v1.1.1-linux-x64.zip
+2b045e9f111b939dc46da5719311dbac0be4c42b6b67cd32a21249edd8600c43  query-engine-v1.1.1-macos-x64.zip
+36ce82cbf97d10f2844eece3866cef8c239011e2bb111357e84c93a7c6f1dff1  query-engine-v1.1.1-macos-arm64.zip
 ```

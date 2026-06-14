@@ -60,6 +60,11 @@ tokio-postgres-rustls = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "0.26"
 
+# Turso (libSQL): SOLO el cliente remoto HTTP (protocolo hrana) — sin `core`
+# evitamos compilar libsql-sys/rusqlite en C, lo que mantiene portable el
+# cross-compile. Activa cuando type=sqlite y config.URL es libsql://...
+libsql = { version = "0.6", default-features = false, features = ["remote"] }
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.27", features = ["process", "signal"] }
 

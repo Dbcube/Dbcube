@@ -85,6 +85,12 @@ pub(crate) fn args_from_config(cfg: &serde_json::Value) -> Result<engine::Args, 
             argv.push(url.to_string());
         }
     }
+    if let Some(token) = cfg["authToken"].as_str() {
+        if !token.is_empty() {
+            argv.push("--auth-token".into());
+            argv.push(token.to_string());
+        }
+    }
     for (json_key, flag) in [
         ("maxConnections", "--max-connections"),
         ("minConnections", "--min-connections"),
