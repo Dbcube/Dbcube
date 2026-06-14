@@ -1,7 +1,8 @@
-import { Config } from '@dbcube/core';
+import { Config, EnvLoader } from '@dbcube/core';
 import { Database } from '@dbcube/query-builder';
 import FileUtils from './FileUtils';
 import path from 'path';
+import * as fs from 'fs';
 import { createRequire } from 'module';
 
 /**
@@ -66,6 +67,21 @@ export class Dbcube {
     }
 
     /**
+     * Detecta si el proyecto está marcado como ESM ("type": "module"), lo que
+     * impide cargar un dbcube.config.js (CommonJS) con require().
+     * @private
+     */
+    private projectIsESM(): boolean {
+        try {
+            const pkgPath = path.join(process.cwd(), 'package.json');
+            if (!fs.existsSync(pkgPath)) return false;
+            return JSON.parse(fs.readFileSync(pkgPath, 'utf8')).type === 'module';
+        } catch {
+            return false;
+        }
+    }
+
+    /**
      * Initializes the Dbcube ORM with database configurations
      * 
      * @param {Object} configCreate - Optional configuration for creating new database
@@ -87,23 +103,52 @@ export class Dbcube {
      * ```
      */
     init(configCreate: { databaseName?: string; motor?: string; configAnswers?: any } = {}) {
+        // Carga automática de .env (cargador propio de DBCube): el usuario no
+        // necesita instalar dotenv ni escribir require("dotenv") en su config.
+        EnvLoader.load();
+
         let config: any;
+        // En proyectos ESM, dbcube.config.cjs se carga con require() y el .js no.
+        const cjsPath = path.join(process.cwd(), 'dbcube.config.cjs');
+        const configFilePath = fs.existsSync(cjsPath) ? cjsPath : this.configPath;
         try {
             // Use createRequire for better Next.js compatibility
             // Use __filename for CJS, process.cwd() for ESM
             const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
             const require = createRequire(requireUrl);
             // Clear require cache to ensure fresh load
-            delete require.cache[require.resolve(this.configPath)];
-            const configModule = require(this.configPath);
+            delete require.cache[require.resolve(configFilePath)];
+            const configModule = require(configFilePath);
             config = configModule.default || configModule;
         } catch (error: any) {
-            console.log('❌ Config load error:', error);
+            const missing = (String(error.message).match(/Cannot find module '([^']+)'/) || [])[1];
+            const missingIsConfig = missing && (configFilePath.includes(missing) || missing.includes('dbcube.config'));
+            if (error.code === 'MODULE_NOT_FOUND' && missing && !missingIsConfig) {
+                throw new Error(
+                    `dbcube.config requiere un módulo que no está instalado: "${missing}". ` +
+                    `Instálalo (p. ej. npm install ${missing}). ` +
+                    `Nota: DBCube ya carga el .env automáticamente — puedes quitar require("dotenv").`
+                );
+            }
+            if (this.projectIsESM() || error.code === 'ERR_REQUIRE_ESM') {
+                throw new Error(
+                    `No se pudo cargar dbcube.config.js: el proyecto es ESM ("type": "module") pero la config usa ` +
+                    `CommonJS (module.exports). Renombra el archivo a "dbcube.config.cjs" o quita "type": "module" de package.json.`
+                );
+            }
             if (error.code === 'MODULE_NOT_FOUND') {
-                console.log('❌ Config file not found, please create a dbcube.config.js file');
-                return;
+                throw new Error('No existe dbcube.config.js. Crea el archivo de configuración en la raíz del proyecto.');
             }
             throw error;
+        }
+
+        if (typeof config !== 'function') {
+            throw new Error(
+                `dbcube.config no exporta una configuración válida.` +
+                (this.projectIsESM()
+                    ? ` El proyecto es ESM: renombra a "dbcube.config.cjs" o quita "type": "module".`
+                    : ` Debe exportar una función: module.exports = function (config) { config.set({ databases: {...} }); }.`)
+            );
         }
 
         config(this.config);
