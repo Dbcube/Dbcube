@@ -1744,8 +1744,11 @@ function returnFormattedError(status: number, message: string) {
     );
 
     if (relevantStackLine) {
+        // Los frames pueden venir como `at (path:line:col)` o, en código async,
+        // como `at async path:line:col` (sin paréntesis). El `(?:async )?` evita
+        // que el "async " quede pegado al path y rompa la lectura del archivo.
         const match = relevantStackLine.match(/\((.*):(\d+):(\d+)\)/) ||
-            relevantStackLine.match(/at (.*):(\d+):(\d+)/);
+            relevantStackLine.match(/at (?:async )?(.*):(\d+):(\d+)/);
 
         if (match) {
             const [, filePath, lineStr, columnStr] = match;
