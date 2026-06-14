@@ -79,6 +79,12 @@ pub(crate) fn args_from_config(cfg: &serde_json::Value) -> Result<engine::Args, 
             argv.push(pw.to_string());
         }
     }
+    if let Some(url) = cfg["url"].as_str() {
+        if !url.is_empty() {
+            argv.push("--url".into());
+            argv.push(url.to_string());
+        }
+    }
     for (json_key, flag) in [
         ("maxConnections", "--max-connections"),
         ("minConnections", "--min-connections"),

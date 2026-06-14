@@ -51,6 +51,15 @@ deadpool-postgres = "0.14"
 rust_decimal = { version = "1", features = ["db-tokio-postgres"] }
 bytes = "1"
 
+# TLS para Postgres cloud (Supabase/Neon/RDS): conector rustls para
+# tokio-postgres + raíces de CA de Mozilla. MySQL usa el TLS de sqlx
+# (runtime-tokio-rustls); MongoDB el de su driver.
+tokio-postgres-rustls = "0.12"
+# ring (no aws-lc-rs): mucho más portable para la compilación cruzada por Docker
+# (windows-gnu / macOS vía osxcross), que aws-lc-rs rompe por cmake/C toolchain.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.27", features = ["process", "signal"] }
 

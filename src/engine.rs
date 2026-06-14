@@ -166,6 +166,21 @@ pub enum SmartDatabasePools {
     },
 }
 
+/// Conector TLS (rustls) para tokio-postgres / deadpool, con las raíces de CA de
+/// Mozilla (webpki-roots). Provider `ring` explícito para no depender de un
+/// default global instalado. Habilita Postgres cloud (Supabase/Neon/RDS).
+fn build_pg_tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| anyhow::anyhow!("rustls config error: {}", e))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(tokio_postgres_rustls::MakeRustlsConnect::new(config))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum OperationType {
     Read,      // SELECT
@@ -186,22 +201,31 @@ impl SmartDatabasePools {
 
         match args.motor.as_str() {
             "mysql" => {
-                // ConnectOptions en vez de URL: evita panic por args faltantes y
-                // soporta contraseñas con caracteres especiales (@, #, /)
-                let user = args.user.as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("Missing --user for MySQL connection"))?;
-                let host = args.host.as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("Missing --host for MySQL connection"))?;
-                let port = args.port
-                    .ok_or_else(|| anyhow::anyhow!("Missing --port for MySQL connection"))?;
-                let mut connect_options = sqlx::mysql::MySqlConnectOptions::new()
-                    .host(host)
-                    .port(port)
-                    .username(user)
-                    .database(&args.database);
-                if let Some(pw) = args.password.as_deref() {
-                    connect_options = connect_options.password(pw);
-                }
+                // Connection string (TLS para PlanetScale/Aiven/RDS): sqlx parsea
+                // la URL y aplica TLS según `?ssl-mode=` usando runtime-tokio-rustls.
+                // Si no hay URL, se construyen ConnectOptions con campos sueltos
+                // (evita panics por args faltantes y soporta contraseñas con @,#,/).
+                let connect_options = if let Some(url) = args.url.as_deref().filter(|u| !u.is_empty()) {
+                    use std::str::FromStr;
+                    sqlx::mysql::MySqlConnectOptions::from_str(url)
+                        .with_context(|| "Invalid MySQL connection URL")?
+                } else {
+                    let user = args.user.as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --user for MySQL connection"))?;
+                    let host = args.host.as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --host for MySQL connection"))?;
+                    let port = args.port
+                        .ok_or_else(|| anyhow::anyhow!("Missing --port for MySQL connection"))?;
+                    let mut opts = sqlx::mysql::MySqlConnectOptions::new()
+                        .host(host)
+                        .port(port)
+                        .username(user)
+                        .database(&args.database);
+                    if let Some(pw) = args.password.as_deref() {
+                        opts = opts.password(pw);
+                    }
+                    opts
+                };
 
                 // Pool con auto-reconexión y validación
                 let pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
@@ -228,34 +252,46 @@ impl SmartDatabasePools {
                 })
             }
             "postgresql" | "postgres" => {
-                let user = args.user.as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("Missing --user for PostgreSQL connection"))?;
-                let host = args.host.as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("Missing --host for PostgreSQL connection"))?;
-                let port = args.port
-                    .ok_or_else(|| anyhow::anyhow!("Missing --port for PostgreSQL connection"))?;
                 let _ = (min_conns, idle_timeout, acquire_timeout); // sqlx-only knobs
+                let has_url = args.url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
 
-                // --- Conexiones compartidas con pipelining (autocommit) ---
-                let mut pg_config = tokio_postgres::Config::new();
-                pg_config
-                    .host(host)
-                    .port(port)
-                    .user(user)
-                    .dbname(&args.database)
-                    .application_name("dbcube")
-                    // statement_timeout evita queries colgadas (antes: SET en after_connect)
-                    .options("-c statement_timeout=30000");
-                if let Some(pw) = args.password.as_deref() {
-                    pg_config.password(pw);
-                }
+                // Conector TLS rustls (raíces de Mozilla). Con ssl_mode=Prefer
+                // (default) intenta TLS y cae a texto plano si el server no lo
+                // soporta → funciona igual en local (Docker sin TLS) y en cloud
+                // (Supabase/Neon/RDS, que exigen TLS). sslmode=require en la URL
+                // fuerza TLS.
+                let tls = build_pg_tls()?;
+
+                // --- Config para conexiones compartidas (autocommit) ---
+                let mut pg_config = if has_url {
+                    use std::str::FromStr;
+                    let mut c = tokio_postgres::Config::from_str(args.url.as_deref().unwrap())
+                        .with_context(|| "Invalid PostgreSQL connection URL")?;
+                    c.application_name("dbcube");
+                    c
+                } else {
+                    let user = args.user.as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --user (or --url) for PostgreSQL connection"))?;
+                    let host = args.host.as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --host (or --url) for PostgreSQL connection"))?;
+                    let port = args.port
+                        .ok_or_else(|| anyhow::anyhow!("Missing --port (or --url) for PostgreSQL connection"))?;
+                    let mut c = tokio_postgres::Config::new();
+                    c.host(host).port(port).user(user).dbname(&args.database)
+                        .application_name("dbcube")
+                        .options("-c statement_timeout=30000");
+                    if let Some(pw) = args.password.as_deref() {
+                        c.password(pw);
+                    }
+                    c
+                };
+                let _ = &mut pg_config;
 
                 let n_shared = (max_conns as usize).max(1);
                 let mut clients = Vec::with_capacity(n_shared);
                 for _ in 0..n_shared {
-                    let (client, connection) = pg_config.connect(tokio_postgres::NoTls).await
+                    let (client, connection) = pg_config.connect(tls.clone()).await
                         .with_context(|| "Failed to connect PostgreSQL (tokio-postgres)")?;
-                    // La conexión corre en su propia task; al cerrarse el cliente la task termina.
                     tokio::spawn(async move {
                         if let Err(e) = connection.await {
                             eprintln!("🔴 PostgreSQL connection error: {}", e);
@@ -266,19 +302,23 @@ impl SmartDatabasePools {
 
                 // --- Pool de transacciones (deadpool, conexiones exclusivas) ---
                 let mut dp_cfg = deadpool_postgres::Config::new();
-                dp_cfg.host = Some(host.to_string());
-                dp_cfg.port = Some(port);
-                dp_cfg.user = Some(user.to_string());
-                dp_cfg.password = args.password.clone();
-                dp_cfg.dbname = Some(args.database.clone());
+                if has_url {
+                    dp_cfg.url = args.url.clone();
+                } else {
+                    dp_cfg.host = args.host.clone();
+                    dp_cfg.port = args.port;
+                    dp_cfg.user = args.user.clone();
+                    dp_cfg.password = args.password.clone();
+                    dp_cfg.dbname = Some(args.database.clone());
+                    dp_cfg.options = Some("-c statement_timeout=30000".to_string());
+                }
                 dp_cfg.application_name = Some("dbcube-tx".to_string());
-                dp_cfg.options = Some("-c statement_timeout=30000".to_string());
                 dp_cfg.manager = Some(deadpool_postgres::ManagerConfig {
                     recycling_method: deadpool_postgres::RecyclingMethod::Fast,
                 });
                 dp_cfg.pool = Some(deadpool_postgres::PoolConfig::new((max_conns as usize).max(1)));
                 let tx_pool = dp_cfg
-                    .create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls)
+                    .create_pool(Some(deadpool_postgres::Runtime::Tokio1), tls)
                     .with_context(|| "Failed to create PostgreSQL transaction pool")?;
 
                 Ok(SmartDatabasePools::Postgres {
@@ -323,6 +363,14 @@ impl SmartDatabasePools {
                 })
             }
             "mongodb" => {
+                // Connection string (Atlas): el driver soporta mongodb+srv:// y TLS
+                // de forma nativa. Si hay URL, se usa tal cual.
+                if let Some(url) = args.url.as_deref().filter(|u| !u.is_empty()) {
+                    let client = Client::with_uri_str(url).await
+                        .with_context(|| "Failed to connect MongoDB (URL)")?;
+                    let db = client.database(&args.database);
+                    return Ok(SmartDatabasePools::MongoDB { database: db, circuit_breaker });
+                }
                 let host = args.host.as_deref()
                     .ok_or_else(|| anyhow::anyhow!("Missing --host for MongoDB connection"))?;
                 let port = args.port
@@ -509,6 +557,13 @@ pub struct Args {
     #[arg(long)]
     password: Option<String>,
 
+    /// Full connection string (overrides host/port/user/password when present).
+    /// Postgres: postgresql://user:pass@host:5432/db?sslmode=require
+    /// MySQL:    mysql://user:pass@host:3306/db?ssl-mode=REQUIRED
+    /// MongoDB:  mongodb+srv://user:pass@cluster.mongodb.net/db
+    #[arg(long)]
+    url: Option<String>,
+
     /// TCP server port for server mode (default: 9944)
     #[arg(long)]
     tcp_port: Option<u16>,
@@ -563,22 +618,26 @@ impl Args {
             _ => return Err(anyhow::anyhow!("Unsupported database motor: {}", self.motor)),
         }
 
-        // Validar conexión para bases de datos no SQLite
-        if self.motor != "sqlite" {
+        // Si se pasa una connection string (--url), ella aporta todos los datos
+        // de conexión; no exigimos host/port/user/password sueltos.
+        let has_url = self.url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
+
+        // Validar conexión para bases de datos no SQLite (cuando NO hay url)
+        if self.motor != "sqlite" && !has_url {
             if self.host.is_none() {
-                return Err(anyhow::anyhow!("--host is required for database type: {}", self.motor));
+                return Err(anyhow::anyhow!("--host (or --url) is required for database type: {}", self.motor));
             }
             if self.port.is_none() {
-                return Err(anyhow::anyhow!("--port is required for database type: {}", self.motor));
+                return Err(anyhow::anyhow!("--port (or --url) is required for database type: {}", self.motor));
             }
             // MongoDB permite instancias sin autenticación (p. ej. desarrollo
             // local); los motores SQL siempre requieren credenciales
             if self.motor != "mongodb" {
                 if self.user.is_none() {
-                    return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
+                    return Err(anyhow::anyhow!("--user (or --url) is required for database type: {}", self.motor));
                 }
                 if self.password.is_none() {
-                    return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+                    return Err(anyhow::anyhow!("--password (or --url) is required for database type: {}", self.motor));
                 }
             }
         }
