@@ -21,6 +21,10 @@ pub enum DatabasePool {
 /// URI de MongoDB con credenciales opcionales (instancias locales sin auth)
 /// y directConnection=true (replica sets de un nodo detrás de port-mapping).
 fn build_mongodb_uri(args: &Args) -> Result<String> {
+    // Connection string explícita (Atlas mongodb+srv://, TLS nativo).
+    if let Some(url) = args.url.as_deref().filter(|u| !u.is_empty()) {
+        return Ok(url.to_string());
+    }
     fn pct(s: &str) -> String {
         let mut out = String::with_capacity(s.len());
         for b in s.bytes() {
@@ -46,26 +50,35 @@ fn build_mongodb_uri(args: &Args) -> Result<String> {
 
 impl DatabasePool {
     pub async fn connect_without_database(args: &Args) -> Result<Self> {
+        // Connection string (cloud): la BD ya existe en el proveedor, así que
+        // conectamos directo a la URL (sqlx aplica TLS por runtime-tokio-rustls).
+        let url = args.url.as_deref().filter(|u| !u.is_empty());
         match args.motor.as_str() {
             "mysql" => {
-                let database_url = format!(
-                    "mysql://{}:{}@{}:{}",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap()
-                );
+                let database_url = match url {
+                    Some(u) => u.to_string(),
+                    None => format!(
+                        "mysql://{}:{}@{}:{}",
+                        args.user.as_ref().unwrap(),
+                        args.password.as_ref().unwrap(),
+                        args.host.as_ref().unwrap(),
+                        args.port.unwrap()
+                    ),
+                };
                 let pool = sqlx::MySqlPool::connect(&database_url).await?;
                 Ok(DatabasePool::MySql(pool))
             }
             "postgresql" => {
-                let database_url = format!(
-                    "postgresql://{}:{}@{}:{}/postgres",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap()
-                );
+                let database_url = match url {
+                    Some(u) => u.to_string(),
+                    None => format!(
+                        "postgresql://{}:{}@{}:{}/postgres",
+                        args.user.as_ref().unwrap(),
+                        args.password.as_ref().unwrap(),
+                        args.host.as_ref().unwrap(),
+                        args.port.unwrap()
+                    ),
+                };
                 let pool = sqlx::PgPool::connect(&database_url).await?;
                 Ok(DatabasePool::Postgres(pool))
             }
@@ -94,28 +107,35 @@ impl DatabasePool {
     }
 
     pub async fn connect_to_main_database(args: &Args) -> Result<DatabasePool> {
+        let url = args.url.as_deref().filter(|u| !u.is_empty());
         match args.motor.as_str() {
             "mysql" => {
-                let database_url = format!(
-                    "mysql://{}:{}@{}:{}/{}",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap(),
-                    args.database
-                );
+                let database_url = match url {
+                    Some(u) => u.to_string(),
+                    None => format!(
+                        "mysql://{}:{}@{}:{}/{}",
+                        args.user.as_ref().unwrap(),
+                        args.password.as_ref().unwrap(),
+                        args.host.as_ref().unwrap(),
+                        args.port.unwrap(),
+                        args.database
+                    ),
+                };
                 let pool = sqlx::MySqlPool::connect(&database_url).await?;
                 Ok(DatabasePool::MySql(pool))
             }
             "postgresql" => {
-                let database_url = format!(
-                    "postgresql://{}:{}@{}:{}/{}",
-                    args.user.as_ref().unwrap(),
-                    args.password.as_ref().unwrap(),
-                    args.host.as_ref().unwrap(),
-                    args.port.unwrap(),
-                    args.database
-                );
+                let database_url = match url {
+                    Some(u) => u.to_string(),
+                    None => format!(
+                        "postgresql://{}:{}@{}:{}/{}",
+                        args.user.as_ref().unwrap(),
+                        args.password.as_ref().unwrap(),
+                        args.host.as_ref().unwrap(),
+                        args.port.unwrap(),
+                        args.database
+                    ),
+                };
                 let pool = sqlx::PgPool::connect(&database_url).await?;
                 Ok(DatabasePool::Postgres(pool))
             }

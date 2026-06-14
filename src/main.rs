@@ -61,7 +61,13 @@ pub struct Args {
     /// Database password (not required for SQLite)
     #[arg(long)]
     password: Option<String>,
-    
+
+    /// Full connection string (overrides host/port/user/password; enables TLS
+    /// for cloud DBs: postgresql://...?sslmode=require, mysql://...?ssl-mode=REQUIRED,
+    /// mongodb+srv://...).
+    #[arg(long)]
+    url: Option<String>,
+
     /// DML JSON string for generate action
     #[arg(long)]
     dml: Option<String>,
@@ -90,23 +96,24 @@ impl Args {
         
         match self.action.as_str() {
             "create_database" => {
-                if self.motor != "sqlite" {
+                let has_url = self.url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
+                if self.motor != "sqlite" && !has_url {
                     if self.host.is_none() {
-                        return Err(anyhow::anyhow!("--host is required for database type: {}", self.motor));
+                        return Err(anyhow::anyhow!("--host (or --url) is required for database type: {}", self.motor));
                     }
                     if self.port.is_none() {
-                        return Err(anyhow::anyhow!("--port is required for database type: {}", self.motor));
+                        return Err(anyhow::anyhow!("--port (or --url) is required for database type: {}", self.motor));
                     }
                     // MongoDB permite instancias sin autenticación
                     if self.motor != "mongodb" {
                         if self.user.is_none() {
-                            return Err(anyhow::anyhow!("--user is required for database type: {}", self.motor));
+                            return Err(anyhow::anyhow!("--user (or --url) is required for database type: {}", self.motor));
                         }
                         if self.password.is_none() {
-                            return Err(anyhow::anyhow!("--password is required for database type: {}", self.motor));
+                            return Err(anyhow::anyhow!("--password (or --url) is required for database type: {}", self.motor));
                         }
                     }
-                } else {
+                } else if self.motor == "sqlite" {
                     if self.database.is_empty() {
                         return Err(anyhow::anyhow!("--database is required for SQLite"));
                     }
