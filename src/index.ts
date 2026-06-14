@@ -7,5 +7,6 @@ import { Config } from './lib/Config';
 import { DaemonClient } from './lib/DaemonClient';
 import { FileLogger, InterceptController } from './lib/FileLogger';
 import { ComputedFieldProcessor, TableProcessor, TriggerProcessor } from './lib/Processors';
+import { EnvLoader } from './lib/EnvLoader';
 
-export { Config, Engine, QueryEngine, Arquitecture, Binary, DbConfig, DaemonClient, ComputedFieldProcessor, TableProcessor, TriggerProcessor, FileLogger, InterceptController };
+export { Config, Engine, QueryEngine, Arquitecture, Binary, DbConfig, DaemonClient, ComputedFieldProcessor, TableProcessor, TriggerProcessor, FileLogger, InterceptController, EnvLoader };

@@ -1,7 +1,9 @@
 import path from "path";
+import * as fs from "fs";
 import { Binary } from "./Binary";
 import { Config as ConfigClass } from './Config';
 import { EmbeddedEngine } from './EmbeddedEngine';
+import { EnvLoader } from './EnvLoader';
 import { ProcessResponse, ResponseEngine } from "../@types/Engine";
 import { BinaryType } from "../@types/Binary";
 import { createRequire } from 'module';
@@ -85,12 +87,14 @@ class QueryEngine {
 
     setArguments() {
         let args = [];
+        // "postgres" es alias de "postgresql"; los engines esperan el largo.
+        const motor = this.config.type === 'postgres' ? 'postgresql' : this.config.type;
         if (this.config.type == 'sqlite') {
             args = [
                 '--id', 'dbcube-' + this.name,
                 '--database-ref', this.name,
                 '--database', this.config.config.DATABASE + ".db",
-                '--motor', this.config.type
+                '--motor', motor
             ];
         } else {
             args = [
@@ -99,7 +103,7 @@ class QueryEngine {
                 '--database', this.config.config.DATABASE,
                 '--host', this.config.config.HOST,
                 '--port', String(this.config.config.PORT),
-                '--motor', this.config.type
+                '--motor', motor
             ];
             // Credenciales opcionales (p. ej. MongoDB local sin auth)
             if (this.config.config.USER != null && this.config.config.USER !== '') {
@@ -130,8 +134,17 @@ class QueryEngine {
     setConfig(name: string) {
         const configInstance = new ConfigClass();
 
+        // Carga automática de .env (cargador propio de DBCube) antes de evaluar
+        // la config: el usuario no necesita dotenv ni require("dotenv").
+        EnvLoader.load();
+
         try {
-            const configFilePath = path.resolve(process.cwd(), 'dbcube.config.js');
+            // En proyectos ESM, dbcube.config.cjs se puede cargar con require()
+            // y dbcube.config.js no. Preferimos el .cjs si existe.
+            const cjsPath = path.resolve(process.cwd(), 'dbcube.config.cjs');
+            const configFilePath = fs.existsSync(cjsPath)
+                ? cjsPath
+                : path.resolve(process.cwd(), 'dbcube.config.js');
             const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
             const require = createRequire(requireUrl);
             // Clear require cache to ensure fresh load (safe check for bundled environments)

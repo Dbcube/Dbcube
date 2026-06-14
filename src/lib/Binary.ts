@@ -20,7 +20,15 @@ class Binary{
 
         const binDir = this.getBinDir();
 
-        // Always check and download/update binaries
+        // Si los binarios ya están presentes, NO hacemos chequeo de versión por
+        // red en cada comando (era lento, dependía de internet y ensuciaba la UI
+        // con un spinner que chocaba con la de los builders). El chequeo/upgrade
+        // de versiones es trabajo explícito de `dbcube update`.
+        if (this.binariesPresent(binDir)) {
+            return;
+        }
+
+        // Faltan binarios: primera instalación → descargar (con su UI).
         if (!this.isDownloading) {
             this.isDownloading = true;
             this.downloadPromise = this.downloadBinaries();
@@ -31,6 +39,18 @@ class Binary{
                 this.isDownloading = false;
                 this.downloadPromise = null;
             }
+        }
+    }
+
+    /** ¿Están ya presentes query-engine y schema-engine en binDir? */
+    private static binariesPresent(binDir: string): boolean {
+        try {
+            const files = fs.readdirSync(binDir);
+            const hasQuery = files.some(f => /^query-engine-/.test(f));
+            const hasSchema = files.some(f => /^schema-engine-/.test(f));
+            return hasQuery && hasSchema;
+        } catch {
+            return false;
         }
     }
 

@@ -1,6 +1,8 @@
 import path from "path";
+import * as fs from "fs";
 import { Binary } from "./Binary";
 import { Config as ConfigClass } from './Config';
+import { EnvLoader } from './EnvLoader';
 import { spawn } from "child_process";
 import { ProcessResponse, ResponseEngine } from "../@types/Engine";
 import { BinaryType } from "../@types/Binary";
@@ -110,12 +112,15 @@ class Engine {
 
     setArguments() {
         let args = [];
+        // Los engines esperan "postgresql"; aceptamos "postgres" en la config
+        // como alias y lo normalizamos aquí (schema-engine solo acepta el largo).
+        const motor = this.config.type === 'postgres' ? 'postgresql' : this.config.type;
         if (this.config.type == 'sqlite') {
             args = [
                 '--id', 'dbcube-' + this.name,
                 '--database-ref', this.name,
                 '--database', this.config.config.DATABASE + ".db",
-                '--motor', this.config.type
+                '--motor', motor
             ];
         } else {
             args = [
@@ -124,7 +129,7 @@ class Engine {
                 '--database', this.config.config.DATABASE,
                 '--host', this.config.config.HOST,
                 '--port', String(this.config.config.PORT),
-                '--motor', this.config.type
+                '--motor', motor
             ];
             // Credenciales opcionales (p. ej. MongoDB local sin auth)
             if (this.config.config.USER != null && this.config.config.USER !== '') {
@@ -140,8 +145,15 @@ class Engine {
     setConfig(name: string) {
         const configInstance = new ConfigClass();
 
+        // Carga automática de .env (cargador propio de DBCube): sin dotenv.
+        EnvLoader.load();
+
         try {
-            const configFilePath = path.resolve(process.cwd(), 'dbcube.config.js');
+            // En proyectos ESM, dbcube.config.cjs se carga con require() y el .js no.
+            const cjsPath = path.resolve(process.cwd(), 'dbcube.config.cjs');
+            const configFilePath = fs.existsSync(cjsPath)
+                ? cjsPath
+                : path.resolve(process.cwd(), 'dbcube.config.js');
             // Use __filename for CJS, process.cwd() for ESM
             const requireUrl = typeof __filename !== 'undefined' ? __filename : process.cwd();
             const require = createRequire(requireUrl);
@@ -233,19 +245,26 @@ class Engine {
                 return buffer;
             };
 
+            // Solo en modo debug mostramos la salida cruda del engine (println!
+            // de progreso/diagnóstico). En uso normal la UI la dan los builders
+            // (cajas de resumen), no el ruido del binario.
+            const showEngineOutput = process.env.DBCUBE_DEBUG === '1' || process.env.DBCUBE_DEBUG === 'true';
+
             child.stdout.on('data', (data) => {
                 const text = data.toString();
-                // Mostrar solo el chunk nuevo, sin la línea de protocolo
-                const visible = text.split('\n').filter((l: string) => l.trim() && !l.includes('PROCESS_RESPONSE:')).join('\n');
-                if (visible) console.log(visible);
+                if (showEngineOutput) {
+                    const visible = text.split('\n').filter((l: string) => l.trim() && !l.includes('PROCESS_RESPONSE:')).join('\n');
+                    if (visible) console.log(visible);
+                }
                 stdoutBuffer = tryParseLines(stdoutBuffer + text);
             });
 
             child.stderr.on('data', (data) => {
                 const text = data.toString();
-                // Logs de usuario del engine van por stderr
-                const visible = text.split('\n').filter((l: string) => l.trim() && !l.includes('PROCESS_RESPONSE:')).join('\n');
-                if (visible) console.log(visible);
+                if (showEngineOutput) {
+                    const visible = text.split('\n').filter((l: string) => l.trim() && !l.includes('PROCESS_RESPONSE:')).join('\n');
+                    if (visible) console.log(visible);
+                }
                 stderrBuffer = tryParseLines(stderrBuffer + text);
             });
 
