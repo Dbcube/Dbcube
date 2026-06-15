@@ -465,6 +465,7 @@ export class TableProcessor {
               return generateMySQLQueries(nowColumns, oldColumns, tableName);
 
             case 'postgres':
+            case 'postgresql': // alias: el engine usa el nombre largo
               return generatePostgreSQLQueries(nowColumns, oldColumns, tableName);
 
             case 'sqlite':

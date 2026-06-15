@@ -1,4 +1,4 @@
-export type DatabaseType = 'mysql' | 'sqlite' | 'postgres' | 'mongodb';
+export type DatabaseType = 'mysql' | 'sqlite' | 'postgres' | 'postgresql' | 'mongodb';
 
 export interface Column {
   name: string;
