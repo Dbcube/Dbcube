@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/cli",
-  "version": "5.2.7",
+  "version": "5.2.10",
   "main": "src/index.js",
   "scripts": {
     "dbcube": "node src/index.js"
@@ -28,11 +28,11 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/schema-builder": "^5.2.7",
+    "@dbcube/schema-builder": "^5.2.10",
     "@inquirer/prompts": "^8.5.2",
     "alwait": "^1.0.0",
     "chalk": "4.1.2",
-    "dbcube": "^5.2.7",
+    "dbcube": "^5.2.10",
     "dotenv": "^17.4.2",
     "fs-extra": "^11.3.5",
     "glob": "^13.0.6",
