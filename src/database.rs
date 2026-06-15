@@ -259,7 +259,25 @@ impl DatabaseManager {
 
     pub async fn create_database_if_not_exists(&self, args: &Args) -> Result<()> {
         self.create_config_tables(args).await?;
-        
+
+        // Con una connection string (URL) la base es GESTIONADA por el proveedor
+        // (Supabase/Neon/PlanetScale/Atlas/Turso) y YA EXISTE — no se puede ni se
+        // debe ejecutar CREATE DATABASE. Solo confirmamos. (Antes: con URL,
+        // args.database iba vacío → CREATE DATABASE "" → "zero-length identifier".)
+        if args.url.as_deref().map(|u| !u.is_empty()).unwrap_or(false) {
+            let response = ProcessResponse::new(
+                200,
+                "Using managed database from connection URL (skipping CREATE DATABASE)",
+                Some(serde_json::json!({
+                    "motor": args.motor,
+                    "action": "create_database",
+                    "managed": true
+                }))
+            );
+            response.print();
+            return Ok(());
+        }
+
         match args.motor.as_str() {
             "mysql" => {
                 let pool = DatabasePool::connect_without_database(args).await?;

@@ -9,6 +9,9 @@ PostgreSQL, SQLite and MongoDB.
 - **Cloud databases over TLS** — connect to managed providers (Supabase, Neon,
   RDS, PlanetScale, Aiven, MongoDB Atlas) with a single `URL` connection string;
   TLS is negotiated automatically.
+- **Managed databases skip `CREATE DATABASE`** — when a `URL` is provided the
+  database already exists at the provider, so the engine no longer attempts to
+  create it (fixes a "zero-length delimited identifier" error on cloud setups).
 
 ## What it does
 
@@ -50,8 +53,8 @@ dbcube run download schema-engine v1.1.1   # a specific version
 ## Checksums (SHA-256)
 
 ```
-0ff6762c39c1fce2e161cc76da7d328d7311c5a80a20bd03574bea24030050de  schema-engine-v1.1.1-windows-x64.zip
-aca7a2feea447b90980bcf46c556b2372d6e96818fd6eea524f251b46f540d75  schema-engine-v1.1.1-linux-x64.zip
-73a849a321d42ea95751aaa3ab7f822400db05dfc4fd3bcec231dc29eb9e3313  schema-engine-v1.1.1-macos-x64.zip
-cee79674f4079595b2bb55cf4a8b3e3bc71626435607dab050863534e88d5e74  schema-engine-v1.1.1-macos-arm64.zip
+b6a0b2eaccbb272363703d90405a56c4ee0bc027d667659f51f0b47066b19bf4  schema-engine-v1.1.1-windows-x64.zip
+d8c0828733d43ae5bb83acb86bb02dd9b138a44abf26c1114c585e1c0a6200d7  schema-engine-v1.1.1-linux-x64.zip
+6da69d5f81c946448f060863710a02ac7cff56b6022e6773d20c37fc8d5d9bbf  schema-engine-v1.1.1-macos-x64.zip
+44fb9828768fd7781c043eca761a7fd6a0ba3327fd6e27a987c4f2aa0b9b7e30  schema-engine-v1.1.1-macos-arm64.zip
 ```
