@@ -172,18 +172,68 @@ pub enum SmartDatabasePools {
     },
 }
 
-/// Conector TLS (rustls) para tokio-postgres / deadpool, con las raíces de CA de
-/// Mozilla (webpki-roots). Provider `ring` explícito para no depender de un
-/// default global instalado. Habilita Postgres cloud (Supabase/Neon/RDS).
-fn build_pg_tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+/// Verificador que cifra pero NO valida el issuer del certificado. Equivale al
+/// `sslmode=require` de libpq: TLS sí, verificación de CA no. Es lo que esperan
+/// la mayoría de Postgres gestionados (Supabase/Neon/RDS), cuyos certs usan CAs
+/// internas (p. ej. Amazon RDS) que no están en el set público de Mozilla y
+/// fallarían con "UnknownIssuer". Para verificación estricta usar
+/// `sslmode=verify-full` en la URL (ver build_pg_tls).
+#[derive(Debug)]
+struct NoCertVerify(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for NoCertVerify {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self, message: &[u8], cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self, message: &[u8], cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// Conector TLS (rustls) para tokio-postgres / deadpool.
+///
+/// `strict_verify=true` (sslmode=verify-ca/verify-full): valida el cert contra
+/// las raíces de Mozilla (webpki-roots). `false` (sslmode ausente/require/prefer
+/// — el default en cloud gestionado): cifra pero no valida el issuer, evitando
+/// "UnknownIssuer" con CAs internas tipo Amazon RDS. En ambos casos el tráfico
+/// va cifrado.
+fn build_pg_tls(strict_verify: bool) -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| anyhow::anyhow!("rustls config error: {}", e))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let config = if strict_verify {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| anyhow::anyhow!("rustls config error: {}", e))?
+            .with_root_certificates(roots)
+            .with_no_client_auth()
+    } else {
+        rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| anyhow::anyhow!("rustls config error: {}", e))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoCertVerify(provider)))
+            .with_no_client_auth()
+    };
     Ok(tokio_postgres_rustls::MakeRustlsConnect::new(config))
 }
 
@@ -261,12 +311,14 @@ impl SmartDatabasePools {
                 let _ = (min_conns, idle_timeout, acquire_timeout); // sqlx-only knobs
                 let has_url = args.url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
 
-                // Conector TLS rustls (raíces de Mozilla). Con ssl_mode=Prefer
-                // (default) intenta TLS y cae a texto plano si el server no lo
-                // soporta → funciona igual en local (Docker sin TLS) y en cloud
-                // (Supabase/Neon/RDS, que exigen TLS). sslmode=require en la URL
-                // fuerza TLS.
-                let tls = build_pg_tls()?;
+                // Verificación estricta del cert SOLO si la URL pide
+                // sslmode=verify-ca / verify-full. Por defecto (require/prefer/
+                // ausente, lo común en cloud gestionado) ciframos sin validar el
+                // issuer — evita "UnknownIssuer" con CAs internas (Amazon RDS).
+                let strict_verify = args.url.as_deref()
+                    .map(|u| u.contains("sslmode=verify-ca") || u.contains("sslmode=verify-full"))
+                    .unwrap_or(false);
+                let tls = build_pg_tls(strict_verify)?;
 
                 // --- Config para conexiones compartidas (autocommit) ---
                 let mut pg_config = if has_url {

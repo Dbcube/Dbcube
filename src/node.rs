@@ -43,7 +43,9 @@ pub async fn connect(config_json: String) -> napi::Result<i64> {
     let args = ffi::args_from_config(&cfg).map_err(napi_err)?;
     let pools = engine::SmartDatabasePools::connect(&args)
         .await
-        .map_err(napi_err)?;
+        // {:#} expone la cadena completa de causas (context: source: source2),
+        // sin esto solo se veía el mensaje superior ("GenericFailure").
+        .map_err(|e| napi_err(format!("{:#}", e)))?;
     let handle = ffi::register_pool(pools).map_err(napi_err)?;
     Ok(handle as i64)
 }

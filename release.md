@@ -67,8 +67,8 @@ dbcube run download query-engine v1.1.1   # a specific version
 ## Checksums (SHA-256)
 
 ```
-99a39c5d1c50c10fa85bbc2081202e25cdd78bf93031febe5ef40a6c22a83c6e  query-engine-v1.1.1-windows-x64.zip
-bdd685fa39c3d9e5112c51f4884857afc3f204883d12b6266da8ee3579c76937  query-engine-v1.1.1-linux-x64.zip
-2b045e9f111b939dc46da5719311dbac0be4c42b6b67cd32a21249edd8600c43  query-engine-v1.1.1-macos-x64.zip
-36ce82cbf97d10f2844eece3866cef8c239011e2bb111357e84c93a7c6f1dff1  query-engine-v1.1.1-macos-arm64.zip
+b52eeda5e19b16cd8487a25a5a39338f17993817d5955da661032c0745b509bc  query-engine-v1.1.1-windows-x64.zip
+f5cb11d7ca0b9c946081e259e7cdb421737f8e3fb94307fdc97ce0ce22954b98  query-engine-v1.1.1-linux-x64.zip
+9bc40e39f31d816020a84ddf12afb92ba67320004ecf9debfd9b659da7945c22  query-engine-v1.1.1-macos-x64.zip
+ae4e09e18f1189d69ad2901a0bc82107f425d8b263e7787fe60e6e7653ef0187  query-engine-v1.1.1-macos-arm64.zip
 ```
