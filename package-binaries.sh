@@ -134,7 +134,7 @@ package() {
 }
 
 # ── Ejecución ────────────────────────────────────────────────────────────────
-step "DBCube · schema-engine $VERSION  (build=$DO_BUILD pack=$DO_PACK)"
+step "Dbcube · schema-engine $VERSION  (build=$DO_BUILD pack=$DO_PACK)"
 [ "$DO_BUILD" = "1" ] && build_schema_engine
 if [ "$DO_PACK" = "1" ]; then
     package

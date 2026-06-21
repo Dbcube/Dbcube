@@ -213,7 +213,7 @@ impl TriggerProcessor {
 
     /// Genera consultas para el modo 'fresh' (eliminar y recrear).
     /// La config de triggers SIEMPRE vive en config.db (SQLite local): los
-    /// triggers DBCube se ejecutan en JS en el write-path del query-builder,
+    /// triggers Dbcube se ejecutan en JS en el write-path del query-builder,
     /// por lo que funcionan igual para MySQL, PostgreSQL, SQLite y MongoDB.
     fn generate_fresh_queries(
         &self,

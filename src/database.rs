@@ -620,7 +620,7 @@ impl DatabaseManager {
                 }))
             }
             DatabasePool::MongoDB(db) => {
-                // Comandos estructurados de DBCube (seeders): JSON con dbcube_op
+                // Comandos estructurados de Dbcube (seeders): JSON con dbcube_op
                 let trimmed = query.trim();
                 if trimmed.starts_with('{') {
                     if let Ok(op) = serde_json::from_str::<serde_json::Value>(trimmed) {
