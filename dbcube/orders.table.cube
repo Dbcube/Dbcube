@@ -1,0 +1,13 @@
+@meta({
+    name: "orders",
+    database: "testdb"
+})
+
+@fields({
+    id: { type: int, options: [primary, autoincrement] },
+    user_id: {
+        type: int,
+        foreign: { table: "users", column: "id" }
+    },
+    total: { type: int }
+})
