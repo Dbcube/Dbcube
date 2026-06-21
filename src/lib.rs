@@ -1,4 +1,4 @@
-//! DBCube query engine.
+//! Dbcube query engine.
 //!
 //! Un solo core, dos modos de despliegue:
 //! - **Binario** (`src/main.rs`): CLI one-shot y daemon TCP — para compartir
