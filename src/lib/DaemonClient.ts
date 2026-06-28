@@ -108,26 +108,44 @@ export class DaemonClient {
     }
 
     private async connectOrStart(): Promise<boolean> {
-        // 1. Try an existing daemon via portfile
-        const port = this.readPortfile();
-        if (port && await this.tryConnect(port)) return true;
+        // 1. Reusar un daemon vivo publicado en el portfile.
+        const existing = this.readPortfile();
+        if (existing && await this.tryConnect(existing.port)) return true;
 
-        // 2. Stale portfile — remove and start a fresh daemon. The spawn lock
-        // ensures only one process boots the daemon; the rest just wait for
-        // the new portfile to appear.
+        // 2. No hay daemon usable. Serializamos el arranque con el lock para que
+        // SOLO un proceso levante el daemon; el resto espera el portfile.
         const gotLock = this.acquireSpawnLock();
         try {
             if (gotLock) {
-                try { fs.unlinkSync(this.portfilePath()); } catch { /* not there */ }
-                this.spawnDaemon();
+                // Re-chequeo tras el lock: otro proceso pudo haberlo levantado
+                // justo ahora.
+                const again = this.readPortfile();
+                if (again && await this.tryConnect(again.port)) return true;
+
+                // Elegimos un puerto LIBRE (no el fijo 9944): evita colisiones
+                // entre bases distintas y con daemons huérfanos. Spawneamos y,
+                // cuando responda, PUBLICAMOS el portfile para que todos reusen.
+                const port = await this.findFreePort();
+                const pid = this.spawnDaemon(port);
+
+                const deadline = Date.now() + 10000;
+                while (Date.now() < deadline) {
+                    await new Promise(r => setTimeout(r, 150));
+                    if (await this.tryConnect(port)) {
+                        this.writePortfile(port, pid);   // ← el core publica el portfile
+                        return true;
+                    }
+                }
+                return false;
             }
 
-            // 3. Poll the portfile while the daemon boots (up to 10s)
+            // 3. No obtuvimos el lock: otro proceso lo está levantando. Esperamos
+            // a que aparezca el portfile y nos conectamos a ESE daemon.
             const deadline = Date.now() + 10000;
             while (Date.now() < deadline) {
                 await new Promise(r => setTimeout(r, 150));
-                const newPort = this.readPortfile();
-                if (newPort && await this.tryConnect(newPort)) return true;
+                const p = this.readPortfile();
+                if (p && await this.tryConnect(p.port)) return true;
             }
             return false;
         } finally {
@@ -135,24 +153,53 @@ export class DaemonClient {
         }
     }
 
-    private readPortfile(): number | null {
+    private readPortfile(): { port: number; pid?: number } | null {
         try {
             const raw = fs.readFileSync(this.portfilePath(), 'utf8');
             const info = JSON.parse(raw);
             const port = info?.port;
-            return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+            if (Number.isInteger(port) && port > 0 && port <= 65535) {
+                return { port, pid: Number.isInteger(info?.pid) ? info.pid : undefined };
+            }
+            return null;
         } catch {
             return null;
         }
     }
 
-    private spawnDaemon(): void {
-        const child = spawn(this.binaryPath, [...this.engineArgs, '--action', 'server', '--tcp-port', '9944'], {
+    private writePortfile(port: number, pid?: number): void {
+        try {
+            fs.mkdirSync(path.dirname(this.portfilePath()), { recursive: true });
+            // Escritura atómica: tmp + rename, para que nadie lea un JSON a medias.
+            const tmp = `${this.portfilePath()}.${process.pid}.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify({ port, pid, startedAt: Date.now() }));
+            fs.renameSync(tmp, this.portfilePath());
+        } catch { /* best effort: si falla, otros caerán a spawn y reintentarán */ }
+    }
+
+    /** Reserva un puerto libre del SO (bind a :0) y lo libera para que el daemon lo tome. */
+    private findFreePort(): Promise<number> {
+        return new Promise((resolve, reject) => {
+            const srv = net.createServer();
+            srv.unref();
+            srv.once('error', reject);
+            srv.listen(0, '127.0.0.1', () => {
+                const addr = srv.address();
+                const port = (addr && typeof addr === 'object') ? addr.port : 0;
+                srv.close(() => port ? resolve(port) : reject(new Error('No se pudo reservar un puerto libre')));
+            });
+        });
+    }
+
+    private spawnDaemon(port: number): number | undefined {
+        const child = spawn(this.binaryPath, [...this.engineArgs, '--action', 'server', '--tcp-port', String(port)], {
             detached: true,
             stdio: 'ignore',
             cwd: process.cwd(),
+            windowsHide: true, // sin esto, `detached` abre una consola en blanco por daemon en Windows
         });
         child.unref();
+        return child.pid;
     }
 
     private tryConnect(port: number): Promise<boolean> {

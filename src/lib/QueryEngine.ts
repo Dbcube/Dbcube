@@ -472,7 +472,7 @@ class QueryEngine {
         return new Promise((resolve, reject) => {
             // Iniciar el query_engine como servidor TCP
             const serverArgs = [...this.arguments, '--action', 'server', '--tcp-port', this.tcpPort.toString()];
-            const serverProcess = spawn(this.binary!['query_engine' as keyof BinaryType], serverArgs);
+            const serverProcess = spawn(this.binary!['query_engine' as keyof BinaryType], serverArgs, { windowsHide: true });
 
             let started = false;
 
@@ -609,7 +609,7 @@ class QueryEngine {
         }
 
         return new Promise<ResponseEngine>((resolve, reject) => {
-            const child = spawn(this.binary![binary as keyof BinaryType], [...this.arguments, ...args]);
+            const child = spawn(this.binary![binary as keyof BinaryType], [...this.arguments, ...args], { windowsHide: true });
 
             let stdoutBuffer = '';
             let stderrBuffer = '';

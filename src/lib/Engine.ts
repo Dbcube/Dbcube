@@ -214,7 +214,7 @@ class Engine {
         }
 
         return new Promise<ResponseEngine>((resolve, reject) => {
-            const child = spawn(this.binary![binary as keyof BinaryType], [...this.arguments, ...args]);
+            const child = spawn(this.binary![binary as keyof BinaryType], [...this.arguments, ...args], { windowsHide: true });
 
             let stdoutBuffer = '';
             let stderrBuffer = '';

@@ -458,14 +458,27 @@ class Downloader {
         this.mainSpinner.text = `📥 ${chalk.bold(binary)} - ${progressText}`;
     }
 
+    // Identifica si una entrada del ZIP es una LIBRERÍA embebida (no el ejecutable):
+    //   *-embedded-*.{so,dll,dylib}  ·  *-node-*.node  ·  cualquier .so/.dll/.dylib/.node
+    // El EJECUTABLE es el único que NO matchea esto (sin extensión en linux/mac,
+    // .exe en windows).
+    private static isEmbeddedLib(basename: string): boolean {
+        return /-(embedded|node)-/.test(basename) || /\.(so|dll|dylib|node)$/i.test(basename);
+    }
+
     private static extractBinary(zipPath: string, outputPath: string, prefix: string): Promise<void> {
         return new Promise((resolve, reject) => {
-            // Los ZIPs traen el binario principal (primer archivo) y, desde
-            // v1.1.0, también la cdylib embebida (query-engine-embedded-*.dll/
-            // .so/.dylib). El binario va a outputPath; el resto conserva su
-            // nombre junto a él.
+            // Los ZIPs traen el EJECUTABLE y, desde v1.1.0, las libs embebidas
+            // (query-engine-embedded-*.{so,dll,dylib} y query-engine-node-*.node).
+            //
+            // IMPORTANTE: el ejecutable se elige POR NOMBRE, no por posición. Antes
+            // se tomaba la primera entrada del zip, pero el orden no está garantizado
+            // (Compress-Archive ordena alfabético) → en Linux la `.so` quedaba primera
+            // y se ejecutaba como binario → SIGSEGV. Ahora el ejecutable es la única
+            // entrada que NO es una lib embebida; el resto conserva su nombre.
             const outDir = path.dirname(outputPath);
             let extracted = 0;
+            let mainExtracted = false;
             const pending: Promise<void>[] = [];
 
             fs.createReadStream(zipPath)
@@ -475,9 +488,12 @@ class Downloader {
                         entry.autodrain();
                         return;
                     }
-                    const isMain = extracted === 0;
+                    const base = path.basename(entry.path);
+                    // El ejecutable = la (única) entrada que no es lib embebida.
+                    const isMain = !mainExtracted && !this.isEmbeddedLib(base);
+                    if (isMain) mainExtracted = true;
                     extracted++;
-                    const target = isMain ? outputPath : path.join(outDir, path.basename(entry.path));
+                    const target = isMain ? outputPath : path.join(outDir, base);
 
                     pending.push(new Promise<void>((res, rej) => {
                         const writeStream = fs.createWriteStream(target);
@@ -501,6 +517,10 @@ class Downloader {
                             this.cleanupFile(zipPath);
                             if (extracted === 0) {
                                 reject(new Error(`No se encontró archivo válido en el ZIP para ${prefix}`));
+                            } else if (!mainExtracted) {
+                                // Solo había libs y ningún ejecutable → ZIP corrupto/mal
+                                // armado. Fallar fuerte en vez de spawnear una .so (SIGSEGV).
+                                reject(new Error(`El ZIP de ${prefix} no contiene un ejecutable (solo libs embebidas). ZIP mal empaquetado.`));
                             } else {
                                 resolve();
                             }

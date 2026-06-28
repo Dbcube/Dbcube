@@ -164,8 +164,14 @@ export class TableProcessor {
       // Limpiar y normalizar la query
       const cleanQuery = query.trim().replace(/\s+/g, ' ');
 
-      // Extraer el nombre de la tabla
-      const tableNameMatch = cleanQuery.match(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/i);
+      // Extraer el nombre de la tabla. El nombre puede venir entrecomillado según
+      // el motor: MySQL usa backticks (`tabla`), Postgres/SQLite comillas dobles
+      // ("tabla"), SQL Server corchetes ([tabla]); y puede llevar un prefijo de
+      // esquema/BD (`db`.`tabla`, "schema"."tabla"). Capturamos el identificador
+      // real (el último), sin las comillas.
+      const tableNameMatch = cleanQuery.match(
+        /CREATE (?:TEMPORARY )?TABLE (?:IF NOT EXISTS )?(?:[`"\[][\w$]+[`"\]]\.|[\w$]+\.)?[`"\[]?([\w$]+)[`"\]]?/i
+      );
       if (!tableNameMatch) {
         throw new Error('No se pudo extraer el nombre de la tabla');
       }
