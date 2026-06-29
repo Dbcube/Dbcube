@@ -213,7 +213,15 @@ impl SeederProcessor {
                 // Retornar None para no ejecutar ninguna query
                 Ok(None)
             }
-            "postgresql" => Ok(Some(format!("\\c {};", database))),
+            "postgresql" => {
+                // PostgreSQL no permite cambiar de base dentro de una sesión y
+                // `\c` es un meta-comando del cliente psql, no SQL (el servidor
+                // responde `syntax error at or near "\"`). La base ya se
+                // selecciona al conectar (connect_to_main_database usa
+                // args.database), igual que en MySQL → no emitir ninguna query.
+                let _ = database;
+                Ok(None)
+            }
             "mongodb" => Ok(Some(format!("use {};", database))),
             _ => Err(anyhow::anyhow!(
                 "Unsupported database type: {}",

@@ -505,7 +505,16 @@ async fn main() -> Result<()> {
                             .trim_matches(|c| c == '`' || c == '"')
                             .to_string();
                         if !table_name.is_empty() {
-                            let drop_stmt = format!("DROP TABLE IF EXISTS {};", table_name);
+                            // PostgreSQL rechaza dropear una tabla referenciada por una
+                            // FK de otra tabla (orders/suscription → plan). CASCADE
+                            // elimina esas constraints dependientes (NO las tablas, que
+                            // se recrean en el mismo fresh), evitando el error
+                            // "cannot drop table X because other objects depend on it".
+                            let drop_stmt = if args.motor == "postgresql" {
+                                format!("DROP TABLE IF EXISTS {} CASCADE;", table_name)
+                            } else {
+                                format!("DROP TABLE IF EXISTS {};", table_name)
+                            };
                             if !out.iter().any(|q| q == &drop_stmt) {
                                 out.push(drop_stmt);
                             }

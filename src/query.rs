@@ -1052,8 +1052,21 @@ impl QueryGenerator {
             for (column_key, column) in cols {
                 let column_name = column.name.as_ref().unwrap_or(column_key);
 
-                // PostgreSQL: ENUM → TEXT con CHECK constraint
-                let base_type = self.map_type_to_postgresql(&column.column_type, &column.length);
+                // PostgreSQL no tiene AUTO_INCREMENT: `int/bigint + autoincrement` se
+                // expresa con SERIAL/BIGSERIAL, que crean su propia secuencia
+                // (DEFAULT nextval(...)) e implican NOT NULL. Sin esto, el `id` queda
+                // como INTEGER plano sin default → al insertar sin id viola NOT NULL.
+                let auto_inc = column.auto_increment.unwrap_or(false);
+                let mapped_type = self.map_type_to_postgresql(&column.column_type, &column.length);
+                let base_type = if auto_inc {
+                    if mapped_type.to_uppercase().contains("BIGINT") {
+                        "BIGSERIAL".to_string()
+                    } else {
+                        "SERIAL".to_string()
+                    }
+                } else {
+                    mapped_type
+                };
                 let mut col_def = format!("{} {}", column_name, base_type);
 
                 // Agregar CHECK constraint si hay enum_values
@@ -1069,9 +1082,14 @@ impl QueryGenerator {
                     }
                 }
 
-                if let Some(nullable) = column.nullable {
-                    if !nullable {
-                        col_def.push_str(" NOT NULL");
+                // SERIAL/BIGSERIAL ya implican NOT NULL y traen su propio DEFAULT
+                // (la secuencia); añadir NOT NULL/DEFAULT sería redundante o entraría
+                // en conflicto, así que solo se aplican a columnas NO autoincrement.
+                if !auto_inc {
+                    if let Some(nullable) = column.nullable {
+                        if !nullable {
+                            col_def.push_str(" NOT NULL");
+                        }
                     }
                 }
 
@@ -1081,10 +1099,12 @@ impl QueryGenerator {
                     }
                 }
 
-                if let Some(default) = &column.default {
-                    if !default.is_null() {
-                        col_def
-                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                if !auto_inc {
+                    if let Some(default) = &column.default {
+                        if !default.is_null() {
+                            col_def
+                                .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        }
                     }
                 }
 
