@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { Schema } = require('@dbcube/schema-builder');
 const ConfigFileUtils = require('./../../../utils/ConfigFileUtils');
+const { selectDatabases } = require('./../../../utils/selectDatabases');
 const ui = require('./../../../utils/ui');
 const { loadHistory, saveHistory, hashFile, collectAlterFiles, buildReverse } = require('../../migrate/lib');
 
@@ -32,9 +33,20 @@ async function main() {
 
     const targetNames = targetFiles.map(f => path.basename(f));
     const configuredDatabases = await ConfigFileUtils.getConfiguredDatabases();
+    // ignoreAllFlag: en este comando `--all` ya significa "re-correr todas las
+    // migraciones", así que el selector de bases solo usa --database / el menú.
+    const targetDatabases = await selectDatabases(configuredDatabases, {
+      actionLabel: 'migrate',
+      ignoreAllFlag: true,
+    });
+
+    if (targetDatabases.length === 0) {
+      console.log('\nNo database selected. Nothing to do.\n');
+      return;
+    }
 
     let totalErrors = 0;
-    for (const config of configuredDatabases) {
+    for (const config of targetDatabases) {
       const schema = new Schema(config.name);
       try {
         const result = await schema.executeAlters(targetNames, { dryRun });
@@ -74,6 +86,10 @@ async function main() {
       console.log('   Status: npx dbcube migrate:status · Rollback: npx dbcube migrate:rollback\n');
     }
   } catch (error) {
+    if (error.name === 'ExitPromptError') {
+      console.log('\nAborted. No changes were made.\n');
+      process.exit(0);
+    }
     if (error.message && error.message.includes("There are no .alter.cube files")) {
       ui.error('No .alter.cube files found in dbcube/.', [
         'Create one, e.g. dbcube/add_email.alter.cube:',
