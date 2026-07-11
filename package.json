@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@dbcube/schema-builder": "^5.2.12",
+    "@dbcube/studio": "^0.1.0",
     "@inquirer/prompts": "^8.5.2",
     "alwait": "^1.0.0",
     "chalk": "4.1.2",

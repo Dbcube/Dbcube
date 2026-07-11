@@ -58,6 +58,7 @@ const commandMap = {
   'validate': '../src/commands/validate.js',
   'doctor': '../src/commands/doctor.js',
   'dev': '../src/commands/dev.js',
+  'studio': '../src/commands/studio.js',
 
   'migrate:status': '../src/commands/migrate/status.js',
   'migrate:rollback': '../src/commands/migrate/rollback.js',
