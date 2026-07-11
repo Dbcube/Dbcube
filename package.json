@@ -1,6 +1,6 @@
 {
-  "name": "cube-lang",
-  "displayName": "Cube Language Support",
+  "name": "dbcube",
+  "displayName": "Dbcube",
   "description": "Comprehensive language support for .cube files with intelligent validation, contextual auto-completion, and advanced syntax highlighting",
   "version": "1.0.0",
   "publisher": "Dbcube",
@@ -17,7 +17,7 @@
   },
   "homepage": "https://github.com/dbcube/vscode-cube-extension#readme",
   "license": "MIT",
-  "icon": "icons/cube-extension-logo.png",
+  "icon": "icons/logo-dbcube-extension.png",
   "galleryBanner": {
     "color": "#1e1e1e",
     "theme": "dark"
