@@ -262,6 +262,44 @@ export class DbcubeSignatureProvider implements vscode.SignatureHelpProvider {
                     }
                 ]
             }
+        ],
+        'whereGroup': [
+            {
+                label: 'whereGroup(callback: (query: Table) => void): Table',
+                documentation: 'Group conditions inside parentheses: ( ... OR ... )',
+                parameters: [
+                    {
+                        label: 'callback: (query: Table) => void',
+                        documentation: 'Chain where/orWhere on the provided query builder'
+                    }
+                ]
+            }
+        ],
+        'batch': [
+            {
+                label: 'batch(builder: (b: Database) => void): Promise<MutationInfo[][]>',
+                documentation: 'Run queued writes atomically in one round-trip (no reads inside)',
+                parameters: [
+                    {
+                        label: 'builder: (b: Database) => void',
+                        documentation: 'Queue writes on b.table(...); they commit atomically'
+                    }
+                ]
+            }
+        ],
+        'useComputes': [
+            {
+                label: 'useComputes(): Promise<Database>',
+                documentation: 'Enable computed columns for subsequent queries (await the result)',
+                parameters: []
+            }
+        ],
+        'useTriggers': [
+            {
+                label: 'useTriggers(): Promise<Database>',
+                documentation: 'Enable triggers for subsequent queries (await the result)',
+                parameters: []
+            }
         ]
     };
 

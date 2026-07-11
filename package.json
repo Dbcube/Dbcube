@@ -1,8 +1,8 @@
 {
   "name": "dbcube-snippets",
-  "displayName": "Dbcube Query Builder Snippets",
+  "displayName": "Dbcube Snippets",
   "description": "Intelligent snippets, autocompletion, and documentation for Dbcube Query Builder with contextual suggestions and tab completion",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "publisher": "Dbcube",
   "author": {
     "name": "Dbcube Team",
@@ -17,7 +17,7 @@
   },
   "homepage": "https://github.com/dbcube/vscode-dbcube-snippets#readme",
   "license": "MIT",
-  "icon": "icons/dbcube-snippets-logo.png",
+  "icon": "icons/logo-dbcube-extension.png",
   "galleryBanner": {
     "color": "#0066cc",
     "theme": "dark"

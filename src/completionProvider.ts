@@ -375,6 +375,42 @@ export class DbcubeCompletionProvider implements vscode.CompletionItemProvider {
             returnType: 'Promise<T>',
             example: 'db.transaction(async (trx) => { await trx.table(\'a\').update(...); })',
             category: 'modification'
+        },
+        {
+            name: 'batch',
+            description: 'Run queued writes as ONE atomic batch (begin + writes + commit in a single round-trip). No reads inside. On Database, not Table.',
+            parameters: ['builder: (b: Database) => void'],
+            snippet: 'batch((b) => {\n\t${1:// b.table(\'users\').where(\'id\', \'=\', 1).increment(\'n\', 1);}\n})',
+            returnType: 'Promise<MutationInfo[][]>',
+            example: 'db.batch((b) => { b.table(\'users\').where(\'id\',\'=\',1).decrement(\'balance\',200); })',
+            category: 'modification'
+        },
+        {
+            name: 'whereGroup',
+            description: 'Group conditions inside parentheses: ( ... OR ... ). The callback receives a query builder.',
+            parameters: ['callback: (query: Table) => void'],
+            snippet: 'whereGroup((query) => {\n\tquery.where(${1:\'column\'}, ${2:\'<\'}, ${3:value}).orWhere(${4:\'column\'}, ${5:\'>\'}, ${6:value});\n})',
+            returnType: 'Table',
+            example: '.whereGroup(q => { q.where(\'age\',\'<\',40).orWhere(\'age\',\'>\',80); })',
+            category: 'condition'
+        },
+        {
+            name: 'useComputes',
+            description: 'Enable computed columns for subsequent queries. Returns a Database (await it).',
+            parameters: [],
+            snippet: 'useComputes()',
+            returnType: 'Promise<Database>',
+            example: 'const db2 = await db.useComputes();',
+            category: 'query'
+        },
+        {
+            name: 'useTriggers',
+            description: 'Enable triggers for subsequent queries. Returns a Database (await it).',
+            parameters: [],
+            snippet: 'useTriggers()',
+            returnType: 'Promise<Database>',
+            example: 'const db2 = await db.useTriggers();',
+            category: 'query'
         }
     ];
 

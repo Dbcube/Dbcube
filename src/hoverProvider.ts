@@ -372,6 +372,91 @@ if (user) {
                 '⚠️ Always use WHERE conditions to avoid deleting all rows',
                 'Returns information about affected rows'
             ]
+        },
+        'whereGroup': {
+            name: 'whereGroup',
+            description: 'Groups conditions inside parentheses, e.g. ( age < 40 OR age > 80 ). The callback receives a query builder on which you chain where/orWhere.',
+            parameters: [
+                {
+                    name: 'callback',
+                    type: '(query: Table) => void',
+                    description: 'Builds the grouped conditions'
+                }
+            ],
+            returns: {
+                type: 'Table',
+                description: 'Returns the current Table instance for method chaining'
+            },
+            examples: [
+                {
+                    title: 'Parenthesized OR group',
+                    code: `const users = await db.table('users')
+  .whereGroup(query => {
+    query.where('age', '<', 40).orWhere('age', '>', 80);
+  })
+  .get();`
+                }
+            ]
+        },
+        'batch': {
+            name: 'batch',
+            description: 'Runs queued writes as a single atomic batch: begin + all writes + commit in ONE round-trip. Fastest transaction path; no reads inside. Called on the Database, not a Table.',
+            parameters: [
+                {
+                    name: 'builder',
+                    type: '(b: Database) => void',
+                    description: 'Queue writes on b.table(...); they run atomically'
+                }
+            ],
+            returns: {
+                type: 'Promise<MutationInfo[][]>',
+                description: 'Resolves with per-statement mutation info once committed'
+            },
+            examples: [
+                {
+                    title: 'Atomic transfer',
+                    code: `await db.batch((b) => {
+  b.table('users').where('id', '=', 1).decrement('balance', 200);
+  b.table('users').where('id', '=', 2).increment('balance', 200);
+});`
+                }
+            ],
+            notes: [
+                'Use batch for pure writes (no reads). Use transaction() when you must read intermediate results and branch.',
+                'Works on MySQL, PostgreSQL, SQLite and MongoDB (Mongo needs a replica set).'
+            ]
+        },
+        'useComputes': {
+            name: 'useComputes',
+            description: 'Enables computed columns for subsequent queries on the returned Database.',
+            parameters: [],
+            returns: {
+                type: 'Promise<Database>',
+                description: 'A Database with computed columns enabled (await it)'
+            },
+            examples: [
+                {
+                    title: 'Enable computed columns',
+                    code: `const db2 = await db.useComputes();
+const rows = await db2.table('users').get();`
+                }
+            ]
+        },
+        'useTriggers': {
+            name: 'useTriggers',
+            description: 'Enables triggers for subsequent queries on the returned Database.',
+            parameters: [],
+            returns: {
+                type: 'Promise<Database>',
+                description: 'A Database with triggers enabled (await it)'
+            },
+            examples: [
+                {
+                    title: 'Enable triggers',
+                    code: `const db2 = await db.useTriggers();
+await db2.table('users').insert([{ name: 'Ada' }]);`
+                }
+            ]
         }
     };
 

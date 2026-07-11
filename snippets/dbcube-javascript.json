@@ -367,5 +367,42 @@
       "await schema.executeTriggers();"
     ],
     "description": "Full database setup including alter table migrations"
+  },
+  "Dbcube Where Group": {
+    "prefix": "dbcube-where-group",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .whereGroup((query) => {",
+      "    query.where('${3:age}', '${4:<}', ${5:40}).orWhere('${6:age}', '${7:>}', ${8:80});",
+      "  })",
+      "  .get();"
+    ],
+    "description": "Grouped WHERE conditions: ( ... OR ... )"
+  },
+  "Dbcube Batch Transaction": {
+    "prefix": "dbcube-batch",
+    "body": [
+      "await db.batch((b) => {",
+      "  b.table('${1:users}').where('id', '=', ${2:1}).decrement('${3:balance}', ${4:200});",
+      "  b.table('${5:users}').where('id', '=', ${6:2}).increment('${7:balance}', ${8:200});",
+      "});"
+    ],
+    "description": "Atomic batch of writes in one round-trip (no reads inside)"
+  },
+  "Dbcube Use Computes": {
+    "prefix": "dbcube-use-computes",
+    "body": [
+      "const ${1:db2} = await db.useComputes();",
+      "const ${2:result} = await ${1:db2}.table('${3:table_name}').get();"
+    ],
+    "description": "Enable computed columns for subsequent queries"
+  },
+  "Dbcube Use Triggers": {
+    "prefix": "dbcube-use-triggers",
+    "body": [
+      "const ${1:db2} = await db.useTriggers();",
+      "await ${1:db2}.table('${2:table_name}').insert([{ ${3:name}: ${4:'value'} }]);"
+    ],
+    "description": "Enable triggers for subsequent queries"
   }
 }
