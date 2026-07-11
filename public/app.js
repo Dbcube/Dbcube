@@ -1,0 +1,447 @@
+'use strict';
+/* Dbcube Studio — SPA (vanilla JS, sin build). */
+
+const api = {
+  async req(method, url, body) {
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const txt = await r.text();
+    let data; try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
+    if (!r.ok) throw new Error((data && data.error) || r.statusText);
+    return data;
+  },
+  get(u) { return this.req('GET', u); },
+  post(u, b) { return this.req('POST', u, b); },
+  patch(u, b) { return this.req('PATCH', u, b); },
+  del(u, b) { return this.req('DELETE', u, b); },
+};
+
+const state = {
+  databases: [], db: null, dbType: null,
+  section: 'tables',            // tables | schema | triggers | migrations
+  tables: [], tableFilter: '',
+  table: null, def: null, tab: 'data', // data | definition
+  rows: [], total: null, limit: 50, offset: 0, orderBy: null, dir: 'ASC',
+  defCache: {},                 // table -> def (para labels de FK)
+};
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const $ = (s, r = document) => r.querySelector(s);
+
+function toast(title, msg, kind = 'ok') {
+  const root = $('#toast-root');
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.innerHTML = `<div class="t">${esc(title)}</div>${msg ? `<div class="m">${esc(msg)}</div>` : ''}`;
+  root.appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(() => t.remove(), 300); }, 3200);
+}
+
+// ── carga ──────────────────────────────────────────────────────────────────
+async function boot() {
+  try {
+    state.databases = await api.get('/api/databases');
+    if (!state.databases.length) return renderFatal('No hay bases de datos en dbcube.config.js');
+    state.db = state.databases[0].name; state.dbType = state.databases[0].type;
+    renderApp();
+    await loadTables();
+  } catch (e) { renderFatal(e.message); }
+}
+
+async function selectDb(name) {
+  const d = state.databases.find(x => x.name === name);
+  state.db = name; state.dbType = d ? d.type : null;
+  state.table = null; state.def = null; state.defCache = {}; state.section = 'tables';
+  renderApp(); await loadTables();
+}
+
+async function loadTables() {
+  try {
+    state.tables = await api.get(`/api/db/${enc(state.db)}/tables`);
+    for (const t of state.tables) state.defCache[t.name] = t;
+    if (!state.table && state.tables.length && state.section === 'tables') { state.table = state.tables[0].name; }
+    renderApp();
+    if (state.table && state.section === 'tables') await selectTable(state.table);
+  } catch (e) { toast('Error cargando tablas', e.message, 'err'); }
+}
+
+async function selectTable(name) {
+  state.table = name; state.tab = 'data'; state.offset = 0; state.orderBy = null; state.filters = [];
+  state.def = state.defCache[name] || await api.get(`/api/db/${enc(state.db)}/tables/${enc(name)}`);
+  state.defCache[name] = state.def;
+  renderApp();
+  await loadRows();
+}
+
+async function loadRows() {
+  const main = $('#view'); if (main) main.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
+  try {
+    const q = new URLSearchParams({ limit: state.limit, offset: state.offset });
+    if (state.orderBy) { q.set('orderBy', state.orderBy); q.set('dir', state.dir); }
+    const res = await api.get(`/api/db/${enc(state.db)}/tables/${enc(state.table)}/rows?${q}`);
+    state.rows = res.rows || []; state.total = res.total;
+    renderMain();
+  } catch (e) { renderMain(); toast('Error cargando filas', e.message, 'err'); }
+}
+
+const enc = encodeURIComponent;
+
+// ── render principal ─────────────────────────────────────────────────────────
+function renderFatal(msg) {
+  $('#app').innerHTML = `<div class="empty" style="height:100vh"><div class="big">🧊</div>
+    <div><b>Dbcube Studio</b></div><div style="max-width:520px">${esc(msg)}</div>
+    <div style="color:var(--muted-2)">Corre <code>npx dbcube studio</code> dentro de un proyecto con <code>dbcube.config.js</code>.</div></div>`;
+}
+
+function renderApp() {
+  const app = $('#app');
+  app.innerHTML = `
+    <div class="topbar">
+      <div class="brand">${LOGO}<span>Dbcube</span><small>Studio</small></div>
+      <div class="db-select">
+        <label>Database</label>
+        <select id="dbPicker">${state.databases.map(d => `<option value="${esc(d.name)}" ${d.name === state.db ? 'selected' : ''}>${esc(d.name)} · ${esc(d.type)}</option>`).join('')}</select>
+      </div>
+      <div class="spacer"></div>
+      <a href="https://dbcube.dev" target="_blank" class="btn ghost sm">Docs ↗</a>
+    </div>
+    <div class="sidebar">
+      <div class="nav">
+        ${navItem('tables', '▦', 'Tables')}
+        ${navItem('schema', '◈', 'Schema Visualizer')}
+        ${navItem('triggers', '⚡', 'Triggers')}
+        ${navItem('migrations', '⇄', 'Migrations')}
+      </div>
+      ${state.section === 'tables' ? `
+        <div class="tables-head"><span>Tables</span><span>${state.tables.length}</span></div>
+        <div class="tables-search"><input id="tableSearch" placeholder="Search tables…" value="${esc(state.tableFilter)}" /></div>
+        <div class="table-list" id="tableList">${renderTableList()}</div>` : ''}
+    </div>
+    <div class="main" id="main"></div>`;
+
+  $('#dbPicker').addEventListener('change', (e) => selectDb(e.target.value));
+  app.querySelectorAll('[data-nav]').forEach(n => n.addEventListener('click', () => { state.section = n.dataset.nav; renderApp(); renderMain(); if (state.section === 'tables' && state.table) selectTable(state.table); }));
+  const ts = $('#tableSearch'); if (ts) ts.addEventListener('input', (e) => { state.tableFilter = e.target.value; $('#tableList').innerHTML = renderTableList(); bindTableList(); });
+  bindTableList();
+  renderMain();
+}
+
+const navItem = (id, ic, label) => `<div class="nav-item ${state.section === id ? 'active' : ''}" data-nav="${id}"><span class="ic">${ic}</span>${label}</div>`;
+
+function renderTableList() {
+  const list = state.tables.filter(t => t.name.toLowerCase().includes(state.tableFilter.toLowerCase()));
+  if (!list.length) return `<div style="padding:12px;color:var(--muted-2)">No tables</div>`;
+  return list.map(t => `<div class="table-item ${t.name === state.table ? 'active' : ''}" data-table="${esc(t.name)}"><span class="dot">●</span>${esc(t.name)}<span class="count">${t.columns.length}c</span></div>`).join('');
+}
+function bindTableList() {
+  document.querySelectorAll('[data-table]').forEach(n => n.addEventListener('click', () => selectTable(n.dataset.table)));
+}
+
+function renderMain() {
+  const main = $('#main'); if (!main) return;
+  if (state.section === 'schema') return renderSchema(main);
+  if (state.section === 'triggers') return renderTriggers(main);
+  if (state.section === 'migrations') return renderMigrations(main);
+  // tables
+  if (!state.table) { main.innerHTML = `<div class="empty"><div class="big">▦</div><div>Select a table to begin</div></div>`; return; }
+  main.innerHTML = `
+    <div class="toolbar">
+      <div class="title">${esc(state.table)}</div>
+      <div class="tabs">
+        <div class="tab ${state.tab === 'data' ? 'active' : ''}" data-tab="data">Data</div>
+        <div class="tab ${state.tab === 'definition' ? 'active' : ''}" data-tab="definition">Definition</div>
+      </div>
+      <div class="spacer"></div>
+      ${state.tab === 'data' ? `<button class="btn ghost sm" id="refreshBtn">↻ Refresh</button><button class="btn primary sm" id="insertBtn">+ Insert row</button>` : ''}
+    </div>
+    <div class="content" id="view"></div>
+    ${state.tab === 'data' ? renderPager() : ''}`;
+  main.querySelectorAll('[data-tab]').forEach(t => t.addEventListener('click', () => { state.tab = t.dataset.tab; renderMain(); if (state.tab === 'data') renderDataView(); }));
+  if (state.tab === 'data') {
+    $('#refreshBtn').addEventListener('click', loadRows);
+    $('#insertBtn').addEventListener('click', () => openRowModal('insert'));
+    bindPager();
+    renderDataView();
+  } else {
+    renderDefinition($('#view'));
+  }
+}
+
+// ── vista de datos (grid) ────────────────────────────────────────────────────
+function isFk(col) { return state.def.fks && state.def.fks[col]; }
+function colType(name) { const c = state.def.columns.find(c => c.name === name); return c ? c.dataType : ''; }
+
+function fmtCell(v, colName) {
+  if (v === null || v === undefined) return `<span class="cell-null">NULL</span>`;
+  if (typeof v === 'boolean') return `<span class="cell-bool">${v}</span>`;
+  if (isFk(colName)) return `<span class="cell-fk">${esc(shorten(v))}</span>`;
+  if (typeof v === 'object') return esc(shorten(JSON.stringify(v)));
+  return esc(shorten(v));
+}
+const shorten = (s) => { s = String(s); return s.length > 60 ? s.slice(0, 60) + '…' : s; };
+
+function renderDataView() {
+  const view = $('#view'); if (!view) return;
+  const cols = state.def.columns;
+  if (!state.rows.length) {
+    view.innerHTML = `<div class="empty"><div class="big">◍</div><div>No rows yet</div><button class="btn primary sm" id="emptyInsert">+ Insert first row</button></div>`;
+    const b = $('#emptyInsert'); if (b) b.addEventListener('click', () => openRowModal('insert'));
+    return;
+  }
+  const head = cols.map(c => `<th data-sort="${esc(c.name)}"><div class="col">
+      ${c.isPk ? '<span class="pk-badge">PK</span>' : ''}${isFk(c.name) ? '<span class="fk-badge">FK</span>' : ''}
+      <span>${esc(c.name)}</span><span class="type">${esc(c.dataType)}</span>
+      ${state.orderBy === c.name ? (state.dir === 'ASC' ? '↑' : '↓') : ''}</div></th>`).join('');
+  const body = state.rows.map((row, i) => {
+    const cells = cols.map(c => `<td title="${esc(row[c.name])}">${fmtCell(row[c.name], c.name)}</td>`).join('');
+    return `<tr data-i="${i}"><td class="sel"><div class="row-actions">
+        <button class="icon-btn" data-edit="${i}" title="Edit">✎</button>
+        <button class="icon-btn" data-del="${i}" title="Delete">🗑</button>
+      </div></td>${cells}</tr>`;
+  }).join('');
+  view.innerHTML = `<div class="grid-wrap"><table class="grid"><thead><tr><th class="sel"></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  view.querySelectorAll('[data-sort]').forEach(th => th.addEventListener('click', () => {
+    const c = th.dataset.sort;
+    if (state.orderBy === c) state.dir = state.dir === 'ASC' ? 'DESC' : 'ASC'; else { state.orderBy = c; state.dir = 'ASC'; }
+    loadRows();
+  }));
+  view.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => openRowModal('edit', state.rows[+b.dataset.edit])));
+  view.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => deleteRow(state.rows[+b.dataset.del])));
+}
+
+function renderPager() {
+  const from = state.offset + 1, to = state.offset + state.rows.length;
+  return `<div class="pager">
+    <button class="btn sm ghost" id="prevPage" ${state.offset === 0 ? 'disabled' : ''}>← Prev</button>
+    <button class="btn sm ghost" id="nextPage" ${state.rows.length < state.limit ? 'disabled' : ''}>Next →</button>
+    <span>${state.rows.length ? `${from}–${to}` : '0'}${state.total != null ? ` of ${state.total}` : ''}</span>
+    <div class="spacer"></div>
+    <label style="color:var(--muted)">Rows</label>
+    <select id="pageSize">${[25, 50, 100, 200].map(n => `<option ${n === state.limit ? 'selected' : ''}>${n}</option>`).join('')}</select>
+  </div>`;
+}
+function bindPager() {
+  const p = $('#prevPage'), n = $('#nextPage'), s = $('#pageSize');
+  if (p) p.addEventListener('click', () => { state.offset = Math.max(0, state.offset - state.limit); loadRows(); });
+  if (n) n.addEventListener('click', () => { state.offset += state.limit; loadRows(); });
+  if (s) s.addEventListener('change', (e) => { state.limit = +e.target.value; state.offset = 0; loadRows(); });
+}
+
+// ── definición ───────────────────────────────────────────────────────────────
+function renderDefinition(view) {
+  const d = state.def;
+  const rows = d.columns.map(c => {
+    const fk = d.fks && d.fks[c.name];
+    return `<tr>
+      <td><b>${esc(c.name)}</b></td>
+      <td><span class="chip type">${esc(c.dataType)}${c.length ? `(${esc(c.length)})` : ''}</span></td>
+      <td>${c.isPk ? '<span class="chip pk">PRIMARY</span> ' : ''}${c.autoinc ? '<span class="chip">auto</span> ' : ''}${fk ? `<span class="chip fk">FK → ${esc(fk.table)}.${esc(fk.column)}</span>` : ''}</td>
+      <td>${c.nullable ? '<span class="chip null">nullable</span>' : '<span class="chip">NOT NULL</span>'}</td>
+      <td>${c.defaultValue != null ? `<span class="hint">${esc(c.defaultValue)}</span>` : '<span class="chip null">—</span>'}</td>
+    </tr>`;
+  }).join('');
+  view.innerHTML = `<div class="pad">
+    <div style="margin-bottom:14px;color:var(--muted)">Primary key: ${d.pk && d.pk.length ? d.pk.map(p => `<span class="chip pk">${esc(p)}</span>`).join(' ') : '<span class="chip null">none</span>'}</div>
+    <table class="def-table"><thead><tr><th>Column</th><th>Type</th><th>Constraints</th><th>Nullable</th><th>Default</th></tr></thead><tbody>${rows}</tbody></table>
+  </div>`;
+}
+
+// ── modal insertar/editar ────────────────────────────────────────────────────
+async function openRowModal(mode, row) {
+  const d = state.def;
+  const editable = d.columns.filter(c => !(mode === 'insert' && c.autoinc));
+  // pre-cargar opciones de FK
+  const fkOpts = {};
+  await Promise.all(editable.filter(c => isFk(c.name)).map(async c => {
+    const fk = d.fks[c.name];
+    const refDef = state.defCache[fk.table] || await api.get(`/api/db/${enc(state.db)}/tables/${enc(fk.table)}`).catch(() => null);
+    if (refDef) state.defCache[fk.table] = refDef;
+    const label = pickLabelColumn(refDef, fk.column);
+    fkOpts[c.name] = await api.get(`/api/db/${enc(state.db)}/fk-options?table=${enc(fk.table)}&column=${enc(fk.column)}&label=${enc(label)}`).catch(() => []);
+  }));
+
+  const fields = editable.map(c => {
+    const val = row ? row[c.name] : (c.defaultValue != null && mode === 'insert' ? '' : '');
+    const id = 'f_' + c.name;
+    let input;
+    if (isFk(c.name)) {
+      const opts = fkOpts[c.name] || [];
+      input = `<select id="${id}" data-col="${esc(c.name)}"><option value="">— NULL —</option>${opts.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(val) ? 'selected' : ''}>${esc(o.label)} (${esc(o.value)})</option>`).join('')}</select>`;
+    } else if (c.enumValues && c.enumValues.length) {
+      input = `<select id="${id}" data-col="${esc(c.name)}">${c.enumValues.map(v => `<option ${v === val ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+    } else if (/bool/.test(c.dataType)) {
+      input = `<select id="${id}" data-col="${esc(c.name)}"><option value="">NULL</option><option value="true" ${val === true ? 'selected' : ''}>true</option><option value="false" ${val === false ? 'selected' : ''}>false</option></select>`;
+    } else if (/json|text/.test(c.dataType)) {
+      input = `<textarea id="${id}" data-col="${esc(c.name)}">${esc(typeof val === 'object' ? JSON.stringify(val, null, 2) : val)}</textarea>`;
+    } else {
+      input = `<input id="${id}" data-col="${esc(c.name)}" value="${esc(val)}" ${/int|serial|decimal|float|double|numeric/.test(c.dataType) ? 'inputmode="numeric"' : ''} />`;
+    }
+    const nullable = c.nullable && !isFk(c.name);
+    return `<div class="field">
+      <label>${c.isPk ? '<span class="chip pk">PK</span>' : ''}${isFk(c.name) ? '<span class="chip fk">FK</span>' : ''}${esc(c.name)}<span class="hint">${esc(c.dataType)}${c.length ? `(${esc(c.length)})` : ''}</span></label>
+      ${input}
+      ${nullable ? `<label class="nullbox"><input type="checkbox" data-null="${esc(c.name)}" ${val === null ? 'checked' : ''}/> set NULL</label>` : ''}
+    </div>`;
+  }).join('');
+
+  const modal = document.createElement('div');
+  modal.className = 'overlay';
+  modal.innerHTML = `<div class="modal">
+    <header><h3>${mode === 'insert' ? 'Insert row' : 'Edit row'} · ${esc(state.table)}</h3><button class="icon-btn" id="mClose">✕</button></header>
+    <div class="body">${fields}</div>
+    <footer><button class="btn ghost" id="mCancel">Cancel</button><button class="btn primary" id="mSave">${mode === 'insert' ? 'Insert' : 'Save changes'}</button></footer>
+  </div>`;
+  $('#modal-root').appendChild(modal);
+  const close = () => modal.remove();
+  $('#mClose').onclick = close; $('#mCancel').onclick = close;
+  modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
+  $('#mSave').onclick = () => saveRow(mode, row, editable, close);
+}
+
+function pickLabelColumn(def, fallback) {
+  if (!def) return fallback;
+  const prefer = ['name', 'title', 'label', 'email', 'slug', 'username', 'description'];
+  for (const p of prefer) { const c = def.columns.find(c => c.name.toLowerCase() === p); if (c) return c.name; }
+  const txt = def.columns.find(c => /char|text/.test(c.dataType) && !c.isPk);
+  return txt ? txt.name : fallback;
+}
+
+function collectValues(editable) {
+  const values = {};
+  for (const c of editable) {
+    const nullBox = document.querySelector(`[data-null="${cssEsc(c.name)}"]`);
+    if (nullBox && nullBox.checked) { values[c.name] = null; continue; }
+    const inp = document.querySelector(`[data-col="${cssEsc(c.name)}"]`);
+    if (!inp) continue;
+    let v = inp.value;
+    if (v === '' && isFk(c.name)) { values[c.name] = null; continue; }
+    if (v === '' && c.nullable) continue; // deja el default
+    if (/bool/.test(c.dataType)) v = v === '' ? null : v === 'true';
+    else if (/int|serial/.test(c.dataType) && v !== '') v = parseInt(v, 10);
+    else if (/decimal|float|double|numeric/.test(c.dataType) && v !== '') v = parseFloat(v);
+    else if (/json/.test(c.dataType) && v !== '') { try { v = JSON.parse(v); } catch { /* deja string */ } }
+    values[c.name] = v;
+  }
+  return values;
+}
+const cssEsc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&'));
+
+async function saveRow(mode, row, editable, close) {
+  try {
+    const values = collectValues(editable);
+    if (mode === 'insert') {
+      await api.post(`/api/db/${enc(state.db)}/tables/${enc(state.table)}/rows`, { values });
+      toast('Row inserted', '', 'ok');
+    } else {
+      const pk = pkOf(row);
+      await api.patch(`/api/db/${enc(state.db)}/tables/${enc(state.table)}/rows`, { pk, values });
+      toast('Row updated', '', 'ok');
+    }
+    close(); await loadRows();
+  } catch (e) { toast('Save failed', e.message, 'err'); }
+}
+
+function pkOf(row) {
+  const pk = {};
+  const keys = (state.def.pk && state.def.pk.length) ? state.def.pk : state.def.columns.filter(c => c.isPk).map(c => c.name);
+  for (const k of keys) pk[k] = row[k];
+  if (!Object.keys(pk).length) throw new Error('La tabla no tiene primary key; no se puede editar/eliminar de forma segura.');
+  return pk;
+}
+
+async function deleteRow(row) {
+  if (!confirm('Delete this row? This cannot be undone.')) return;
+  try {
+    await api.del(`/api/db/${enc(state.db)}/tables/${enc(state.table)}/rows`, { pk: pkOf(row) });
+    toast('Row deleted', '', 'ok'); await loadRows();
+  } catch (e) { toast('Delete failed', e.message, 'err'); }
+}
+
+// ── schema visualizer ────────────────────────────────────────────────────────
+async function renderSchema(main) {
+  main.innerHTML = `<div class="toolbar"><div class="title">Schema Visualizer</div><div class="sub">drag tables to rearrange</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  let data;
+  try { data = await api.get(`/api/db/${enc(state.db)}/schema`); } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const view = $('#view');
+  const wrap = document.createElement('div'); wrap.className = 'schema-wrap';
+  wrap.innerHTML = `<svg class="edges" id="edges"></svg>`;
+  const perRow = Math.max(1, Math.floor(Math.sqrt(data.tables.length)) + 1);
+  const pos = {};
+  data.tables.forEach((t, i) => {
+    const x = 40 + (i % perRow) * 280, y = 40 + Math.floor(i / perRow) * 300;
+    pos[t.name] = { x, y };
+    const node = document.createElement('div');
+    node.className = 'node'; node.style.left = x + 'px'; node.style.top = y + 'px'; node.dataset.name = t.name;
+    node.innerHTML = `<div class="head">${esc(t.name)}</div>` + t.columns.slice(0, 12).map(c => {
+      const fk = t.fks && t.fks[c.name];
+      return `<div class="row"><span class="k">${c.isPk ? '🔑' : fk ? '<span class="kf">↗</span>' : ''}</span><span class="name">${esc(c.name)}</span><span class="t">${esc(c.dataType)}</span></div>`;
+    }).join('');
+    wrap.appendChild(node);
+  });
+  view.innerHTML = ''; view.appendChild(wrap);
+  makeDraggable(wrap, () => drawEdges(wrap, data.edges));
+  drawEdges(wrap, data.edges);
+}
+
+function drawEdges(wrap, edges) {
+  const svg = wrap.querySelector('#edges');
+  const rectOf = (name) => { const n = wrap.querySelector(`.node[data-name="${cssEsc(name)}"]`); if (!n) return null; return { x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight }; };
+  svg.innerHTML = edges.map(e => {
+    const a = rectOf(e.from), b = rectOf(e.to); if (!a || !b) return '';
+    const x1 = a.x + a.w, y1 = a.y + 30, x2 = b.x, y2 = b.y + 30;
+    const mx = (x1 + x2) / 2;
+    return `<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" />`;
+  }).join('');
+}
+
+function makeDraggable(wrap, onMove) {
+  let drag = null;
+  wrap.addEventListener('mousedown', (e) => {
+    const node = e.target.closest('.node'); if (!node) return;
+    drag = { node, sx: e.clientX, sy: e.clientY, ox: node.offsetLeft, oy: node.offsetTop };
+    node.classList.add('dragging'); e.preventDefault();
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    drag.node.style.left = Math.max(0, drag.ox + e.clientX - drag.sx) + 'px';
+    drag.node.style.top = Math.max(0, drag.oy + e.clientY - drag.sy) + 'px';
+    onMove();
+  });
+  window.addEventListener('mouseup', () => { if (drag) { drag.node.classList.remove('dragging'); drag = null; } });
+}
+
+// ── triggers ─────────────────────────────────────────────────────────────────
+async function renderTriggers(main) {
+  main.innerHTML = `<div class="toolbar"><div class="title">Triggers</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  try {
+    const trg = await api.get(`/api/db/${enc(state.db)}/triggers`);
+    const list = Array.isArray(trg) ? trg : [];
+    if (trg && trg.error) return void ($('#view').innerHTML = `<div class="empty"><div>Triggers unavailable for this engine</div><div style="color:var(--muted-2)">${esc(trg.error)}</div></div>`);
+    if (!list.length) return void ($('#view').innerHTML = `<div class="empty"><div class="big">⚡</div><div>No triggers in this database</div></div>`);
+    $('#view').innerHTML = `<div class="pad"><div class="card-list">${list.map(t => `
+      <div class="card"><h4>⚡ ${esc(t.name)}</h4>
+        <div class="meta"><span>table: <b>${esc(t.table)}</b></span>${t.timing ? `<span>${esc(t.timing)} ${esc(t.event)}</span>` : ''}</div>
+        ${t.statement ? `<pre>${esc(t.statement)}</pre>` : ''}</div>`).join('')}</div></div>`;
+  } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// ── migrations ───────────────────────────────────────────────────────────────
+async function renderMigrations(main) {
+  main.innerHTML = `<div class="toolbar"><div class="title">Migrations</div><div class="sub">.alter.cube history</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  try {
+    const m = await api.get(`/api/db/${enc(state.db)}/migrations`);
+    const applied = m.applied || [], files = m.files || [];
+    const appliedNames = new Set(applied.map(a => a.file));
+    const pending = files.filter(f => !appliedNames.has(f));
+    $('#view').innerHTML = `<div class="pad">
+      <h3 style="margin:0 0 10px">Applied <span class="chip">${applied.length}</span></h3>
+      <div class="card-list">${applied.length ? applied.map(a => `<div class="card"><h4>✓ ${esc(a.file)}</h4><div class="meta"><span>batch ${esc(a.batch)}</span><span>${esc((a.applied_at || '').slice(0, 19).replace('T', ' '))}</span>${a.reverse ? '<span class="chip">reversible</span>' : '<span class="chip null">irreversible</span>'}</div></div>`).join('') : '<div style="color:var(--muted-2)">No migrations applied yet.</div>'}</div>
+      <h3 style="margin:20px 0 10px">Pending <span class="chip">${pending.length}</span></h3>
+      <div class="card-list">${pending.length ? pending.map(f => `<div class="card"><h4>◷ ${esc(f)}</h4><div class="meta"><span>run: <code>npx dbcube run table:alter</code></span></div></div>`).join('') : '<div style="color:var(--muted-2)">Nothing pending — up to date. ✓</div>'}</div>
+    </div>`;
+  } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+const LOGO = `<svg class="logo" viewBox="0 0 100 100"><path d="M50 12 L84 32 L84 68 L50 88 L16 68 L16 32 Z" fill="none" stroke="#22d3ee" stroke-width="5"/><path d="M50 40 L66 50 L66 66 L50 76 L34 66 L34 50 Z" fill="#22d3ee"/></svg>`;
+
+state.filters = [];
+boot();
