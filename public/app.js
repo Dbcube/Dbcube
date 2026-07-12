@@ -260,26 +260,32 @@ async function openRowModal(mode, row) {
   }));
 
   const fields = editable.map(c => {
-    const val = row ? row[c.name] : (c.defaultValue != null && mode === 'insert' ? '' : '');
+    const val = row ? row[c.name] : '';
+    const isNull = row ? row[c.name] === null : false;
     const id = 'f_' + c.name;
+    const fk = isFk(c.name);
+    const numeric = /int|serial|decimal|float|double|numeric/.test(c.dataType);
     let input;
-    if (isFk(c.name)) {
-      const opts = fkOpts[c.name] || [];
-      input = `<select id="${id}" data-col="${esc(c.name)}"><option value="">— NULL —</option>${opts.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(val) ? 'selected' : ''}>${esc(o.label)} (${esc(o.value)})</option>`).join('')}</select>`;
+    if (fk) {
+      let opts = fkOpts[c.name] || [];
+      if (val != null && val !== '' && !opts.some(o => String(o.value) === String(val))) opts = [{ value: val, label: '(current)' }, ...opts];
+      input = `<select id="${id}" data-col="${esc(c.name)}" class="ctl">${c.nullable ? '<option value="">— none —</option>' : ''}${opts.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(val) ? 'selected' : ''}>${esc(o.label)} · ${esc(o.value)}</option>`).join('')}</select>`;
     } else if (c.enumValues && c.enumValues.length) {
-      input = `<select id="${id}" data-col="${esc(c.name)}">${c.enumValues.map(v => `<option ${v === val ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+      input = `<select id="${id}" data-col="${esc(c.name)}" class="ctl">${c.enumValues.map(v => `<option ${v === val ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
     } else if (/bool/.test(c.dataType)) {
-      input = `<select id="${id}" data-col="${esc(c.name)}"><option value="">NULL</option><option value="true" ${val === true ? 'selected' : ''}>true</option><option value="false" ${val === false ? 'selected' : ''}>false</option></select>`;
+      input = `<select id="${id}" data-col="${esc(c.name)}" class="ctl"><option value="">—</option><option value="true" ${val === true ? 'selected' : ''}>true</option><option value="false" ${val === false ? 'selected' : ''}>false</option></select>`;
     } else if (/json|text/.test(c.dataType)) {
-      input = `<textarea id="${id}" data-col="${esc(c.name)}">${esc(typeof val === 'object' ? JSON.stringify(val, null, 2) : val)}</textarea>`;
+      input = `<textarea id="${id}" data-col="${esc(c.name)}" class="ctl" rows="3" placeholder="${esc(c.dataType)}">${esc(typeof val === 'object' && val ? JSON.stringify(val, null, 2) : (val == null ? '' : val))}</textarea>`;
     } else {
-      input = `<input id="${id}" data-col="${esc(c.name)}" value="${esc(val)}" ${/int|serial|decimal|float|double|numeric/.test(c.dataType) ? 'inputmode="numeric"' : ''} />`;
+      input = `<input id="${id}" data-col="${esc(c.name)}" class="ctl" value="${esc(val == null ? '' : val)}" ${numeric ? 'inputmode="numeric"' : ''} autocomplete="off" placeholder="${esc(c.dataType)}" />`;
     }
-    const nullable = c.nullable && !isFk(c.name);
-    return `<div class="field">
-      <label>${c.isPk ? '<span class="chip pk">PK</span>' : ''}${isFk(c.name) ? '<span class="chip fk">FK</span>' : ''}${esc(c.name)}<span class="hint">${esc(c.dataType)}${c.length ? `(${esc(c.length)})` : ''}</span></label>
+    return `<div class="field ${isNull ? 'is-null' : ''}">
+      <div class="field-head">
+        <span class="field-name">${c.isPk ? '<span class="chip pk">PK</span>' : ''}${fk ? '<span class="chip fk">FK</span>' : ''}${esc(c.name)}</span>
+        <span class="field-type">${esc(c.dataType)}${c.length ? `(${esc(c.length)})` : ''}</span>
+        ${c.nullable ? `<label class="null-toggle"><input type="checkbox" data-null="${esc(c.name)}" ${isNull ? 'checked' : ''}/><span>NULL</span></label>` : ''}
+      </div>
       ${input}
-      ${nullable ? `<label class="nullbox"><input type="checkbox" data-null="${esc(c.name)}" ${val === null ? 'checked' : ''}/> set NULL</label>` : ''}
     </div>`;
   }).join('');
 
@@ -295,6 +301,17 @@ async function openRowModal(mode, row) {
   $('#mClose').onclick = close; $('#mCancel').onclick = close;
   modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
   $('#mSave').onclick = () => saveRow(mode, row, editable, close);
+  // Toggle NULL: atenúa y desactiva el control del campo.
+  modal.querySelectorAll('[data-null]').forEach(cb => {
+    const apply = () => {
+      const field = cb.closest('.field');
+      field.classList.toggle('is-null', cb.checked);
+      const ctl = field.querySelector('.ctl');
+      if (ctl) ctl.disabled = cb.checked;
+    };
+    cb.addEventListener('change', apply); apply();
+  });
+  document.addEventListener('keydown', function onEsc(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc); } });
 }
 
 function pickLabelColumn(def, fallback) {
@@ -387,9 +404,16 @@ function drawEdges(wrap, edges) {
   const rectOf = (name) => { const n = wrap.querySelector(`.node[data-name="${cssEsc(name)}"]`); if (!n) return null; return { x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight }; };
   svg.innerHTML = edges.map(e => {
     const a = rectOf(e.from), b = rectOf(e.to); if (!a || !b) return '';
-    const x1 = a.x + a.w, y1 = a.y + 30, x2 = b.x, y2 = b.y + 30;
-    const mx = (x1 + x2) / 2;
-    return `<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" />`;
+    const ay = a.y + 30, by = b.y + 30;
+    // Sale por el lado del nodo más cercano al destino y entra por el opuesto.
+    const rightToLeft = (b.x) >= (a.x + a.w / 2);
+    const x1 = rightToLeft ? a.x + a.w : a.x;
+    const x2 = rightToLeft ? b.x : b.x + b.w;
+    const dx = Math.max(40, Math.abs(x2 - x1) / 2);
+    const c1 = rightToLeft ? x1 + dx : x1 - dx;
+    const c2 = rightToLeft ? x2 - dx : x2 + dx;
+    return `<path class="edge" d="M ${x1} ${ay} C ${c1} ${ay}, ${c2} ${by}, ${x2} ${by}" />
+      <circle cx="${x1}" cy="${ay}" r="3" /><circle cx="${x2}" cy="${by}" r="3" />`;
   }).join('');
 }
 

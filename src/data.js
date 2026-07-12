@@ -27,6 +27,8 @@ function orm() {
   return mod;
 }
 
+const { loadCubeForeigns } = require('./cubes');
+
 const connections = new Map(); // name -> Database
 
 function getDb(name) {
@@ -67,7 +69,7 @@ function inferMongoType(v) {
   return 'varchar';
 }
 
-async function introspect(name, motor) {
+async function introspect(name, motor, cwd = process.cwd()) {
   const m = String(motor).toLowerCase();
   const tables = {}; // t -> { columns:[], fks:{col:{table,column}}, pk:[] }
 
@@ -161,6 +163,18 @@ async function introspect(name, motor) {
     }
   } else {
     throw new Error('Motor no soportado por Studio: ' + motor);
+  }
+
+  // Fusiona las FKs declaradas en los .cube (fuente de intención). La constraint
+  // física de la base gana; el .cube rellena las que la base no tenga.
+  const cubeFks = loadCubeForeigns(cwd);
+  for (const [tn, t] of Object.entries(tables)) {
+    const declared = cubeFks[tn];
+    if (!declared) continue;
+    t.fks = t.fks || {};
+    for (const [col, ref] of Object.entries(declared)) {
+      if (!t.fks[col] && t.columns.some(c => c.name === col)) t.fks[col] = ref;
+    }
   }
 
   return Object.entries(tables).map(([tn, t]) => ({ name: tn, ...t }));

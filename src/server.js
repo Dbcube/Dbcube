@@ -71,9 +71,9 @@ async function handleApi(req, res, parts, query, cwd, databases) {
   if (section === 'databases') return ok(res, databases);
 
   if (section === 'db' && name) {
-    if (sub === 'tables' && !table) return ok(res, await data.introspect(name, typeOf(databases, name)));
+    if (sub === 'tables' && !table) return ok(res, await data.introspect(name, typeOf(databases, name), cwd));
     if (sub === 'tables' && table && !subsub) {
-      const all = await data.introspect(name, typeOf(databases, name));
+      const all = await data.introspect(name, typeOf(databases, name), cwd);
       const t = all.find(x => x.name === table);
       return t ? ok(res, t) : fail(res, 'tabla no encontrada', 404);
     }
@@ -91,7 +91,7 @@ async function handleApi(req, res, parts, query, cwd, databases) {
     if (sub === 'triggers') return ok(res, await triggers(name, typeOf(databases, name)));
     if (sub === 'migrations') return ok(res, migrations(cwd));
     if (sub === 'schema') {
-      const tables = await data.introspect(name, typeOf(databases, name));
+      const tables = await data.introspect(name, typeOf(databases, name), cwd);
       const edges = [];
       for (const t of tables) for (const [col, fk] of Object.entries(t.fks || {})) edges.push({ from: t.name, fromColumn: col, to: fk.table, toColumn: fk.column });
       return ok(res, { tables, edges });

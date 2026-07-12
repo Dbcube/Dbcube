@@ -140,8 +140,10 @@ tr:hover .row-actions { opacity: 1; }
 .node .row .kf { color: var(--cyan); }
 .node .row .name { color: var(--text); }
 .node .row .t { margin-left: auto; color: var(--muted-2); font-family: ui-monospace, monospace; font-size: 11px; }
-svg.edges { position: absolute; inset: 0; pointer-events: none; width: 4000px; height: 3000px; }
-svg.edges path { stroke: var(--muted-2); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+svg.edges { position: absolute; inset: 0; pointer-events: none; width: 4000px; height: 3000px; overflow: visible; }
+svg.edges path.edge { stroke: var(--cyan); stroke-width: 1.6; fill: none; stroke-dasharray: 6 5; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--cyan) 45%, transparent)); animation: marching 0.7s linear infinite; }
+svg.edges circle { fill: var(--cyan); }
+@keyframes marching { to { stroke-dashoffset: -22; } }
 
 /* Modal */
 #modal-root:empty { display: none; }
@@ -149,14 +151,21 @@ svg.edges path { stroke: var(--muted-2); stroke-width: 1.5; fill: none; stroke-d
 .modal { width: min(560px, 92vw); max-height: 88vh; overflow: auto; background: var(--panel); border: 1px solid var(--border-2); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
 .modal header { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; border-bottom: 1px solid var(--border); }
 .modal header h3 { margin: 0; font-size: 15px; }
-.modal .body { padding: 16px 18px; display: grid; gap: 14px; }
+.modal .body { padding: 6px 18px 12px; display: block; }
 .modal footer { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--border); }
-.field { display: grid; gap: 6px; }
-.field label { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
-.field .hint { color: var(--muted-2); font-size: 11px; font-family: ui-monospace, monospace; }
-.field input, .field select, .field textarea { width: 100%; }
-.field textarea { min-height: 70px; resize: vertical; font-family: ui-monospace, monospace; }
-.field .nullbox { display: flex; align-items: center; gap: 6px; color: var(--muted-2); font-size: 11px; }
+.field { display: grid; gap: 8px; padding: 13px 0; border-bottom: 1px solid var(--border); }
+.field:last-child { border-bottom: none; }
+.field-head { display: flex; align-items: center; gap: 10px; }
+.field-name { font-weight: 600; display: inline-flex; align-items: center; gap: 7px; }
+.field-type { color: var(--muted-2); font-family: ui-monospace, monospace; font-size: 11px; }
+.null-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--muted-2); font-size: 11px; cursor: pointer; user-select: none; padding: 3px 8px; border: 1px solid var(--border); border-radius: 20px; }
+.null-toggle:hover { border-color: var(--border-2); color: var(--muted); }
+.null-toggle input { margin: 0; accent-color: var(--muted); }
+.field .ctl { width: 100%; }
+.field textarea.ctl { min-height: 68px; resize: vertical; font-family: ui-monospace, monospace; }
+.field.is-null .ctl { opacity: .35; pointer-events: none; }
+.field.is-null .field-name { opacity: .55; }
+.field.is-null .null-toggle { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 40%, var(--border-2)); }
 
 /* Toast */
 #toast-root { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 100; }
