@@ -265,6 +265,21 @@ svg.edges circle { fill: var(--cyan); }
 #seedRows { max-height: 44vh; overflow-y: auto; }
 .big-ic { width: 42px; height: 42px; opacity: .5; }
 .empty .big-ic { margin-bottom: 4px; }
+.btn.xs { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
+
+/* CodeMirror */
+.q-editor-wrap .CodeMirror { position: absolute; inset: 0; height: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
+.CodeMirror { background: var(--bg); }
+.cm-host { border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; }
+.cm-host .CodeMirror { height: 340px; font-family: ui-monospace, monospace; font-size: 13px; }
+.CodeMirror-hints { z-index: 60; background: var(--panel-2); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: 0 12px 30px rgba(0,0,0,.5); font-family: ui-monospace, monospace; }
+.CodeMirror-hint { color: var(--text); padding: 4px 10px; }
+li.CodeMirror-hint-active { background: color-mix(in srgb, var(--brand) 22%, transparent); color: #fff; }
+
+/* Triggers */
+.trg-sig { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.trg-line { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.trg-nm { flex: 1; color: var(--muted); font-size: 12px; }
 .query-results { overflow: auto; background: var(--bg); position: relative; }
 .q-count, .q-ok, .q-error { padding: 8px 14px; font-size: 12px; border-bottom: 1px solid var(--border); }
 .q-count { color: var(--muted); background: var(--bg-2); position: sticky; top: 0; }

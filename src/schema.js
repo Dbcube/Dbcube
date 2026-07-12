@@ -223,9 +223,19 @@ function parseTriggerFile(text) {
   let m;
   while ((m = re.exec(text))) {
     const type = m[1];
-    const name = (text.slice(m.index).match(/name\s*:\s*["']([^"']+)["']/) || [])[1] || '';
-    const desc = (text.slice(m.index).match(/description\s*:\s*["']([^"']*)["']/) || [])[1] || '';
-    triggers.push({ type, name, description: desc });
+    const rest = text.slice(m.index);
+    const name = (rest.match(/name\s*:\s*["']([^"']+)["']/) || [])[1] || '';
+    const description = (rest.match(/description\s*:\s*["']([^"']*)["']/) || [])[1] || '';
+    // Cuerpo de la función: emparejamos llaves desde `=> {`.
+    let fn = '';
+    const fnm = rest.match(/function\s*:\s*\([^)]*\)\s*=>\s*\{/);
+    if (fnm) {
+      const bodyStart = m.index + fnm.index + fnm[0].length;
+      let depth = 1, i = bodyStart;
+      for (; i < text.length && depth > 0; i++) { const c = text[i]; if (c === '{') depth++; else if (c === '}') depth--; }
+      fn = text.slice(bodyStart, i - 1).replace(/^\n/, '').replace(/\s+$/, '');
+    }
+    triggers.push({ type, name, description, fn });
   }
   return { db, table, triggers };
 }

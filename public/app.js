@@ -582,14 +582,17 @@ async function renderTriggers(main) {
   try {
     const files = await api.get(`/api/db/${enc(state.db)}/cube-triggers`);
     if (!files.length) return void ($('#view').innerHTML = `<div class="empty">${icon('zap', 'big-ic')}<div>No triggers yet</div><button class="btn primary sm" id="emptyTrg">${icon('plus')} New trigger</button></div>`, ($('#emptyTrg') || {}).onclick = () => openTriggerModal());
-    $('#view').innerHTML = `<div class="pad"><div class="card-list">${files.map((f) => `
+    window._trgFiles = files; // referencia para el editor
+    $('#view').innerHTML = `<div class="pad"><div class="card-list">${files.map((f, fi) => `
       <div class="card"><h4>${icon('zap')} ${esc(f.table)} <span class="chip">${esc(f.file)}</span></h4>
-        ${f.triggers.map((t) => `<div class="meta"><span class="chip type">${esc(t.type)}</span><span><b>${esc(t.name)}</b></span>${t.description ? `<span>${esc(t.description)}</span>` : ''}</div>`).join('')}
-        <pre>${esc(f.content)}</pre></div>`).join('')}</div></div>`;
+        ${f.triggers.map((t, ti) => `<div class="trg-line"><span class="chip type">${esc(t.type)}</span><span class="trg-nm"><b>${esc(t.name)}</b>${t.description ? ` · ${esc(t.description)}` : ''}</span><button class="btn ghost sm" data-editfn="${fi}:${ti}">${icon('pencil')} Function</button></div>`).join('')}
+      </div>`).join('')}</div></div>`;
+    $('#view').querySelectorAll('[data-editfn]').forEach((b) => b.onclick = () => { const [fi, ti] = b.dataset.editfn.split(':').map(Number); const f = files[fi]; openTriggerFnEditor(f.triggers[ti], f.triggers, f.file, f.table, ti); });
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 const TRIGGER_TYPES_UI = ['beforeAdd', 'afterAdd', 'beforeUpdate', 'afterUpdate', 'beforeDelete', 'afterDelete'];
+// Crear trigger: solo metadatos (función vacía). Luego se edita con CodeMirror.
 function openTriggerModal() {
   const tables = state.tables.map((t) => t.name);
   const body = `
@@ -597,21 +600,48 @@ function openTriggerModal() {
     <div class="field"><div class="field-head"><span class="field-name">When</span></div><select id="trgType" class="ctl">${TRIGGER_TYPES_UI.map((t) => `<option>${t}</option>`).join('')}</select></div>
     <div class="field"><div class="field-head"><span class="field-name">Name</span></div><input id="trgName" class="ctl" placeholder="validate_user" autocomplete="off"/></div>
     <div class="field"><div class="field-head"><span class="field-name">Description</span></div><input id="trgDesc" class="ctl" autocomplete="off"/></div>
-    <div class="field"><div class="field-head"><span class="field-name">Function body</span><span class="field-type">({ db, oldData, newData, gdb }) =&gt; { … }</span></div>
-      <textarea id="trgFn" class="ctl" rows="11" spellcheck="false" placeholder="// runs as JavaScript in your app\nif (!newData.email) throw new Error('Email required');\nnewData.created_at = new Date();"></textarea></div>`;
-  const { modal, close } = schemaShell(`New trigger · ${esc(state.db)}`, body, 'Create & apply', true);
+    <p style="color:var(--muted-2);font-size:12px">The trigger is created empty. Then edit its function with the code editor.</p>`;
+  const { modal, close } = schemaShell(`New trigger · ${esc(state.db)}`, body, 'Create', false);
   modal.querySelector('[data-save]').onclick = async () => {
     const table = modal.querySelector('#trgTable').value;
     const type = modal.querySelector('#trgType').value;
     const name = modal.querySelector('#trgName').value.trim();
     const description = modal.querySelector('#trgDesc').value.trim();
-    const fn = modal.querySelector('#trgFn').value;
     if (!/^[A-Za-z_]\w*$/.test(name)) return toast('Invalid trigger name', '', 'err');
-    if (!fn.trim()) return toast('Write the function body', '', 'err');
     try {
-      await api.post(`/api/db/${enc(state.db)}/cube-triggers`, { table, triggers: [{ type, name, description, fn }] });
+      await api.post(`/api/db/${enc(state.db)}/cube-triggers`, { table, triggers: [{ type, name, description, fn: '' }] });
+      toast('Trigger created', name, 'ok'); close(); await renderTriggers($('#main'));
+    } catch (e) { toast('Failed', e.message, 'err'); }
+  };
+}
+
+const TRG_DOC = `// db      → database instance for THIS table's database (query builder)
+// oldData → row BEFORE the change: null on insert, otherwise the table row object
+// newData → row AFTER the change: null on delete, otherwise the table row object
+// gdb     → master instance to reach ANY registered database:
+//           gdb.database("name").table("...")...
+
+`;
+async function openTriggerFnEditor(trg, allTriggers, file, table, idx) {
+  const body0 = (trg.fn && trg.fn.trim()) ? trg.fn : TRG_DOC;
+  const html = `
+    <div class="trg-sig">@${esc(trg.type)} · ${esc(trg.name)} · ${esc(table)}</div>
+    <div class="trg-sig">({ db, oldData, newData, gdb }) => {</div>
+    <div class="cm-host"><textarea id="trgBody" spellcheck="false">${esc(body0)}</textarea></div>
+    <div class="trg-sig">}</div>`;
+  const { modal, close } = schemaShell(`Edit function · ${esc(trg.name)}`, html, 'Save & apply', true);
+  const ta = modal.querySelector('#trgBody');
+  let cm = null;
+  const CM = await loadCodeMirror();
+  if (CM) { cm = CM.fromTextArea(ta, { mode: 'text/typescript', theme: 'material-darker', lineNumbers: true, lineWrapping: true, extraKeys: { 'Ctrl-Space': 'autocomplete' } }); setTimeout(() => cm.refresh(), 40); }
+  else { ta.className = 'ctl'; ta.rows = 14; }
+  modal.querySelector('[data-save]').onclick = async () => {
+    const fn = cm ? cm.getValue() : ta.value;
+    const triggers = allTriggers.map((t, i) => (i === idx ? Object.assign({}, t, { fn }) : t));
+    try {
+      await api.post(`/api/db/${enc(state.db)}/cube-triggers`, { table, triggers, file });
       await api.post(`/api/db/${enc(state.db)}/cube-triggers/apply`, {});
-      toast('Trigger created & applied', name, 'ok'); close(); renderTriggers($('#main'));
+      toast('Function saved & applied', trg.name, 'ok'); close(); await renderTriggers($('#main'));
     } catch (e) { toast('Failed', e.message, 'err'); }
   };
 }
@@ -698,7 +728,7 @@ async function renderQuery(main) {
     </div>
     <div class="query-layout">
       <aside class="query-saved">
-        <div class="qs-head"><span>SAVED</span><button class="mini-btn" id="newGroupBtn" title="New group">${icon("plus")}</button></div>
+        <div class="qs-head"><span>SAVED</span><button class="btn ghost xs" id="newGroupBtn">${icon("plus")} Group</button></div>
         <div id="qsList" class="qs-list"></div>
       </aside>
       <div class="query-main">
@@ -715,8 +745,9 @@ async function renderQuery(main) {
   const ed = $('#qEditor');
   ed.addEventListener('input', (e) => { queryState.sql = e.target.value; });
   ed.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runQuery(); } });
-  setupEditorAC(ed, $('#qHints'));
+  queryState.cm = null;
   loadQuerySchema();
+  mountSqlEditor(ed);
   await loadSavedQueries();
   if (queryState.results) renderQueryResults();
 }
@@ -769,7 +800,7 @@ function bindQTree(el) {
   el.querySelectorAll('[data-renamef]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); const old = b.dataset.renamef; const parts = old.split('/'); const n = prompt('Rename folder:', parts[parts.length - 1]); if (!n) return; const newPath = [...parts.slice(0, -1), n.trim()].join('/'); try { await api.patch('/api/queries/folder', { path: old, newPath }); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
   el.querySelectorAll('[data-delf]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); if (!confirm(`Delete folder "${b.dataset.delf}"? Its queries move to the root.`)) return; try { await api.del('/api/queries/folder?path=' + enc(b.dataset.delf)); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
   el.querySelectorAll('.tree-query').forEach((row) => {
-    row.addEventListener('click', (e) => { if (e.target.closest('[data-renameq],[data-delq]')) return; const q = queryState.saved.queries.find((x) => x.id === row.dataset.id); if (q) { queryState.sql = q.sql; const ed = $('#qEditor'); if (ed) ed.value = q.sql; } });
+    row.addEventListener('click', (e) => { if (e.target.closest('[data-renameq],[data-delq]')) return; const q = queryState.saved.queries.find((x) => x.id === row.dataset.id); if (q) { queryState.sql = q.sql; if (queryState.cm) queryState.cm.setValue(q.sql); else { const ed = $('#qEditor'); if (ed) ed.value = q.sql; } } });
     row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/qid', row.dataset.id); row.classList.add('dragging'); });
     row.addEventListener('dragend', () => row.classList.remove('dragging'));
   });
@@ -784,8 +815,8 @@ function bindQTree(el) {
 }
 
 async function runQuery() {
-  const ed = $('#qEditor'); if (!ed) return;
-  const sql = ed.value.trim(); if (!sql) return;
+  const sql = (queryState.cm ? queryState.cm.getValue() : (($('#qEditor') && $('#qEditor').value) || queryState.sql || '')).trim();
+  if (!sql) return;
   queryState.sql = sql;
   const box = $('#qResults'); box.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
   try {
@@ -869,7 +900,7 @@ function renderQueryResults() {
 }
 
 async function saveCurrentQuery() {
-  const ed = $('#qEditor'); const sql = ed ? ed.value.trim() : '';
+  const sql = (queryState.cm ? queryState.cm.getValue() : (($('#qEditor') && $('#qEditor').value) || queryState.sql || '')).trim();
   if (!sql) return toast('Nothing to save', 'Write a query first', 'err');
   const name = prompt('Save query as:', 'My query');
   if (!name) return;
@@ -888,6 +919,67 @@ async function loadQuerySchema() {
   } catch { queryState.schema = { tables: [], columns: {}, allColumns: [] }; }
 }
 const SQL_KW = ['SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'UPDATE', 'SET', 'DELETE FROM', 'VALUES', 'JOIN', 'LEFT JOIN', 'INNER JOIN', 'ON', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET', 'AND', 'OR', 'NOT', 'IS NULL', 'IS NOT NULL', 'LIKE', 'IN', 'BETWEEN', 'AS', 'DISTINCT', 'ASC', 'DESC', 'COUNT(', 'SUM(', 'AVG(', 'MIN(', 'MAX('];
+// CodeMirror cargado perezosamente desde CDN (con fallback a textarea si no hay red).
+let _cmPromise = null;
+function loadCodeMirror() {
+  if (window.CodeMirror) return Promise.resolve(window.CodeMirror);
+  if (_cmPromise) return _cmPromise;
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16';
+  const addCss = (href) => new Promise((r) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = r; l.onerror = r; document.head.appendChild(l); });
+  const addJs = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  _cmPromise = (async () => {
+    try {
+      await Promise.all([addCss(base + '/codemirror.min.css'), addCss(base + '/theme/material-darker.min.css'), addCss(base + '/addon/hint/show-hint.min.css')]);
+      await addJs(base + '/codemirror.min.js');
+      await Promise.all([addJs(base + '/mode/sql/sql.min.js'), addJs(base + '/mode/javascript/javascript.min.js'), addJs(base + '/addon/hint/show-hint.min.js')]);
+      return window.CodeMirror || null;
+    } catch { return null; }
+  })();
+  return _cmPromise;
+}
+
+// Sugerencias contextuales para el editor SQL (CodeMirror show-hint).
+function sqlHint(cm, CM) {
+  const cur = cm.getCursor();
+  const line = cm.getLine(cur.line).slice(0, cur.ch);
+  const wm = line.match(/[\w.]*$/); const word = wm ? wm[0] : '';
+  const from = CM.Pos(cur.line, cur.ch - word.length), to = cur;
+  const sc = queryState.schema || { tables: [], columns: {}, allColumns: [] };
+  let list = [];
+  if (word.includes('.')) {
+    const [tbl, part] = word.split('.');
+    list = (sc.columns[tbl] || []).filter((x) => x.toLowerCase().startsWith((part || '').toLowerCase()));
+  } else {
+    const before = cm.getRange(CM.Pos(0, 0), cur).toUpperCase();
+    const toks = before.split(/[\s(,;]+/).filter(Boolean); let kw = '';
+    for (let i = toks.length - 2; i >= 0; i--) { if (['SELECT', 'FROM', 'WHERE', 'JOIN', 'ON', 'SET', 'GROUP', 'ORDER', 'HAVING', 'AND', 'OR', 'UPDATE', 'INTO', 'VALUES', 'DELETE', 'BY', 'LIMIT', 'OFFSET', 'AS'].includes(toks[i])) { kw = toks[i]; break; } }
+    const low = word.toLowerCase();
+    const tabs = sc.tables.filter((t) => t.toLowerCase().startsWith(low));
+    const cols = sc.allColumns.filter((x) => x.toLowerCase().startsWith(low) && !sc.tables.includes(x));
+    const kws = SQL_KW.filter((k) => k.toLowerCase().startsWith(low));
+    if (['FROM', 'JOIN', 'INTO', 'UPDATE'].includes(kw)) list = tabs;
+    else if (['SELECT', 'WHERE', 'ON', 'SET', 'AND', 'OR', 'BY', 'HAVING', 'VALUES'].includes(kw)) list = [...cols, ...tabs];
+    else list = [...kws, ...tabs, ...cols];
+  }
+  return { list: list.slice(0, 25), from, to };
+}
+
+async function mountSqlEditor(ta) {
+  const CM = await loadCodeMirror();
+  if (!CM) { setupEditorAC(ta, $('#qHints')); return; } // sin red → textarea + autocompletado propio
+  const cm = CM.fromTextArea(ta, {
+    mode: 'text/x-sql', theme: 'material-darker', lineWrapping: true,
+    extraKeys: {
+      'Ctrl-Space': (c) => c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }),
+      'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery(),
+    },
+  });
+  cm.on('change', () => { queryState.sql = cm.getValue(); });
+  cm.on('inputRead', (c, ch) => { if (/[\w.]/.test((ch.text && ch.text[0]) || '')) c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }); });
+  queryState.cm = cm;
+  setTimeout(() => cm.refresh(), 40);
+}
+
 // Coordenadas del cursor dentro del textarea (técnica del div espejo).
 function caretXY(ta) {
   const s = getComputedStyle(ta);
