@@ -110,12 +110,14 @@ function renderApp() {
     <div class="sidebar">
       <div class="nav">
         ${navItem('tables', '▦', 'Tables')}
+        ${navItem('query', '‹›', 'SQL / Query')}
         ${navItem('schema', '◈', 'Schema Visualizer')}
         ${navItem('triggers', '⚡', 'Triggers')}
         ${navItem('migrations', '⇄', 'Migrations')}
       </div>
       ${state.section === 'tables' ? `
-        <div class="tables-head"><span>Tables · ${state.tables.length}</span><button class="mini-btn" id="newTableBtn" title="New table">＋</button></div>
+        <div class="tables-head"><span>Tables · ${state.tables.length}</span></div>
+        <button class="btn-newtable" id="newTableBtn"><span>＋</span> New table</button>
         <div class="tables-search"><input id="tableSearch" placeholder="Search tables…" value="${esc(state.tableFilter)}" /></div>
         <div class="table-list" id="tableList">${renderTableList()}</div>` : ''}
     </div>
@@ -142,6 +144,7 @@ function bindTableList() {
 
 function renderMain() {
   const main = $('#main'); if (!main) return;
+  if (state.section === 'query') return renderQuery(main);
   if (state.section === 'schema') return renderSchema(main);
   if (state.section === 'triggers') return renderTriggers(main);
   if (state.section === 'migrations') return renderMigrations(main);
@@ -572,6 +575,94 @@ async function renderMigrations(main) {
       <div class="card-list">${pending.length ? pending.map(f => `<div class="card"><h4>◷ ${esc(f)}</h4><div class="meta"><span>run: <code>npx dbcube run table:alter</code></span></div></div>`).join('') : '<div style="color:var(--muted-2)">Nothing pending — up to date. ✓</div>'}</div>
     </div>`;
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// ══════════════════════ CONSOLA DE QUERIES ══════════════════════
+const queryState = { sql: '', saved: [], results: null };
+
+async function renderQuery(main) {
+  const isMongo = /mongo/.test(String(state.dbType));
+  const ph = isMongo ? '{ "find": "users", "limit": 20 }' : 'SELECT * FROM users LIMIT 50;';
+  main.innerHTML = `
+    <div class="toolbar">
+      <div class="title">Query</div>
+      <div class="sub">${isMongo ? 'MongoDB command (JSON)' : 'SQL'} · ${esc(state.db)}</div>
+      <div class="spacer"></div>
+      <button class="btn ghost sm" id="qSave">＋ Save</button>
+      <button class="btn primary sm" id="qRun">▷ Run <span class="kbd">⌘⏎</span></button>
+    </div>
+    <div class="query-layout">
+      <aside class="query-saved">
+        <div class="qs-head">SAVED QUERIES</div>
+        <div id="qsList" class="qs-list"></div>
+      </aside>
+      <div class="query-main">
+        <textarea id="qEditor" class="q-editor" spellcheck="false" placeholder="${esc(ph)}">${esc(queryState.sql)}</textarea>
+        <div class="query-results" id="qResults"><div class="empty"><div class="big">‹›</div><div>Run a query to see the result</div></div></div>
+      </div>
+    </div>`;
+  $('#qRun').onclick = runQuery;
+  $('#qSave').onclick = saveCurrentQuery;
+  const ed = $('#qEditor');
+  ed.addEventListener('input', (e) => { queryState.sql = e.target.value; });
+  ed.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runQuery(); } });
+  await loadSavedQueries();
+  if (queryState.results) renderQueryResults();
+}
+
+async function loadSavedQueries() {
+  try { queryState.saved = await api.get('/api/queries'); } catch { queryState.saved = []; }
+  const el = $('#qsList'); if (!el) return;
+  const list = queryState.saved.filter((q) => !q.db || q.db === state.db);
+  el.innerHTML = list.length
+    ? list.map((q) => `<div class="qs-item" data-id="${esc(q.id)}"><span class="qs-name" title="${esc(q.sql)}">${esc(q.name)}</span><button class="icon-btn qs-del" data-del="${esc(q.id)}" title="Delete">✕</button></div>`).join('')
+    : `<div class="qs-empty">No saved queries yet.</div>`;
+  el.querySelectorAll('.qs-item').forEach((it) => it.addEventListener('click', (e) => {
+    if (e.target.closest('.qs-del')) return;
+    const q = queryState.saved.find((x) => x.id === it.dataset.id);
+    if (q) { queryState.sql = q.sql; const ed = $('#qEditor'); if (ed) ed.value = q.sql; }
+  }));
+  el.querySelectorAll('.qs-del').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    try { await api.del('/api/queries/' + enc(b.dataset.del)); toast('Query deleted', '', 'ok'); loadSavedQueries(); }
+    catch (err) { toast('Delete failed', err.message, 'err'); }
+  }));
+}
+
+async function runQuery() {
+  const ed = $('#qEditor'); if (!ed) return;
+  const sql = ed.value.trim(); if (!sql) return;
+  queryState.sql = sql;
+  const box = $('#qResults'); box.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
+  try {
+    queryState.results = await api.post(`/api/db/${enc(state.db)}/query`, { sql });
+    renderQueryResults();
+  } catch (e) { box.innerHTML = `<div class="q-error">${esc(e.message)}</div>`; }
+}
+
+function fmtScalar(v, html) {
+  if (v == null) return html ? '<span class="cell-null">NULL</span>' : 'NULL';
+  if (typeof v === 'object') { const s = JSON.stringify(v); return html ? esc(shorten(s)) : s; }
+  return html ? esc(shorten(String(v))) : String(v);
+}
+function renderQueryResults() {
+  const box = $('#qResults'); if (!box) return;
+  const r = queryState.results; if (!r) return;
+  if (r.error) { box.innerHTML = `<div class="q-error">✕ ${esc(r.error)}</div>`; return; }
+  const rows = r.rows || [], cols = r.columns || [];
+  if (!rows.length) { box.innerHTML = `<div class="q-ok">✓ Query executed · 0 rows returned</div>`; return; }
+  const head = cols.map((c) => `<th>${esc(c)}</th>`).join('');
+  const body = rows.map((row) => `<tr>${cols.map((c) => `<td title="${esc(fmtScalar(row[c]))}">${fmtScalar(row[c], true)}</td>`).join('')}</tr>`).join('');
+  box.innerHTML = `<div class="q-count">${rows.length} row${rows.length !== 1 ? 's' : ''}</div><div class="grid-wrap"><table class="grid"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+async function saveCurrentQuery() {
+  const ed = $('#qEditor'); const sql = ed ? ed.value.trim() : '';
+  if (!sql) return toast('Nothing to save', 'Write a query first', 'err');
+  const name = prompt('Save query as:', 'My query');
+  if (!name) return;
+  try { await api.post('/api/queries', { name, db: state.db, sql }); toast('Query saved', name, 'ok'); loadSavedQueries(); }
+  catch (e) { toast('Save failed', e.message, 'err'); }
 }
 
 // ══════════════════════ EDITOR DE ESQUEMA ══════════════════════

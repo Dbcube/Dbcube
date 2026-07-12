@@ -6,6 +6,7 @@ const net = require('net');
 const url = require('url');
 const data = require('./data');
 const schema = require('./schema');
+const store = require('./store');
 const { loadDatabases } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -71,6 +72,13 @@ async function handleApi(req, res, parts, query, cwd, databases) {
   const [, section, name, sub, table, subsub] = parts;
   if (section === 'databases') return ok(res, databases);
 
+  // Consultas guardadas (a nivel proyecto).
+  if (section === 'queries') {
+    if (req.method === 'GET') return ok(res, store.list(cwd));
+    if (req.method === 'POST') return ok(res, store.save(cwd, await readBody(req)));
+    if (req.method === 'DELETE' && name) return ok(res, store.remove(cwd, name));
+  }
+
   if (section === 'db' && name) {
     if (sub === 'tables' && !table) return ok(res, await data.introspect(name, typeOf(databases, name), cwd));
     if (sub === 'tables' && table && !subsub) {
@@ -90,6 +98,15 @@ async function handleApi(req, res, parts, query, cwd, databases) {
     }
     if (sub === 'fk-options') return ok(res, await data.fkOptions(name, query.table, query.column, query.label, { search: query.search, value: query.value, limit: query.limit, motor: typeOf(databases, name), cwd }));
     if (sub === 'ref') return ok(res, await data.refRow(name, query.table, query.column, query.value));
+    if (sub === 'query' && req.method === 'POST') {
+      const b = await readBody(req);
+      try {
+        const out = await data.raw(name, b.sql, []);
+        const rows = Array.isArray(out) ? out : (out && typeof out === 'object' ? [out] : []);
+        const columns = rows.length && rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]) : [];
+        return ok(res, { rows, columns, count: rows.length });
+      } catch (e) { return ok(res, { error: String(e.message) }); }
+    }
     if (sub === 'triggers') return ok(res, await triggers(name, typeOf(databases, name)));
     if (sub === 'migrations') return ok(res, migrations(cwd));
     if (sub === 'schema') {
