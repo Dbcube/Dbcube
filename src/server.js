@@ -150,7 +150,17 @@ async function handleApi(req, res, parts, query, cwd, databases) {
       } catch (e) { return ok(res, { error: String(e.message) }); }
     }
     if (sub === 'triggers') return ok(res, await triggers(name, typeOf(databases, name)));
-    if (sub === 'seeders') return ok(res, seeders(cwd, name));
+    if (sub === 'seeders') {
+      if (!table && req.method === 'GET') return ok(res, seeders(cwd, name));
+      if (table === 'run' && req.method === 'POST') { const b = await readBody(req); return ok(res, await schema.runSeeder(cwd, name, b.name)); }
+      if (table && table !== 'run' && req.method === 'GET') return ok(res, schema.readSeeder(cwd, table));
+      if (!table && req.method === 'POST') { const b = await readBody(req); return ok(res, schema.saveSeeder(cwd, name, b.table, b.fields, b.rows, b.file)); }
+    }
+    if (sub === 'cube-triggers') {
+      if (table === 'apply' && req.method === 'POST') return ok(res, await schema.applyTriggers(cwd, name));
+      if (req.method === 'GET') return ok(res, schema.listCubeTriggers(cwd, name));
+      if (req.method === 'POST') { const b = await readBody(req); return ok(res, schema.saveTrigger(cwd, name, b.table, b.triggers, b.file)); }
+    }
     if (sub === 'migrations') return ok(res, migrations(cwd));
     if (sub === 'schema') {
       // Visualizer: GET /api/db/:name/schema

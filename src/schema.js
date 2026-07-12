@@ -150,4 +150,108 @@ async function dropTable(cwd, db, table, motor) {
   return { ok: true, result };
 }
 
-module.exports = { genTableCube, genAlterCube, buildDirective, createTable, applyAlter, dropTable };
+// ── SEEDERS ──────────────────────────────────────────────────────────────────
+function seedVal(v) {
+  if (v === null || v === undefined || v === '') return 'null';
+  const s = String(v);
+  if (/^-?\d+(\.\d+)?$/.test(s)) return s;
+  if (s === 'true' || s === 'false') return s;
+  return q(s);
+}
+function genSeederCube(db, table, fields, rows) {
+  const ds = (rows || []).map((r) => `    (${fields.map((f, i) => seedVal(r[i])).join(', ')})`).join(',\n');
+  return [`@database(${q(db)});`, `@table(${q(table)});`, '', `@fields(${fields.map(q).join(', ')});`, '', '@dataset(', ds, ');', ''].join('\n');
+}
+function splitCsv(s) {
+  const out = []; let cur = '', qc = null;
+  for (let i = 0; i < s.length; i++) { const c = s[i];
+    if (qc) { if (c === qc) qc = null; else cur += c; }
+    else if (c === '"' || c === "'") qc = c;
+    else if (c === ',') { out.push(cur.trim()); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur.trim());
+  return out.map((v) => (v === 'null' ? '' : v));
+}
+function parseSeeder(text) {
+  const db = (text.match(/@database\s*\(\s*["']([^"']+)["']/) || [])[1] || '';
+  const table = (text.match(/@table\s*\(\s*["']([^"']+)["']/) || [])[1] || '';
+  const fm = text.match(/@fields\s*\(([\s\S]*?)\)\s*;/);
+  const fields = fm ? [...fm[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]) : [];
+  const dm = text.match(/@dataset\s*\(([\s\S]*)\)\s*;/);
+  const rows = dm ? [...dm[1].matchAll(/\(([^()]*)\)/g)].map((m) => splitCsv(m[1])) : [];
+  return { db, table, fields, rows };
+}
+function seederFilePath(cwd, table, file) {
+  if (file) { const p = path.join(cwd, 'dbcube', file); if (fs.existsSync(p)) return p; const c = path.join(cwd, 'dbcube', 'cubes', file); if (fs.existsSync(c)) return c; }
+  return path.join(cwd, 'dbcube', 'cubes', `${table}.seeder.cube`);
+}
+function readSeeder(cwd, file) {
+  const p = seederFilePath(cwd, null, file);
+  return parseSeeder(fs.readFileSync(p, 'utf8'));
+}
+function saveSeeder(cwd, db, table, fields, rows, file) {
+  if (!table || !fields || !fields.length) throw new Error('Seeder necesita tabla y campos');
+  const content = genSeederCube(db, table, fields, rows || []);
+  const p = seederFilePath(cwd, table, file);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, content);
+  return { file: path.basename(p), content };
+}
+async function runSeeder(cwd, db, name) {
+  const { Schema } = requireFromProject(cwd, '@dbcube/schema-builder');
+  return new Schema(db).executeSeeders(name || undefined);
+}
+
+// ── TRIGGERS (JS de Dbcube) ──────────────────────────────────────────────────
+const TRIGGER_TYPES = ['beforeAdd', 'afterAdd', 'beforeUpdate', 'afterUpdate', 'beforeDelete', 'afterDelete'];
+function genTriggerCube(db, table, triggers) {
+  const blocks = (triggers || []).map((t) => `@${t.type}({
+    name: ${q(t.name)};
+    description: ${q(t.description || '')};
+    function: ({db, oldData, newData, gdb}) => {
+${(t.fn || '').replace(/\r\n/g, '\n')}
+    };
+});`).join('\n\n');
+  return [`@database(${q(db)});`, `@table(${q(table)});`, '', blocks, ''].join('\n');
+}
+function parseTriggerFile(text) {
+  const db = (text.match(/@database\s*\(\s*["']([^"']+)["']/) || [])[1] || '';
+  const table = (text.match(/@table\s*\(\s*["']([^"']+)["']/) || [])[1] || '';
+  const triggers = [];
+  const re = new RegExp('@(' + TRIGGER_TYPES.join('|') + ')\\s*\\(', 'g');
+  let m;
+  while ((m = re.exec(text))) {
+    const type = m[1];
+    const name = (text.slice(m.index).match(/name\s*:\s*["']([^"']+)["']/) || [])[1] || '';
+    const desc = (text.slice(m.index).match(/description\s*:\s*["']([^"']*)["']/) || [])[1] || '';
+    triggers.push({ type, name, description: desc });
+  }
+  return { db, table, triggers };
+}
+function listCubeTriggers(cwd, db) {
+  const out = [];
+  const walk = (d) => { let e; try { e = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const x of e) { const p = path.join(d, x.name); if (x.isDirectory()) { if (x.name !== 'node_modules') walk(p); } else if (x.name.endsWith('.trigger.cube')) { let t; try { t = fs.readFileSync(p, 'utf8'); } catch { continue; } const info = parseTriggerFile(t); if (!db || !info.db || info.db === db) out.push({ file: x.name, table: info.table, content: t, triggers: info.triggers }); } } };
+  walk(path.join(cwd, 'dbcube'));
+  return out;
+}
+function saveTrigger(cwd, db, table, triggers, file) {
+  if (!table || !triggers || !triggers.length) throw new Error('Trigger necesita tabla y al menos un handler');
+  const content = genTriggerCube(db, table, triggers);
+  const dir = path.join(cwd, 'dbcube', 'triggers');
+  fs.mkdirSync(dir, { recursive: true });
+  const p = file ? path.join(cwd, 'dbcube', file) : path.join(dir, `${table}-${triggers[0].name}.trigger.cube`);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, content);
+  return { file: path.basename(p), content };
+}
+async function applyTriggers(cwd, db) {
+  const { Schema } = requireFromProject(cwd, '@dbcube/schema-builder');
+  return new Schema(db).executeTriggers();
+}
+
+module.exports = {
+  genTableCube, genAlterCube, buildDirective, createTable, applyAlter, dropTable,
+  genSeederCube, parseSeeder, readSeeder, saveSeeder, runSeeder,
+  genTriggerCube, TRIGGER_TYPES, listCubeTriggers, saveTrigger, applyTriggers,
+};

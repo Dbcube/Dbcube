@@ -27,6 +27,23 @@ const state = {
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const $ = (s, r = document) => r.querySelector(s);
 
+// Iconos Lucide (SVG inline, sin CDN).
+const LUCIDE = {
+  table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+  network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  sprout: '<path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+};
+const icon = (name, cls = '') => `<svg class="lucide ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LUCIDE[name] || ''}</svg>`;
+
 function toast(title, msg, kind = 'ok') {
   const root = $('#toast-root');
   const t = document.createElement('div');
@@ -109,16 +126,16 @@ function renderApp() {
     </div>
     <div class="sidebar">
       <div class="nav">
-        ${navItem('tables', '▦', 'Tables')}
-        ${navItem('query', '‹›', 'SQL / Query')}
-        ${navItem('schema', '◈', 'Schema Visualizer')}
-        ${navItem('triggers', '⚡', 'Triggers')}
-        ${navItem('seeders', '🌱', 'Seeders')}
-        ${navItem('migrations', '⇄', 'Migrations')}
+        ${navItem('tables', 'table', 'Tables')}
+        ${navItem('query', 'terminal', 'SQL / Query')}
+        ${navItem('schema', 'network', 'Schema Visualizer')}
+        ${navItem('triggers', 'zap', 'Triggers')}
+        ${navItem('seeders', 'sprout', 'Seeders')}
+        ${navItem('migrations', 'history', 'Migrations')}
       </div>
       ${state.section === 'tables' ? `
         <div class="tables-head"><span>Tables · ${state.tables.length}</span></div>
-        <button class="btn-newtable" id="newTableBtn"><span>＋</span> New table</button>
+        <button class="btn-newtable" id="newTableBtn">${icon('plus')} New table</button>
         <div class="tables-search"><input id="tableSearch" placeholder="Search tables…" value="${esc(state.tableFilter)}" /></div>
         <div class="table-list" id="tableList">${renderTableList()}</div>` : ''}
     </div>
@@ -132,7 +149,7 @@ function renderApp() {
   renderMain();
 }
 
-const navItem = (id, ic, label) => `<div class="nav-item ${state.section === id ? 'active' : ''}" data-nav="${id}"><span class="ic">${ic}</span>${label}</div>`;
+const navItem = (id, ic, label) => `<div class="nav-item ${state.section === id ? 'active' : ''}" data-nav="${id}"><span class="ic">${icon(ic)}</span>${label}</div>`;
 
 function renderTableList() {
   const list = state.tables.filter(t => t.name.toLowerCase().includes(state.tableFilter.toLowerCase()));
@@ -160,7 +177,7 @@ function renderMain() {
         <div class="tab ${state.tab === 'definition' ? 'active' : ''}" data-tab="definition">Definition</div>
       </div>
       <div class="spacer"></div>
-      ${state.tab === 'data' ? `<button class="btn ghost sm" id="refreshBtn">↻ Refresh</button><button class="btn primary sm" id="insertBtn">+ Insert row</button>` : `<button class="btn danger sm" id="dropTableBtn">Drop table</button><button class="btn primary sm" id="addColBtn">+ Add column</button>`}
+      ${state.tab === 'data' ? `<button class="btn ghost sm" id="refreshBtn">${icon('refresh')} Refresh</button><button class="btn primary sm" id="insertBtn">${icon('plus')} Insert row</button>` : `<button class="btn danger sm" id="dropTableBtn">${icon('trash')} Drop table</button><button class="btn primary sm" id="addColBtn">${icon('plus')} Add column</button>`}
     </div>
     <div class="content" id="view"></div>
     ${state.tab === 'data' ? renderPager() : ''}`;
@@ -210,7 +227,7 @@ function renderDataView() {
       return `<td data-col="${esc(c.name)}" class="${canEdit ? 'editable' : ''}" title="${esc(row[c.name])}">${fmtCell(row[c.name], c.name)}</td>`;
     }).join('');
     return `<tr data-i="${i}"><td class="sel"><div class="row-actions">
-        <button class="icon-btn" data-edit="${i}" title="Edit">✎</button>
+        <button class="icon-btn" data-edit="${i}" title="Edit">${icon("pencil")}</button>
         <button class="icon-btn" data-del="${i}" title="Delete">🗑</button>
       </div></td>${cells}</tr>`;
   }).join('');
@@ -560,30 +577,92 @@ function makeDraggable(wrap, onMove, onEnd) {
 
 // ── triggers ─────────────────────────────────────────────────────────────────
 async function renderTriggers(main) {
-  main.innerHTML = `<div class="toolbar"><div class="title">Triggers</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  main.innerHTML = `<div class="toolbar"><div class="title">Triggers</div><div class="sub">.trigger.cube (JS) · ${esc(state.db)}</div><div class="spacer"></div><button class="btn primary sm" id="newTriggerBtn">${icon('plus')} New trigger</button></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  const nb = $('#newTriggerBtn'); if (nb) nb.onclick = () => openTriggerModal();
   try {
-    const trg = await api.get(`/api/db/${enc(state.db)}/triggers`);
-    const list = Array.isArray(trg) ? trg : [];
-    if (trg && trg.error) return void ($('#view').innerHTML = `<div class="empty"><div>Triggers unavailable for this engine</div><div style="color:var(--muted-2)">${esc(trg.error)}</div></div>`);
-    if (!list.length) return void ($('#view').innerHTML = `<div class="empty"><div class="big">⚡</div><div>No triggers in this database</div></div>`);
-    $('#view').innerHTML = `<div class="pad"><div class="card-list">${list.map(t => `
-      <div class="card"><h4>⚡ ${esc(t.name)}</h4>
-        <div class="meta"><span>table: <b>${esc(t.table)}</b></span>${t.timing ? `<span>${esc(t.timing)} ${esc(t.event)}</span>` : ''}</div>
-        ${t.statement ? `<pre>${esc(t.statement)}</pre>` : ''}</div>`).join('')}</div></div>`;
+    const files = await api.get(`/api/db/${enc(state.db)}/cube-triggers`);
+    if (!files.length) return void ($('#view').innerHTML = `<div class="empty">${icon('zap', 'big-ic')}<div>No triggers yet</div><button class="btn primary sm" id="emptyTrg">${icon('plus')} New trigger</button></div>`, ($('#emptyTrg') || {}).onclick = () => openTriggerModal());
+    $('#view').innerHTML = `<div class="pad"><div class="card-list">${files.map((f) => `
+      <div class="card"><h4>${icon('zap')} ${esc(f.table)} <span class="chip">${esc(f.file)}</span></h4>
+        ${f.triggers.map((t) => `<div class="meta"><span class="chip type">${esc(t.type)}</span><span><b>${esc(t.name)}</b></span>${t.description ? `<span>${esc(t.description)}</span>` : ''}</div>`).join('')}
+        <pre>${esc(f.content)}</pre></div>`).join('')}</div></div>`;
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+const TRIGGER_TYPES_UI = ['beforeAdd', 'afterAdd', 'beforeUpdate', 'afterUpdate', 'beforeDelete', 'afterDelete'];
+function openTriggerModal() {
+  const tables = state.tables.map((t) => t.name);
+  const body = `
+    <div class="field"><div class="field-head"><span class="field-name">Table</span></div><select id="trgTable" class="ctl">${tables.map((t) => `<option>${esc(t)}</option>`).join('')}</select></div>
+    <div class="field"><div class="field-head"><span class="field-name">When</span></div><select id="trgType" class="ctl">${TRIGGER_TYPES_UI.map((t) => `<option>${t}</option>`).join('')}</select></div>
+    <div class="field"><div class="field-head"><span class="field-name">Name</span></div><input id="trgName" class="ctl" placeholder="validate_user" autocomplete="off"/></div>
+    <div class="field"><div class="field-head"><span class="field-name">Description</span></div><input id="trgDesc" class="ctl" autocomplete="off"/></div>
+    <div class="field"><div class="field-head"><span class="field-name">Function body</span><span class="field-type">({ db, oldData, newData, gdb }) =&gt; { … }</span></div>
+      <textarea id="trgFn" class="ctl" rows="11" spellcheck="false" placeholder="// runs as JavaScript in your app\nif (!newData.email) throw new Error('Email required');\nnewData.created_at = new Date();"></textarea></div>`;
+  const { modal, close } = schemaShell(`New trigger · ${esc(state.db)}`, body, 'Create & apply', true);
+  modal.querySelector('[data-save]').onclick = async () => {
+    const table = modal.querySelector('#trgTable').value;
+    const type = modal.querySelector('#trgType').value;
+    const name = modal.querySelector('#trgName').value.trim();
+    const description = modal.querySelector('#trgDesc').value.trim();
+    const fn = modal.querySelector('#trgFn').value;
+    if (!/^[A-Za-z_]\w*$/.test(name)) return toast('Invalid trigger name', '', 'err');
+    if (!fn.trim()) return toast('Write the function body', '', 'err');
+    try {
+      await api.post(`/api/db/${enc(state.db)}/cube-triggers`, { table, triggers: [{ type, name, description, fn }] });
+      await api.post(`/api/db/${enc(state.db)}/cube-triggers/apply`, {});
+      toast('Trigger created & applied', name, 'ok'); close(); renderTriggers($('#main'));
+    } catch (e) { toast('Failed', e.message, 'err'); }
+  };
 }
 
 // ── seeders ──────────────────────────────────────────────────────────────────
 async function renderSeeders(main) {
-  main.innerHTML = `<div class="toolbar"><div class="title">Seeders</div><div class="sub">.seeder.cube files · ${esc(state.db)}</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  main.innerHTML = `<div class="toolbar"><div class="title">Seeders</div><div class="sub">.seeder.cube · ${esc(state.db)}</div><div class="spacer"></div><button class="btn primary sm" id="newSeederBtn">${icon('plus')} New seeder</button></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  const nb = $('#newSeederBtn'); if (nb) nb.onclick = () => openSeederEditor(null);
   try {
     const list = await api.get(`/api/db/${enc(state.db)}/seeders`);
-    if (!list.length) return void ($('#view').innerHTML = `<div class="empty"><div class="big">🌱</div><div>No seeders for this database</div><div style="color:var(--muted-2)">Add a <code>.seeder.cube</code> in your dbcube/ folder</div></div>`);
+    if (!list.length) return void ($('#view').innerHTML = `<div class="empty">${icon('sprout', 'big-ic')}<div>No seeders for this database</div><button class="btn primary sm" id="emptySeed">${icon('plus')} New seeder</button></div>`, ($('#emptySeed') || {}).onclick = () => openSeederEditor(null));
     $('#view').innerHTML = `<div class="pad"><div class="card-list">${list.map((s) => `
-      <div class="card"><h4>🌱 ${esc(s.table)}</h4>
+      <div class="card"><h4>${icon('sprout')} ${esc(s.table)}</h4>
         <div class="meta"><span>${esc(s.file)}</span><span>${s.rowCount} row${s.rowCount !== 1 ? 's' : ''}</span><span>${s.fields.length} field${s.fields.length !== 1 ? 's' : ''}</span></div>
-        ${s.fields.length ? `<div class="seed-fields">${s.fields.map((f) => `<span class="chip">${esc(f)}</span>`).join(' ')}</div>` : ''}</div>`).join('')}</div></div>`;
+        ${s.fields.length ? `<div class="seed-fields">${s.fields.map((f) => `<span class="chip">${esc(f)}</span>`).join(' ')}</div>` : ''}
+        <div class="card-actions"><button class="btn ghost sm" data-editseed="${esc(s.file)}">${icon('pencil')} Edit</button><button class="btn ghost sm" data-runseed="${esc(s.file)}">${icon('play')} Run</button></div></div>`).join('')}</div></div>`;
+    $('#view').querySelectorAll('[data-editseed]').forEach((b) => b.onclick = () => openSeederEditor(b.dataset.editseed));
+    $('#view').querySelectorAll('[data-runseed]').forEach((b) => b.onclick = async () => { if (!confirm('Run this seeder? It inserts its rows into the table.')) return; try { await api.post(`/api/db/${enc(state.db)}/seeders/run`, { name: b.dataset.runseed }); toast('Seeder executed', b.dataset.runseed, 'ok'); } catch (e) { toast('Run failed', e.message, 'err'); } });
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+async function openSeederEditor(file) {
+  let table = '', fields = [], rows = [];
+  if (file) { try { const d = await api.get(`/api/db/${enc(state.db)}/seeders/${enc(file)}`); table = d.table; fields = d.fields || []; rows = d.rows || []; } catch (e) { return toast('Load failed', e.message, 'err'); } }
+  const tables = state.tables.length ? state.tables : await api.get(`/api/db/${enc(state.db)}/tables`).catch(() => []);
+  const tget = (t) => tables.find((x) => x.name === t);
+  const auto = (c) => c.autoinc || c.name === 'uuid' || c.name === '_id';
+  if (!file && tables.length) { table = table || tables[0].name; fields = (tget(table) ? tget(table).columns : []).filter((c) => !auto(c)).map((c) => c.name); }
+
+  const rowsHtml = () => rows.map((r, ri) => `<div class="seed-row" data-ri="${ri}">${fields.map((f, fi) => `<input class="seed-cell" data-ri="${ri}" data-fi="${fi}" value="${esc(r[fi] == null ? '' : r[fi])}" placeholder="${esc(f)}"/>`).join('')}<button class="icon-btn seed-del" data-ri="${ri}">${icon('trash')}</button></div>`).join('');
+  const headHtml = () => `${fields.map((f) => `<span>${esc(f)}</span>`).join('')}<span></span>`;
+  const body = `
+    <div class="field"><div class="field-head"><span class="field-name">Table</span></div><select id="seedTable" class="ctl" ${file ? 'disabled' : ''}>${tables.map((t) => `<option ${t.name === table ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
+    <div class="cols-head"><span>ROWS · ${fields.length} field${fields.length !== 1 ? 's' : ''}</span><button class="btn ghost sm" id="seedAddRow">${icon('plus')} row</button></div>
+    <div class="seed-head" id="seedHead">${headHtml()}</div>
+    <div id="seedRows">${rowsHtml()}</div>`;
+  const { modal, close } = schemaShell(`${file ? 'Edit' : 'New'} seeder${table ? ` · ${esc(table)}` : ''}`, body, file ? 'Save' : 'Create seeder', true);
+  const bindRows = () => {
+    modal.querySelectorAll('.seed-cell').forEach((inp) => inp.addEventListener('input', () => { rows[+inp.dataset.ri][+inp.dataset.fi] = inp.value; }));
+    modal.querySelectorAll('.seed-del').forEach((b) => b.addEventListener('click', () => { rows.splice(+b.dataset.ri, 1); rerender(); }));
+  };
+  const rerender = () => { modal.querySelector('#seedRows').innerHTML = rowsHtml(); modal.querySelector('#seedHead').innerHTML = headHtml(); bindRows(); };
+  bindRows();
+  modal.querySelector('#seedAddRow').onclick = () => { rows.push(fields.map(() => '')); rerender(); };
+  const tsel = modal.querySelector('#seedTable');
+  if (tsel && !file) tsel.onchange = () => { table = tsel.value; fields = (tget(table) ? tget(table).columns : []).filter((c) => !auto(c)).map((c) => c.name); rows = []; rerender(); };
+  modal.querySelector('[data-save]').onclick = async () => {
+    if (!table) return toast('Pick a table', '', 'err');
+    try { const res = await api.post(`/api/db/${enc(state.db)}/seeders`, { table, fields, rows, file }); toast('Seeder saved', res.file, 'ok'); close(); renderSeeders($('#main')); }
+    catch (e) { toast('Save failed', e.message, 'err'); }
+  };
 }
 
 // ── migrations ───────────────────────────────────────────────────────────────
@@ -614,12 +693,12 @@ async function renderQuery(main) {
       <div class="title">Query</div>
       <div class="sub">${isMongo ? 'MongoDB command (JSON)' : 'SQL'} · ${esc(state.db)}</div>
       <div class="spacer"></div>
-      <button class="btn ghost sm" id="qSave">＋ Save</button>
-      <button class="btn primary sm" id="qRun">▷ Run <span class="kbd">⌘⏎</span></button>
+      <button class="btn ghost sm" id="qSave">${icon('save')} Save</button>
+      <button class="btn primary sm" id="qRun">${icon('play')} Run <span class="kbd">⌘⏎</span></button>
     </div>
     <div class="query-layout">
       <aside class="query-saved">
-        <div class="qs-head"><span>SAVED</span><button class="mini-btn" id="newGroupBtn" title="New group">＋</button></div>
+        <div class="qs-head"><span>SAVED</span><button class="mini-btn" id="newGroupBtn" title="New group">${icon("plus")}</button></div>
         <div id="qsList" class="qs-list"></div>
       </aside>
       <div class="query-main">
@@ -809,27 +888,58 @@ async function loadQuerySchema() {
   } catch { queryState.schema = { tables: [], columns: {}, allColumns: [] }; }
 }
 const SQL_KW = ['SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'UPDATE', 'SET', 'DELETE FROM', 'VALUES', 'JOIN', 'LEFT JOIN', 'INNER JOIN', 'ON', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET', 'AND', 'OR', 'NOT', 'IS NULL', 'IS NOT NULL', 'LIKE', 'IN', 'BETWEEN', 'AS', 'DISTINCT', 'ASC', 'DESC', 'COUNT(', 'SUM(', 'AVG(', 'MIN(', 'MAX('];
+// Coordenadas del cursor dentro del textarea (técnica del div espejo).
+function caretXY(ta) {
+  const s = getComputedStyle(ta);
+  const div = document.createElement('div');
+  ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textTransform', 'wordSpacing'].forEach((p) => { div.style[p] = s[p]; });
+  Object.assign(div.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', wordWrap: 'break-word', overflow: 'hidden', left: '0', top: '0', height: 'auto' });
+  div.textContent = ta.value.slice(0, ta.selectionStart);
+  const span = document.createElement('span'); span.textContent = ta.value.slice(ta.selectionStart) || '.'; div.appendChild(span);
+  ta.parentNode.appendChild(div);
+  const x = span.offsetLeft - ta.scrollLeft;
+  const y = span.offsetTop - ta.scrollTop + parseInt(s.lineHeight || s.fontSize, 10);
+  div.remove();
+  return { x, y };
+}
+
 function setupEditorAC(ta, box) {
   let items = [], idx = -1;
   const close = () => { box.style.display = 'none'; box.innerHTML = ''; items = []; idx = -1; };
   const token = () => { const s = ta.value.slice(0, ta.selectionStart); const m = s.match(/[\w.]*$/); return { text: m ? m[0] : '', start: ta.selectionStart - (m ? m[0].length : 0) }; };
-  const render = () => { box.innerHTML = items.map((it, i) => `<div class="ac-hint ${i === idx ? 'active' : ''}" data-i="${i}"><span class="ah-kind ${it.kind}">${it.kind[0].toUpperCase()}</span><span class="ah-l">${esc(it.label)}</span>${it.table ? `<span class="ah-t">${esc(it.table)}</span>` : ''}</div>`).join(''); box.style.display = 'block'; };
+  const render = () => {
+    box.innerHTML = items.map((it, i) => `<div class="ac-hint ${i === idx ? 'active' : ''}" data-i="${i}"><span class="ah-kind ${it.kind}">${it.kind[0].toUpperCase()}</span><span class="ah-l">${esc(it.label)}</span>${it.table ? `<span class="ah-t">${esc(it.table)}</span>` : ''}</div>`).join('');
+    const { x, y } = caretXY(ta);
+    box.style.left = Math.max(6, Math.min(x, ta.clientWidth - 250)) + 'px';
+    box.style.top = (y + 4) + 'px';
+    box.style.display = 'block';
+  };
+  const lastKeyword = (before) => {
+    const toks = before.toUpperCase().split(/[\s(,;]+/).filter(Boolean);
+    const KW = ['SELECT', 'FROM', 'WHERE', 'JOIN', 'ON', 'SET', 'GROUP', 'ORDER', 'HAVING', 'AND', 'OR', 'UPDATE', 'INTO', 'VALUES', 'DELETE', 'BY', 'LIMIT', 'OFFSET', 'AS'];
+    for (let i = toks.length - 1; i >= 0; i--) if (KW.includes(toks[i])) return toks[i];
+    return '';
+  };
   const compute = () => {
-    const { text } = token();
+    const { text, start } = token();
     if (!text) return close();
     const sc = queryState.schema || { tables: [], columns: {}, allColumns: [] };
+    const low = text.toLowerCase();
     let c = [];
     if (text.includes('.')) {
       const [tbl, partial] = text.split('.');
       c = (sc.columns[tbl] || []).filter((x) => x.toLowerCase().startsWith((partial || '').toLowerCase())).map((x) => ({ label: x, insert: x, kind: 'column', table: tbl }));
     } else {
-      const low = text.toLowerCase();
+      const kw = lastKeyword(ta.value.slice(0, start));
       const tabs = sc.tables.filter((t) => t.toLowerCase().startsWith(low)).map((t) => ({ label: t, insert: t, kind: 'table' }));
       const cols = sc.allColumns.filter((x) => x.toLowerCase().startsWith(low) && !sc.tables.includes(x)).map((x) => ({ label: x, insert: x, kind: 'column' }));
-      const kw = SQL_KW.filter((k) => k.toLowerCase().startsWith(low)).map((k) => ({ label: k, insert: k, kind: 'keyword' }));
-      c = [...tabs, ...cols, ...kw];
+      const kws = SQL_KW.filter((k) => k.toLowerCase().startsWith(low)).map((k) => ({ label: k, insert: k, kind: 'keyword' }));
+      // Contexto: tras FROM/JOIN/UPDATE/INTO → tablas; tras SELECT/WHERE/etc → columnas+tablas (sin keywords); al inicio → keywords+tablas.
+      if (['FROM', 'JOIN', 'INTO', 'UPDATE'].includes(kw)) c = tabs;
+      else if (['SELECT', 'WHERE', 'ON', 'SET', 'AND', 'OR', 'BY', 'HAVING', 'VALUES'].includes(kw)) c = [...cols, ...tabs];
+      else c = [...kws, ...tabs];
     }
-    items = c.slice(0, 10); idx = items.length ? 0 : -1;
+    items = c.slice(0, 9); idx = items.length ? 0 : -1;
     if (!items.length) return close();
     render();
   };
@@ -840,7 +950,7 @@ function setupEditorAC(ta, box) {
     const ins = it.insert + (it.kind === 'keyword' && !it.insert.endsWith('(') ? ' ' : '');
     ta.value = before + ins + after;
     ta.selectionStart = ta.selectionEnd = (before + ins).length;
-    queryState.sql = ta.value; close();
+    queryState.sql = ta.value; close(); ta.focus();
   };
   ta.addEventListener('input', compute);
   ta.addEventListener('keydown', (e) => {
@@ -851,6 +961,7 @@ function setupEditorAC(ta, box) {
     else if (e.key === 'Escape') { close(); }
   });
   ta.addEventListener('blur', () => setTimeout(close, 150));
+  ta.addEventListener('scroll', close);
   box.addEventListener('mousedown', (e) => { const it = e.target.closest('.ac-hint'); if (it) { e.preventDefault(); insert(items[+it.dataset.i]); } });
 }
 
