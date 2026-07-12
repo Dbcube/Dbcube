@@ -269,9 +269,26 @@ svg.edges circle { fill: var(--cyan); }
 
 /* CodeMirror */
 .q-editor-wrap .CodeMirror { position: absolute; inset: 0; height: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
-.CodeMirror { background: var(--bg); }
 .cm-host { border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; }
 .cm-host .CodeMirror { height: 340px; font-family: ui-monospace, monospace; font-size: 13px; }
+
+/* Tema propio dbcube-dark (fondo casi negro, keywords en cyan de marca) */
+.cm-s-dbcube-dark.CodeMirror { background: #080b0f; color: #d6dee6; }
+.cm-s-dbcube-dark .CodeMirror-gutters { background: #080b0f; border: none; }
+.cm-s-dbcube-dark .CodeMirror-linenumber { color: #37454f; }
+.cm-s-dbcube-dark .CodeMirror-cursor { border-left: 1.5px solid #21CAE4; }
+.cm-s-dbcube-dark .CodeMirror-selected, .cm-s-dbcube-dark .CodeMirror-line::selection { background: rgba(33,202,228,.18); }
+.cm-s-dbcube-dark .CodeMirror-activeline-background { background: rgba(255,255,255,.025); }
+.cm-s-dbcube-dark .cm-keyword { color: #21CAE4; font-weight: 600; }
+.cm-s-dbcube-dark .cm-string, .cm-s-dbcube-dark .cm-string-2 { color: #7ee787; }
+.cm-s-dbcube-dark .cm-number, .cm-s-dbcube-dark .cm-atom { color: #ffab70; }
+.cm-s-dbcube-dark .cm-comment { color: #566372; font-style: italic; }
+.cm-s-dbcube-dark .cm-operator, .cm-s-dbcube-dark .cm-punctuation { color: #a6b3bf; }
+.cm-s-dbcube-dark .cm-variable, .cm-s-dbcube-dark .cm-variable-2, .cm-s-dbcube-dark .cm-property { color: #d6dee6; }
+.cm-s-dbcube-dark .cm-def { color: #79c0ff; }
+.cm-s-dbcube-dark .cm-builtin, .cm-s-dbcube-dark .cm-type { color: #7ce3f0; }
+.cm-s-dbcube-dark .cm-tag { color: #21CAE4; }
+.cm-s-dbcube-dark .cm-attribute { color: #ffab70; }
 .CodeMirror-hints { z-index: 60; background: var(--panel-2); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: 0 12px 30px rgba(0,0,0,.5); font-family: ui-monospace, monospace; }
 .CodeMirror-hint { color: var(--text); padding: 4px 10px; }
 li.CodeMirror-hint-active { background: color-mix(in srgb, var(--brand) 22%, transparent); color: #fff; }
@@ -281,11 +298,6 @@ li.CodeMirror-hint-active { background: color-mix(in srgb, var(--brand) 22%, tra
 .trg-line { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .trg-nm { flex: 1; color: var(--muted); font-size: 12px; }
 
-/* Toggle SQL / Cross-DB */
-.seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; margin-left: 4px; }
-.seg button { padding: 5px 12px; background: transparent; color: var(--muted); font-weight: 600; font-size: 12px; border: none; }
-.seg button.active { background: var(--brand); color: var(--on-brand); }
-.seg button:not(.active):hover { background: var(--panel); color: var(--text); }
 .query-results { overflow: auto; background: var(--bg); position: relative; }
 .q-count, .q-ok, .q-error { padding: 8px 14px; font-size: 12px; border-bottom: 1px solid var(--border); }
 .q-count { color: var(--muted); background: var(--bg-2); position: sticky; top: 0; }

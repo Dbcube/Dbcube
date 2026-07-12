@@ -633,7 +633,7 @@ async function openTriggerFnEditor(trg, allTriggers, file, table, idx) {
   const ta = modal.querySelector('#trgBody');
   let cm = null;
   const CM = await loadCodeMirror();
-  if (CM) { cm = CM.fromTextArea(ta, { mode: 'text/typescript', theme: 'material-darker', lineNumbers: true, lineWrapping: true, extraKeys: { 'Ctrl-Space': 'autocomplete' } }); setTimeout(() => cm.refresh(), 40); }
+  if (CM) { cm = CM.fromTextArea(ta, { mode: 'text/typescript', theme: 'dbcube-dark', lineNumbers: true, lineWrapping: true, extraKeys: { 'Ctrl-Space': 'autocomplete' } }); setTimeout(() => cm.refresh(), 40); }
   else { ta.className = 'ctl'; ta.rows = 14; }
   modal.querySelector('[data-save]').onclick = async () => {
     const fn = cm ? cm.getValue() : ta.value;
@@ -713,23 +713,15 @@ async function renderMigrations(main) {
 }
 
 // ══════════════════════ CONSOLA DE QUERIES ══════════════════════
-const queryState = { sql: '', mode: 'sql', saved: { folders: [], queries: [] }, results: null, expanded: new Set(), currentFolder: '' };
-
-const CROSS_EXAMPLE = `// Cross-database query — you have db('name') for ANY configured database.
-// Example: orders (one db) enriched with users (another db) by user_id.
-const users  = await db('DB_A').table('users').get();
-const orders = await db('DB_B').table('orders').get();
-return orders.map(o => ({ ...o, user: users.find(u => u.id === o.user_id) }));`;
+const queryState = { sql: '', saved: { folders: [], queries: [] }, results: null, expanded: new Set(), currentFolder: '' };
 
 async function renderQuery(main) {
   const isMongo = /mongo/.test(String(state.dbType));
-  const cross = queryState.mode === 'cross';
-  const ph = cross ? CROSS_EXAMPLE.replace(/DB_A|DB_B/g, () => (state.databases[0] || {}).name || 'db') : (isMongo ? '{ "find": "users", "limit": 20 }' : 'SELECT * FROM users LIMIT 50;');
+  const ph = isMongo ? '{ "find": "users", "limit": 20 }' : 'SELECT * FROM users LIMIT 50;';
   main.innerHTML = `
     <div class="toolbar">
       <div class="title">Query</div>
-      <div class="seg"><button data-mode="sql" class="${!cross ? 'active' : ''}">SQL</button><button data-mode="cross" class="${cross ? 'active' : ''}">Cross-DB</button></div>
-      <div class="sub">${cross ? `db(): ${esc(state.databases.map(d => d.name).join(', '))}` : (isMongo ? 'MongoDB command (JSON)' : 'SQL')} · ${esc(state.db)}</div>
+      <div class="sub">${isMongo ? 'MongoDB command (JSON)' : 'SQL'} · ${esc(state.db)}</div>
       <div class="spacer"></div>
       <button class="btn ghost sm" id="qSave">${icon('save')} Save</button>
       <button class="btn primary sm" id="qRun">${icon('play')} Run <span class="kbd">⌘⏎</span></button>
@@ -749,14 +741,13 @@ async function renderQuery(main) {
     </div>`;
   $('#qRun').onclick = runQuery;
   $('#qSave').onclick = saveCurrentQuery;
-  main.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { if (queryState.mode === b.dataset.mode) return; queryState.mode = b.dataset.mode; queryState.sql = ''; queryState.results = null; renderQuery(main); });
   const ng = $('#newGroupBtn'); if (ng) ng.onclick = async () => { const n = prompt('New group name:'); if (!n) return; try { await api.post('/api/queries/folder', { path: n.trim() }); queryState.expanded.add(n.trim()); loadSavedQueries(); } catch (e) { toast('Failed', e.message, 'err'); } };
   const ed = $('#qEditor');
   ed.addEventListener('input', (e) => { queryState.sql = e.target.value; });
   ed.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runQuery(); } });
   queryState.cm = null;
   loadQuerySchema();
-  mountSqlEditor(ed, queryState.mode);
+  mountSqlEditor(ed);
   await loadSavedQueries();
   if (queryState.results) renderQueryResults();
 }
@@ -829,9 +820,7 @@ async function runQuery() {
   queryState.sql = code;
   const box = $('#qResults'); box.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
   try {
-    queryState.results = queryState.mode === 'cross'
-      ? await api.post('/api/cross', { code })
-      : await api.post(`/api/db/${enc(state.db)}/query`, { sql: code });
+    queryState.results = await api.post(`/api/db/${enc(state.db)}/query`, { sql: code });
     renderQueryResults();
   } catch (e) { box.innerHTML = `<div class="q-error">${esc(e.message)}</div>`; }
 }
@@ -940,7 +929,7 @@ function loadCodeMirror() {
   const addJs = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
   _cmPromise = (async () => {
     try {
-      await Promise.all([addCss(base + '/codemirror.min.css'), addCss(base + '/theme/material-darker.min.css'), addCss(base + '/addon/hint/show-hint.min.css')]);
+      await Promise.all([addCss(base + '/codemirror.min.css'), addCss(base + '/addon/hint/show-hint.min.css')]);
       await addJs(base + '/codemirror.min.js');
       await Promise.all([addJs(base + '/mode/sql/sql.min.js'), addJs(base + '/mode/javascript/javascript.min.js'), addJs(base + '/addon/hint/show-hint.min.js')]);
       return window.CodeMirror || null;
@@ -975,18 +964,18 @@ function sqlHint(cm, CM) {
   return { list: list.slice(0, 25), from, to };
 }
 
-async function mountSqlEditor(ta, mode) {
+async function mountSqlEditor(ta) {
   const CM = await loadCodeMirror();
-  if (!CM) { if (mode !== 'cross') setupEditorAC(ta, $('#qHints')); return; } // sin red → textarea + autocompletado propio (solo SQL)
-  const cross = mode === 'cross';
+  if (!CM) { setupEditorAC(ta, $('#qHints')); return; } // sin red → textarea + autocompletado propio
   const cm = CM.fromTextArea(ta, {
-    mode: cross ? 'text/typescript' : 'text/x-sql', theme: 'material-darker', lineWrapping: true, lineNumbers: cross,
-    extraKeys: cross
-      ? { 'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery() }
-      : { 'Ctrl-Space': (c) => c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }), 'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery() },
+    mode: 'text/x-sql', theme: 'dbcube-dark', lineWrapping: true,
+    extraKeys: {
+      'Ctrl-Space': (c) => c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }),
+      'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery(),
+    },
   });
   cm.on('change', () => { queryState.sql = cm.getValue(); });
-  if (!cross) cm.on('inputRead', (c, ch) => { if (/[\w.]/.test((ch.text && ch.text[0]) || '')) c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }); });
+  cm.on('inputRead', (c, ch) => { if (/[\w.]/.test((ch.text && ch.text[0]) || '')) c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }); });
   queryState.cm = cm;
   setTimeout(() => cm.refresh(), 40);
 }
