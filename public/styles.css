@@ -8,12 +8,15 @@
   --text: #e6edf3;
   --muted: #8b98a5;
   --muted-2: #5b6675;
-  --cyan: #22d3ee;
-  --green: #3ecf8e;
-  --green-2: #2bb578;
+  --cyan: #21CAE4;
+  --brand: #21CAE4;
+  --brand-2: #18a7bd;
+  --green: #21CAE4;
+  --green-2: #18a7bd;
   --red: #f87171;
   --amber: #fbbf24;
-  --accent: var(--green);
+  --accent: var(--brand);
+  --on-brand: #04222a;
   --row-h: 38px;
   font-synthesis: none;
 }
@@ -78,7 +81,7 @@ select:focus, input:focus, textarea:focus { border-color: var(--accent); box-sha
 .tab.active { background: var(--panel-2); color: var(--text); }
 .btn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border-2); background: var(--panel); color: var(--text); font-weight: 600; }
 .btn:hover { border-color: var(--border-2); background: var(--panel-2); }
-.btn.primary { background: var(--green); border-color: var(--green); color: #06231a; }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-weight: 700; }
 .btn.primary:hover { background: var(--green-2); }
 .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border-2)); }
 .btn.ghost { background: transparent; }
@@ -139,7 +142,7 @@ tr:hover .row-actions { opacity: 1; }
   radial-gradient(circle, #16202b 1px, transparent 1px) 0 0 / 22px 22px, var(--bg); }
 .node { position: absolute; width: 220px; background: var(--panel); border: 1px solid var(--border-2); border-radius: 10px; overflow: hidden; box-shadow: 0 8px 30px rgba(0,0,0,.35); cursor: grab; }
 .node.dragging { cursor: grabbing; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
-.node .head { background: var(--green); color: #06231a; font-weight: 700; padding: 8px 12px; text-align: center; }
+.node .head { background: var(--brand); color: var(--on-brand); font-weight: 700; padding: 8px 12px; text-align: center; }
 .node .row { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 12px; }
 .node .row .k { width: 14px; text-align: center; color: var(--amber); }
 .node .row .kf { color: var(--cyan); }

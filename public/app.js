@@ -274,7 +274,13 @@ function renderDefinition(view) {
 // ── modal insertar/editar ────────────────────────────────────────────────────
 async function openRowModal(mode, row) {
   const d = state.def;
-  const editable = d.columns.filter(c => !(mode === 'insert' && c.autoinc));
+  // En INSERT se ocultan los campos auto-generados: autoincrement, uuid (Dbcube
+  // los genera solo), _id de Mongo, y columnas con default generador.
+  const isAuto = (c) => c.autoinc
+    || c.name === 'uuid' || c.name === '_id'
+    || (/uuid|objectid/.test(c.dataType) && (c.isPk || c.defaultValue != null))
+    || /nextval|gen_random_uuid|uuid_generate|newid\s*\(/i.test(String(c.defaultValue || ''));
+  const editable = d.columns.filter(c => !(mode === 'insert' && isAuto(c)));
   // Metadatos de cada FK + etiqueta del valor actual (resolución puntual, sin
   // traer toda la tabla referenciada — puede tener decenas de miles de filas).
   const fkMeta = {};
@@ -562,7 +568,7 @@ async function renderMigrations(main) {
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-const LOGO = `<svg class="logo" viewBox="0 0 100 100"><path d="M50 12 L84 32 L84 68 L50 88 L16 68 L16 32 Z" fill="none" stroke="#22d3ee" stroke-width="5"/><path d="M50 40 L66 50 L66 66 L50 76 L34 66 L34 50 Z" fill="#22d3ee"/></svg>`;
+const LOGO = `<svg class="logo" viewBox="0 0 100 100"><path d="M50 12 L84 32 L84 68 L50 88 L16 68 L16 32 Z" fill="none" stroke="#21CAE4" stroke-width="5"/><path d="M50 40 L66 50 L66 66 L50 76 L34 66 L34 50 Z" fill="#21CAE4"/></svg>`;
 
 state.filters = [];
 boot();
