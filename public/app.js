@@ -113,6 +113,7 @@ function renderApp() {
         ${navItem('query', '‹›', 'SQL / Query')}
         ${navItem('schema', '◈', 'Schema Visualizer')}
         ${navItem('triggers', '⚡', 'Triggers')}
+        ${navItem('seeders', '🌱', 'Seeders')}
         ${navItem('migrations', '⇄', 'Migrations')}
       </div>
       ${state.section === 'tables' ? `
@@ -147,6 +148,7 @@ function renderMain() {
   if (state.section === 'query') return renderQuery(main);
   if (state.section === 'schema') return renderSchema(main);
   if (state.section === 'triggers') return renderTriggers(main);
+  if (state.section === 'seeders') return renderSeeders(main);
   if (state.section === 'migrations') return renderMigrations(main);
   // tables
   if (!state.table) { main.innerHTML = `<div class="empty"><div class="big">▦</div><div>Select a table to begin</div></div>`; return; }
@@ -201,8 +203,12 @@ function renderDataView() {
       ${c.isPk ? '<span class="pk-badge">PK</span>' : ''}${isFk(c.name) ? '<span class="fk-badge">FK</span>' : ''}
       <span>${esc(c.name)}</span><span class="type">${esc(c.dataType)}</span>
       ${state.orderBy === c.name ? (state.dir === 'ASC' ? '↑' : '↓') : ''}</div></th>`).join('');
+  const pkCols = (state.def.pk && state.def.pk.length) ? state.def.pk : cols.filter(c => c.isPk).map(c => c.name);
   const body = state.rows.map((row, i) => {
-    const cells = cols.map(c => `<td title="${esc(row[c.name])}">${fmtCell(row[c.name], c.name)}</td>`).join('');
+    const cells = cols.map(c => {
+      const canEdit = pkCols.length && !c.isPk && !isFk(c.name);
+      return `<td data-col="${esc(c.name)}" class="${canEdit ? 'editable' : ''}" title="${esc(row[c.name])}">${fmtCell(row[c.name], c.name)}</td>`;
+    }).join('');
     return `<tr data-i="${i}"><td class="sel"><div class="row-actions">
         <button class="icon-btn" data-edit="${i}" title="Edit">✎</button>
         <button class="icon-btn" data-del="${i}" title="Delete">🗑</button>
@@ -217,6 +223,13 @@ function renderDataView() {
   view.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => openRowModal('edit', state.rows[+b.dataset.edit])));
   view.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => deleteRow(state.rows[+b.dataset.del])));
   view.querySelectorAll('.fk-chip').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); openRefModal(b.dataset.fkcol, b.dataset.fkval); }));
+  if (pkCols.length) {
+    const fmt = (v, col) => fmtCell(v, col);
+    view.querySelectorAll('td.editable').forEach(td => td.addEventListener('dblclick', () => {
+      const colName = td.dataset.col; const i = +td.closest('tr').dataset.i;
+      startCellEdit(td, { db: state.db, table: state.table, colName, row: state.rows[i], pkCols, meta: cols.find(x => x.name === colName), fmt });
+    }));
+  }
 }
 
 // Ver el JSON de la fila referenciada por una FK (estilo Prisma Studio).
@@ -560,6 +573,19 @@ async function renderTriggers(main) {
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
+// ── seeders ──────────────────────────────────────────────────────────────────
+async function renderSeeders(main) {
+  main.innerHTML = `<div class="toolbar"><div class="title">Seeders</div><div class="sub">.seeder.cube files · ${esc(state.db)}</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  try {
+    const list = await api.get(`/api/db/${enc(state.db)}/seeders`);
+    if (!list.length) return void ($('#view').innerHTML = `<div class="empty"><div class="big">🌱</div><div>No seeders for this database</div><div style="color:var(--muted-2)">Add a <code>.seeder.cube</code> in your dbcube/ folder</div></div>`);
+    $('#view').innerHTML = `<div class="pad"><div class="card-list">${list.map((s) => `
+      <div class="card"><h4>🌱 ${esc(s.table)}</h4>
+        <div class="meta"><span>${esc(s.file)}</span><span>${s.rowCount} row${s.rowCount !== 1 ? 's' : ''}</span><span>${s.fields.length} field${s.fields.length !== 1 ? 's' : ''}</span></div>
+        ${s.fields.length ? `<div class="seed-fields">${s.fields.map((f) => `<span class="chip">${esc(f)}</span>`).join(' ')}</div>` : ''}</div>`).join('')}</div></div>`;
+  } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
 // ── migrations ───────────────────────────────────────────────────────────────
 async function renderMigrations(main) {
   main.innerHTML = `<div class="toolbar"><div class="title">Migrations</div><div class="sub">.alter.cube history</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
@@ -578,7 +604,7 @@ async function renderMigrations(main) {
 }
 
 // ══════════════════════ CONSOLA DE QUERIES ══════════════════════
-const queryState = { sql: '', saved: [], results: null };
+const queryState = { sql: '', saved: { folders: [], queries: [] }, results: null, expanded: new Set(), currentFolder: '' };
 
 async function renderQuery(main) {
   const isMongo = /mongo/.test(String(state.dbType));
@@ -593,40 +619,89 @@ async function renderQuery(main) {
     </div>
     <div class="query-layout">
       <aside class="query-saved">
-        <div class="qs-head">SAVED QUERIES</div>
+        <div class="qs-head"><span>SAVED</span><button class="mini-btn" id="newGroupBtn" title="New group">＋</button></div>
         <div id="qsList" class="qs-list"></div>
       </aside>
       <div class="query-main">
-        <textarea id="qEditor" class="q-editor" spellcheck="false" placeholder="${esc(ph)}">${esc(queryState.sql)}</textarea>
+        <div class="q-editor-wrap">
+          <textarea id="qEditor" class="q-editor" spellcheck="false" placeholder="${esc(ph)}">${esc(queryState.sql)}</textarea>
+          <div id="qHints" class="q-hints"></div>
+        </div>
         <div class="query-results" id="qResults"><div class="empty"><div class="big">‹›</div><div>Run a query to see the result</div></div></div>
       </div>
     </div>`;
   $('#qRun').onclick = runQuery;
   $('#qSave').onclick = saveCurrentQuery;
+  const ng = $('#newGroupBtn'); if (ng) ng.onclick = async () => { const n = prompt('New group name:'); if (!n) return; try { await api.post('/api/queries/folder', { path: n.trim() }); queryState.expanded.add(n.trim()); loadSavedQueries(); } catch (e) { toast('Failed', e.message, 'err'); } };
   const ed = $('#qEditor');
   ed.addEventListener('input', (e) => { queryState.sql = e.target.value; });
   ed.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runQuery(); } });
+  setupEditorAC(ed, $('#qHints'));
+  loadQuerySchema();
   await loadSavedQueries();
   if (queryState.results) renderQueryResults();
 }
 
+function qFolderTree() {
+  const { folders, queries } = queryState.saved;
+  const root = { path: '', name: '', children: {}, queries: [] };
+  const node = (p) => {
+    if (!p) return root;
+    let n = root, acc = '';
+    for (const part of p.split('/')) { acc = acc ? acc + '/' + part : part; if (!n.children[part]) n.children[part] = { name: part, path: acc, children: {}, queries: [] }; n = n.children[part]; }
+    return n;
+  };
+  (folders || []).forEach((f) => node(f));
+  (queries || []).filter((q) => !q.db || q.db === state.db).forEach((q) => node(q.folder || '').queries.push(q));
+  return root;
+}
+function renderQTree(node, depth) {
+  let h = '';
+  Object.keys(node.children).sort().forEach((k) => {
+    const f = node.children[k]; const open = queryState.expanded.has(f.path); const active = queryState.currentFolder === f.path;
+    h += `<div class="tree-folder ${active ? 'active' : ''}" data-folder="${esc(f.path)}" style="padding-left:${8 + depth * 13}px">
+      <span class="tf-caret" data-toggle="${esc(f.path)}">${open ? '▾' : '▸'}</span>
+      <span class="tf-name" data-toggle="${esc(f.path)}">${esc(f.name)}</span>
+      <span class="tf-actions"><button class="icon-btn" data-addsub="${esc(f.path)}" title="New subfolder">＋</button><button class="icon-btn" data-renamef="${esc(f.path)}" title="Rename">✎</button><button class="icon-btn" data-delf="${esc(f.path)}" title="Delete">🗑</button></span></div>`;
+    if (open) h += renderQTree(f, depth + 1);
+  });
+  node.queries.forEach((q) => {
+    h += `<div class="tree-query" draggable="true" data-id="${esc(q.id)}" style="padding-left:${8 + depth * 13 + 18}px">
+      <span class="tq-name" title="${esc(q.sql)}">${esc(q.name)}</span>
+      <span class="tq-actions"><button class="icon-btn" data-renameq="${esc(q.id)}" title="Rename">✎</button><button class="icon-btn" data-delq="${esc(q.id)}" title="Delete">✕</button></span></div>`;
+  });
+  return h;
+}
 async function loadSavedQueries() {
-  try { queryState.saved = await api.get('/api/queries'); } catch { queryState.saved = []; }
+  try { queryState.saved = await api.get('/api/queries'); } catch { queryState.saved = { folders: [], queries: [] }; }
   const el = $('#qsList'); if (!el) return;
-  const list = queryState.saved.filter((q) => !q.db || q.db === state.db);
-  el.innerHTML = list.length
-    ? list.map((q) => `<div class="qs-item" data-id="${esc(q.id)}"><span class="qs-name" title="${esc(q.sql)}">${esc(q.name)}</span><button class="icon-btn qs-del" data-del="${esc(q.id)}" title="Delete">✕</button></div>`).join('')
-    : `<div class="qs-empty">No saved queries yet.</div>`;
-  el.querySelectorAll('.qs-item').forEach((it) => it.addEventListener('click', (e) => {
-    if (e.target.closest('.qs-del')) return;
-    const q = queryState.saved.find((x) => x.id === it.dataset.id);
-    if (q) { queryState.sql = q.sql; const ed = $('#qEditor'); if (ed) ed.value = q.sql; }
+  const inner = renderQTree(qFolderTree(), 0);
+  el.innerHTML = `<div class="tree-root" data-folder="">${inner || '<div class="qs-empty">No saved queries yet.<br>＋ create a group or Save a query.</div>'}</div>`;
+  bindQTree(el);
+}
+function bindQTree(el) {
+  const reload = () => loadSavedQueries();
+  el.querySelectorAll('[data-toggle]').forEach((n) => n.addEventListener('click', (e) => {
+    e.stopPropagation(); const p = n.dataset.toggle;
+    if (queryState.expanded.has(p)) queryState.expanded.delete(p); else queryState.expanded.add(p);
+    queryState.currentFolder = p; reload();
   }));
-  el.querySelectorAll('.qs-del').forEach((b) => b.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    try { await api.del('/api/queries/' + enc(b.dataset.del)); toast('Query deleted', '', 'ok'); loadSavedQueries(); }
-    catch (err) { toast('Delete failed', err.message, 'err'); }
-  }));
+  el.querySelectorAll('[data-addsub]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); const n = prompt('New subfolder:'); if (!n) return; try { await api.post('/api/queries/folder', { path: b.dataset.addsub + '/' + n.trim() }); queryState.expanded.add(b.dataset.addsub); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
+  el.querySelectorAll('[data-renamef]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); const old = b.dataset.renamef; const parts = old.split('/'); const n = prompt('Rename folder:', parts[parts.length - 1]); if (!n) return; const newPath = [...parts.slice(0, -1), n.trim()].join('/'); try { await api.patch('/api/queries/folder', { path: old, newPath }); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
+  el.querySelectorAll('[data-delf]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); if (!confirm(`Delete folder "${b.dataset.delf}"? Its queries move to the root.`)) return; try { await api.del('/api/queries/folder?path=' + enc(b.dataset.delf)); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
+  el.querySelectorAll('.tree-query').forEach((row) => {
+    row.addEventListener('click', (e) => { if (e.target.closest('[data-renameq],[data-delq]')) return; const q = queryState.saved.queries.find((x) => x.id === row.dataset.id); if (q) { queryState.sql = q.sql; const ed = $('#qEditor'); if (ed) ed.value = q.sql; } });
+    row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/qid', row.dataset.id); row.classList.add('dragging'); });
+    row.addEventListener('dragend', () => row.classList.remove('dragging'));
+  });
+  el.querySelectorAll('[data-renameq]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); const q = queryState.saved.queries.find((x) => x.id === b.dataset.renameq); const n = prompt('Rename query:', q ? q.name : ''); if (!n) return; try { await api.patch('/api/queries/' + enc(b.dataset.renameq), { name: n.trim() }); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
+  el.querySelectorAll('[data-delq]').forEach((b) => b.addEventListener('click', async (e) => { e.stopPropagation(); if (!confirm('Delete this saved query?')) return; try { await api.del('/api/queries/' + enc(b.dataset.delq)); reload(); } catch (err) { toast('Failed', err.message, 'err'); } }));
+  // Drop targets (mover query a carpeta / a root)
+  [...el.querySelectorAll('.tree-folder'), el.querySelector('.tree-root')].filter(Boolean).forEach((t) => {
+    t.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); t.classList.add('drop-hover'); });
+    t.addEventListener('dragleave', (e) => { e.stopPropagation(); t.classList.remove('drop-hover'); });
+    t.addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); t.classList.remove('drop-hover'); const id = e.dataTransfer.getData('text/qid'); if (!id) return; try { await api.patch('/api/queries/' + enc(id), { folder: t.dataset.folder || '' }); reload(); } catch (err) { toast('Move failed', err.message, 'err'); } });
+  });
 }
 
 async function runQuery() {
@@ -645,15 +720,73 @@ function fmtScalar(v, html) {
   if (typeof v === 'object') { const s = JSON.stringify(v); return html ? esc(shorten(s)) : s; }
   return html ? esc(shorten(String(v))) : String(v);
 }
+
+// Edición inline de una celda (compartida por el grid de datos y los resultados
+// de la consola). Guarda con PATCH usando la PK de la fila.
+function startCellEdit(td, ctx) {
+  if (td.querySelector('.cell-editor')) return;
+  const { db, table, colName, row, pkCols, meta, fmt } = ctx;
+  const orig = row[colName];
+  const type = meta ? String(meta.dataType || '') : '';
+  td.classList.add('editing');
+  let input;
+  if (meta && meta.enumValues && meta.enumValues.length) {
+    input = document.createElement('select');
+    input.innerHTML = meta.enumValues.map((v) => `<option ${String(v) === String(orig) ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  } else if (/bool/.test(type)) {
+    input = document.createElement('select');
+    input.innerHTML = `<option value="">NULL</option><option value="true" ${orig === true ? 'selected' : ''}>true</option><option value="false" ${orig === false ? 'selected' : ''}>false</option>`;
+  } else {
+    input = document.createElement('input');
+    input.value = orig == null ? '' : (typeof orig === 'object' ? JSON.stringify(orig) : String(orig));
+  }
+  input.className = 'cell-editor';
+  td.innerHTML = ''; td.appendChild(input); input.focus(); try { input.select && input.select(); } catch { /* select */ }
+  let done = false;
+  const restore = (v) => { td.classList.remove('editing'); td.innerHTML = fmt(v, colName); };
+  const cancel = () => { if (done) return; done = true; restore(orig); };
+  const commit = async () => {
+    if (done) return; done = true;
+    let v = input.value;
+    if (/bool/.test(type)) v = v === '' ? null : v === 'true';
+    else if (v === '') v = null;
+    else if (/int|serial/.test(type)) v = parseInt(v, 10);
+    else if (/decimal|float|double|numeric/.test(type)) v = parseFloat(v);
+    else if (/json/.test(type)) { try { v = JSON.parse(v); } catch { /* string */ } }
+    if (v === orig || (v == null && orig == null)) { restore(orig); return; }
+    td.classList.remove('editing'); td.innerHTML = `<span class="spinner" style="width:12px;height:12px"></span>`;
+    try {
+      const pk = {}; for (const p of pkCols) pk[p] = row[p];
+      await api.patch(`/api/db/${enc(db)}/tables/${enc(table)}/rows`, { pk, values: { [colName]: v } });
+      row[colName] = v; td.innerHTML = fmt(v, colName); toast('Cell updated', '', 'ok');
+    } catch (e) { td.innerHTML = fmt(orig, colName); toast('Update failed', e.message, 'err'); }
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } });
+  input.addEventListener('blur', commit);
+}
+
 function renderQueryResults() {
   const box = $('#qResults'); if (!box) return;
   const r = queryState.results; if (!r) return;
   if (r.error) { box.innerHTML = `<div class="q-error">✕ ${esc(r.error)}</div>`; return; }
   const rows = r.rows || [], cols = r.columns || [];
   if (!rows.length) { box.innerHTML = `<div class="q-ok">✓ Query executed · 0 rows returned</div>`; return; }
-  const head = cols.map((c) => `<th>${esc(c)}</th>`).join('');
-  const body = rows.map((row) => `<tr>${cols.map((c) => `<td title="${esc(fmtScalar(row[c]))}">${fmtScalar(row[c], true)}</td>`).join('')}</tr>`).join('');
-  box.innerHTML = `<div class="q-count">${rows.length} row${rows.length !== 1 ? 's' : ''}</div><div class="grid-wrap"><table class="grid"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const meta = r.colMeta || {};
+  const editable = !!r.editable;
+  const head = cols.map((c) => `<th>${esc(c)}${(r.pk || []).includes(c) ? ' <span class="pk-badge">PK</span>' : ''}</th>`).join('');
+  const body = rows.map((row, i) => `<tr data-i="${i}">${cols.map((c) => {
+    const canEdit = editable && meta[c] && !(r.pk || []).includes(c);
+    return `<td data-col="${esc(c)}" class="${canEdit ? 'editable' : ''}" title="${esc(fmtScalar(row[c]))}">${fmtScalar(row[c], true)}</td>`;
+  }).join('')}</tr>`).join('');
+  const hint = editable ? `· <span class="q-editable">editable — double-click a cell</span>` : (r.source ? '· read-only (needs a primary key)' : '');
+  box.innerHTML = `<div class="q-count">${rows.length} row${rows.length !== 1 ? 's' : ''}${r.source ? ` from <b>${esc(r.source)}</b>` : ''} ${hint}</div><div class="grid-wrap"><table class="grid"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  if (editable) {
+    const fmt = (v) => fmtScalar(v, true);
+    box.querySelectorAll('td.editable').forEach((td) => td.addEventListener('dblclick', () => {
+      const colName = td.dataset.col; const i = +td.closest('tr').dataset.i;
+      startCellEdit(td, { db: state.db, table: r.source, colName, row: rows[i], pkCols: r.pk, meta: meta[colName], fmt });
+    }));
+  }
 }
 
 async function saveCurrentQuery() {
@@ -661,8 +794,64 @@ async function saveCurrentQuery() {
   if (!sql) return toast('Nothing to save', 'Write a query first', 'err');
   const name = prompt('Save query as:', 'My query');
   if (!name) return;
-  try { await api.post('/api/queries', { name, db: state.db, sql }); toast('Query saved', name, 'ok'); loadSavedQueries(); }
+  const folder = queryState.currentFolder || '';
+  try { await api.post('/api/queries', { name, db: state.db, sql, folder }); toast('Query saved', folder ? `${folder}/${name}` : name, 'ok'); loadSavedQueries(); }
   catch (e) { toast('Save failed', e.message, 'err'); }
+}
+
+// Autocompletado del editor: tablas y columnas de la base actual + keywords SQL.
+async function loadQuerySchema() {
+  try {
+    const tables = await api.get(`/api/db/${enc(state.db)}/tables`);
+    const columns = {}; const all = new Set();
+    for (const t of tables) { columns[t.name] = t.columns.map((c) => c.name); t.columns.forEach((c) => all.add(c.name)); }
+    queryState.schema = { tables: tables.map((t) => t.name), columns, allColumns: [...all] };
+  } catch { queryState.schema = { tables: [], columns: {}, allColumns: [] }; }
+}
+const SQL_KW = ['SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'UPDATE', 'SET', 'DELETE FROM', 'VALUES', 'JOIN', 'LEFT JOIN', 'INNER JOIN', 'ON', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET', 'AND', 'OR', 'NOT', 'IS NULL', 'IS NOT NULL', 'LIKE', 'IN', 'BETWEEN', 'AS', 'DISTINCT', 'ASC', 'DESC', 'COUNT(', 'SUM(', 'AVG(', 'MIN(', 'MAX('];
+function setupEditorAC(ta, box) {
+  let items = [], idx = -1;
+  const close = () => { box.style.display = 'none'; box.innerHTML = ''; items = []; idx = -1; };
+  const token = () => { const s = ta.value.slice(0, ta.selectionStart); const m = s.match(/[\w.]*$/); return { text: m ? m[0] : '', start: ta.selectionStart - (m ? m[0].length : 0) }; };
+  const render = () => { box.innerHTML = items.map((it, i) => `<div class="ac-hint ${i === idx ? 'active' : ''}" data-i="${i}"><span class="ah-kind ${it.kind}">${it.kind[0].toUpperCase()}</span><span class="ah-l">${esc(it.label)}</span>${it.table ? `<span class="ah-t">${esc(it.table)}</span>` : ''}</div>`).join(''); box.style.display = 'block'; };
+  const compute = () => {
+    const { text } = token();
+    if (!text) return close();
+    const sc = queryState.schema || { tables: [], columns: {}, allColumns: [] };
+    let c = [];
+    if (text.includes('.')) {
+      const [tbl, partial] = text.split('.');
+      c = (sc.columns[tbl] || []).filter((x) => x.toLowerCase().startsWith((partial || '').toLowerCase())).map((x) => ({ label: x, insert: x, kind: 'column', table: tbl }));
+    } else {
+      const low = text.toLowerCase();
+      const tabs = sc.tables.filter((t) => t.toLowerCase().startsWith(low)).map((t) => ({ label: t, insert: t, kind: 'table' }));
+      const cols = sc.allColumns.filter((x) => x.toLowerCase().startsWith(low) && !sc.tables.includes(x)).map((x) => ({ label: x, insert: x, kind: 'column' }));
+      const kw = SQL_KW.filter((k) => k.toLowerCase().startsWith(low)).map((k) => ({ label: k, insert: k, kind: 'keyword' }));
+      c = [...tabs, ...cols, ...kw];
+    }
+    items = c.slice(0, 10); idx = items.length ? 0 : -1;
+    if (!items.length) return close();
+    render();
+  };
+  const insert = (it) => {
+    if (!it) return;
+    const { start } = token();
+    const before = ta.value.slice(0, start), after = ta.value.slice(ta.selectionStart);
+    const ins = it.insert + (it.kind === 'keyword' && !it.insert.endsWith('(') ? ' ' : '');
+    ta.value = before + ins + after;
+    ta.selectionStart = ta.selectionEnd = (before + ins).length;
+    queryState.sql = ta.value; close();
+  };
+  ta.addEventListener('input', compute);
+  ta.addEventListener('keydown', (e) => {
+    if (box.style.display === 'none' || !items.length) return;
+    if (e.key === 'ArrowDown') { idx = (idx + 1) % items.length; render(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { idx = (idx - 1 + items.length) % items.length; render(); e.preventDefault(); }
+    else if (e.key === 'Tab' || (e.key === 'Enter' && !e.ctrlKey && !e.metaKey)) { insert(items[idx]); e.preventDefault(); }
+    else if (e.key === 'Escape') { close(); }
+  });
+  ta.addEventListener('blur', () => setTimeout(close, 150));
+  box.addEventListener('mousedown', (e) => { const it = e.target.closest('.ac-hint'); if (it) { e.preventDefault(); insert(items[+it.dataset.i]); } });
 }
 
 // ══════════════════════ EDITOR DE ESQUEMA ══════════════════════

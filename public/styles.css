@@ -221,15 +221,48 @@ svg.edges circle { fill: var(--cyan); }
 .qs-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .qs-del { width: 22px; height: 22px; opacity: 0; }
 .qs-item:hover .qs-del { opacity: 1; }
-.qs-empty { padding: 12px; color: var(--muted-2); font-size: 12px; }
+.qs-empty { padding: 12px; color: var(--muted-2); font-size: 12px; line-height: 1.6; }
+.qs-head { display: flex; align-items: center; justify-content: space-between; }
+.tree-root { min-height: 60px; padding-bottom: 20px; }
+.tree-folder, .tree-query { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+.tree-folder:hover, .tree-query:hover { background: var(--panel); color: var(--text); }
+.tree-folder.active { color: var(--text); }
+.tree-folder.active .tf-name { color: var(--brand); }
+.tf-caret { width: 12px; text-align: center; font-size: 10px; color: var(--muted-2); }
+.tf-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tq-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.tf-actions, .tq-actions { display: flex; gap: 1px; opacity: 0; }
+.tree-folder:hover .tf-actions, .tree-query:hover .tq-actions { opacity: 1; }
+.tf-actions .icon-btn, .tq-actions .icon-btn { width: 20px; height: 20px; font-size: 11px; }
+.tree-query.dragging { opacity: .4; }
+.tree-folder.drop-hover, .tree-root.drop-hover { background: color-mix(in srgb, var(--brand) 18%, transparent); box-shadow: inset 0 0 0 1px var(--brand); }
 .query-main { display: grid; grid-template-rows: minmax(120px, 34%) 1fr; min-height: 0; }
-.q-editor { border: none; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--bg); color: var(--text); font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.6; padding: 14px 16px; resize: none; outline: none; }
-.q-editor:focus { box-shadow: none; border-bottom-color: var(--brand); }
+.q-editor-wrap { position: relative; min-height: 0; border-bottom: 1px solid var(--border); }
+.q-editor { position: absolute; inset: 0; width: 100%; height: 100%; border: none; border-radius: 0; background: var(--bg); color: var(--text); font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.6; padding: 14px 16px; resize: none; outline: none; }
+.q-editor:focus { box-shadow: none; }
+.q-hints { display: none; position: absolute; left: 14px; bottom: 12px; z-index: 30; min-width: 220px; max-width: 340px; max-height: 210px; overflow-y: auto; background: var(--panel-2); border: 1px solid var(--border-2); border-radius: 9px; box-shadow: 0 14px 34px rgba(0,0,0,.55); }
+.ac-hint { display: flex; align-items: center; gap: 9px; padding: 6px 11px; cursor: pointer; font-size: 12px; }
+.ac-hint:hover, .ac-hint.active { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+.ah-kind { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; font-size: 9px; font-weight: 800; }
+.ah-kind.table { background: var(--brand); color: var(--on-brand); }
+.ah-kind.column { background: var(--amber); color: #241a00; }
+.ah-kind.keyword { background: var(--muted-2); color: #fff; }
+.ah-l { flex: 1; }
+.ah-t { color: var(--muted-2); font-size: 11px; }
+.seed-fields { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 5px; }
 .query-results { overflow: auto; background: var(--bg); position: relative; }
 .q-count, .q-ok, .q-error { padding: 8px 14px; font-size: 12px; border-bottom: 1px solid var(--border); }
 .q-count { color: var(--muted); background: var(--bg-2); position: sticky; top: 0; }
 .q-ok { color: var(--brand); }
 .q-error { color: var(--red); font-family: ui-monospace, monospace; white-space: pre-wrap; }
+.q-editable { color: var(--brand); }
+
+/* Celdas editables (grid de datos + resultados de consola) */
+td.editable { cursor: cell; }
+td.editable:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 45%, transparent); }
+td.editing { padding: 0 !important; }
+.cell-editor { width: 100%; height: var(--row-h); border: 1px solid var(--brand); border-radius: 0; background: var(--panel-2); color: var(--text); padding: 0 11px; font: inherit; outline: none; }
+select.cell-editor { height: var(--row-h); }
 
 /* Toast */
 #toast-root { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 100; }

@@ -54,6 +54,24 @@ async function triggers(name, type) {
   return [];
 }
 
+function seeders(cwd, db) {
+  const out = [];
+  const parse = (p) => {
+    let t; try { t = fs.readFileSync(p, 'utf8'); } catch { return; }
+    const dbm = (t.match(/@database\s*\(\s*["']([^"']+)["']/) || [])[1];
+    if (db && dbm && dbm !== db) return;
+    const table = (t.match(/@table\s*\(\s*["']([^"']+)["']/) || [])[1] || path.basename(p).replace(/\.seeder\.cube$/, '');
+    const fm = t.match(/@fields\s*\(([^)]*)\)/);
+    const fields = fm ? [...fm[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]) : [];
+    const dm = t.match(/@dataset\s*\(([\s\S]*)\)\s*;/);
+    const rowCount = dm ? (dm[1].match(/\(/g) || []).length : 0;
+    out.push({ file: path.basename(p), table, fields, rowCount });
+  };
+  const walk = (d) => { let e; try { e = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const x of e) { const p = path.join(d, x.name); if (x.isDirectory()) { if (x.name !== 'node_modules') walk(p); } else if (x.name.endsWith('.seeder.cube')) parse(p); } };
+  walk(path.join(cwd, 'dbcube'));
+  return out;
+}
+
 function migrations(cwd) {
   const out = { applied: [], files: [] };
   try {
@@ -72,11 +90,19 @@ async function handleApi(req, res, parts, query, cwd, databases) {
   const [, section, name, sub, table, subsub] = parts;
   if (section === 'databases') return ok(res, databases);
 
-  // Consultas guardadas (a nivel proyecto).
+  // Consultas guardadas (a nivel proyecto) con grupos/subcarpetas.
   if (section === 'queries') {
-    if (req.method === 'GET') return ok(res, store.list(cwd));
-    if (req.method === 'POST') return ok(res, store.save(cwd, await readBody(req)));
-    if (req.method === 'DELETE' && name) return ok(res, store.remove(cwd, name));
+    if (name === 'folder') {
+      if (req.method === 'POST') { const b = await readBody(req); return ok(res, store.createFolder(cwd, b.path)); }
+      if (req.method === 'PATCH') { const b = await readBody(req); return ok(res, store.renameFolder(cwd, b.path, b.newPath)); }
+      if (req.method === 'DELETE') return ok(res, store.deleteFolder(cwd, query.path));
+    } else if (name) {
+      if (req.method === 'PATCH') return ok(res, store.updateQuery(cwd, name, await readBody(req)));
+      if (req.method === 'DELETE') return ok(res, store.removeQuery(cwd, name));
+    } else {
+      if (req.method === 'GET') return ok(res, store.list(cwd));
+      if (req.method === 'POST') return ok(res, store.saveQuery(cwd, await readBody(req)));
+    }
   }
 
   if (section === 'db' && name) {
@@ -104,10 +130,27 @@ async function handleApi(req, res, parts, query, cwd, databases) {
         const out = await data.raw(name, b.sql, []);
         const rows = Array.isArray(out) ? out : (out && typeof out === 'object' ? [out] : []);
         const columns = rows.length && rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]) : [];
-        return ok(res, { rows, columns, count: rows.length });
+        // Editabilidad: SELECT de UNA sola tabla (sin JOIN) con PK presente en el resultado.
+        let source = null, pk = [], fks = {}, colMeta = {}, editable = false;
+        const sql = String(b.sql || '');
+        const m = /\bfrom\s+["'`[]?([A-Za-z_][\w$]*)/i.exec(sql);
+        if (m && /^\s*select\b/i.test(sql) && !/\bjoin\b/i.test(sql)) {
+          source = m[1];
+          try {
+            const tables = await data.introspectCached(name, typeOf(databases, name), cwd);
+            const t = tables.find((x) => x.name === source);
+            if (t) {
+              pk = t.pk || []; fks = t.fks || {};
+              for (const c of t.columns) colMeta[c.name] = { dataType: c.dataType, enumValues: c.enumValues, isPk: c.isPk };
+              editable = pk.length > 0 && pk.every((p) => columns.includes(p));
+            }
+          } catch { /* sin metadata → resultado de solo lectura */ }
+        }
+        return ok(res, { rows, columns, count: rows.length, source, pk, fks, colMeta, editable });
       } catch (e) { return ok(res, { error: String(e.message) }); }
     }
     if (sub === 'triggers') return ok(res, await triggers(name, typeOf(databases, name)));
+    if (sub === 'seeders') return ok(res, seeders(cwd, name));
     if (sub === 'migrations') return ok(res, migrations(cwd));
     if (sub === 'schema') {
       // Visualizer: GET /api/db/:name/schema
