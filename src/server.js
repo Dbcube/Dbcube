@@ -90,6 +90,23 @@ async function handleApi(req, res, parts, query, cwd, databases) {
   const [, section, name, sub, table, subsub] = parts;
   if (section === 'databases') return ok(res, databases);
 
+  // Consulta CRUZADA entre bases: evalúa JS con db('name')/gdb sobre TODAS las
+  // bases configuradas (SQL + Mongo vía el ORM). Es una herramienta local sobre
+  // tus propias bases, por eso el eval es aceptable (como la consola SQL).
+  if (section === 'cross' && req.method === 'POST') {
+    const b = await readBody(req);
+    try {
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const dbFn = (n) => data.getDb(n);
+      const gdb = { database: (n) => data.getDb(n) };
+      const fn = new AsyncFunction('db', 'gdb', 'databases', b.code || '');
+      const out = await fn(dbFn, gdb, databases.map((d) => d.name));
+      const rows = Array.isArray(out) ? out : (out && typeof out === 'object' ? [out] : (out == null ? [] : [{ value: out }]));
+      const columns = rows.length && rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]) : [];
+      return ok(res, { rows, columns, count: rows.length });
+    } catch (e) { return ok(res, { error: String(e.message) }); }
+  }
+
   // Consultas guardadas (a nivel proyecto) con grupos/subcarpetas.
   if (section === 'queries') {
     if (name === 'folder') {

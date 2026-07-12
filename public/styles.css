@@ -197,7 +197,7 @@ svg.edges circle { fill: var(--cyan); }
 .mini-btn:hover { color: var(--brand); border-color: var(--brand); }
 .modal.wide { width: min(880px, 95vw); }
 .cols-head { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; color: var(--muted-2); font-size: 11px; letter-spacing: .6px; }
-.col-rows-head, .col-row { display: grid; grid-template-columns: 1.4fr 1fr 60px 44px 44px 44px 44px 1fr 1fr 28px; gap: 8px; align-items: center; }
+.col-rows-head, .col-row { display: grid; grid-template-columns: 1.3fr 0.9fr 52px 38px 38px 38px 38px 38px 1fr 1fr 26px; gap: 6px; align-items: center; }
 .col-rows-head { color: var(--muted-2); font-size: 10px; text-transform: uppercase; padding: 0 2px 4px; }
 .col-row { padding: 4px 0; }
 .col-row input, .col-row select { padding: 6px 8px; font-size: 12px; }
@@ -280,6 +280,12 @@ li.CodeMirror-hint-active { background: color-mix(in srgb, var(--brand) 22%, tra
 .trg-sig { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); padding: 4px 0; }
 .trg-line { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .trg-nm { flex: 1; color: var(--muted); font-size: 12px; }
+
+/* Toggle SQL / Cross-DB */
+.seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; margin-left: 4px; }
+.seg button { padding: 5px 12px; background: transparent; color: var(--muted); font-weight: 600; font-size: 12px; border: none; }
+.seg button.active { background: var(--brand); color: var(--on-brand); }
+.seg button:not(.active):hover { background: var(--panel); color: var(--text); }
 .query-results { overflow: auto; background: var(--bg); position: relative; }
 .q-count, .q-ok, .q-error { padding: 8px 14px; font-size: 12px; border-bottom: 1px solid var(--border); }
 .q-count { color: var(--muted); background: var(--bg-2); position: sticky; top: 0; }

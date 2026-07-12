@@ -713,15 +713,23 @@ async function renderMigrations(main) {
 }
 
 // ══════════════════════ CONSOLA DE QUERIES ══════════════════════
-const queryState = { sql: '', saved: { folders: [], queries: [] }, results: null, expanded: new Set(), currentFolder: '' };
+const queryState = { sql: '', mode: 'sql', saved: { folders: [], queries: [] }, results: null, expanded: new Set(), currentFolder: '' };
+
+const CROSS_EXAMPLE = `// Cross-database query — you have db('name') for ANY configured database.
+// Example: orders (one db) enriched with users (another db) by user_id.
+const users  = await db('DB_A').table('users').get();
+const orders = await db('DB_B').table('orders').get();
+return orders.map(o => ({ ...o, user: users.find(u => u.id === o.user_id) }));`;
 
 async function renderQuery(main) {
   const isMongo = /mongo/.test(String(state.dbType));
-  const ph = isMongo ? '{ "find": "users", "limit": 20 }' : 'SELECT * FROM users LIMIT 50;';
+  const cross = queryState.mode === 'cross';
+  const ph = cross ? CROSS_EXAMPLE.replace(/DB_A|DB_B/g, () => (state.databases[0] || {}).name || 'db') : (isMongo ? '{ "find": "users", "limit": 20 }' : 'SELECT * FROM users LIMIT 50;');
   main.innerHTML = `
     <div class="toolbar">
       <div class="title">Query</div>
-      <div class="sub">${isMongo ? 'MongoDB command (JSON)' : 'SQL'} · ${esc(state.db)}</div>
+      <div class="seg"><button data-mode="sql" class="${!cross ? 'active' : ''}">SQL</button><button data-mode="cross" class="${cross ? 'active' : ''}">Cross-DB</button></div>
+      <div class="sub">${cross ? `db(): ${esc(state.databases.map(d => d.name).join(', '))}` : (isMongo ? 'MongoDB command (JSON)' : 'SQL')} · ${esc(state.db)}</div>
       <div class="spacer"></div>
       <button class="btn ghost sm" id="qSave">${icon('save')} Save</button>
       <button class="btn primary sm" id="qRun">${icon('play')} Run <span class="kbd">⌘⏎</span></button>
@@ -741,13 +749,14 @@ async function renderQuery(main) {
     </div>`;
   $('#qRun').onclick = runQuery;
   $('#qSave').onclick = saveCurrentQuery;
+  main.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { if (queryState.mode === b.dataset.mode) return; queryState.mode = b.dataset.mode; queryState.sql = ''; queryState.results = null; renderQuery(main); });
   const ng = $('#newGroupBtn'); if (ng) ng.onclick = async () => { const n = prompt('New group name:'); if (!n) return; try { await api.post('/api/queries/folder', { path: n.trim() }); queryState.expanded.add(n.trim()); loadSavedQueries(); } catch (e) { toast('Failed', e.message, 'err'); } };
   const ed = $('#qEditor');
   ed.addEventListener('input', (e) => { queryState.sql = e.target.value; });
   ed.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runQuery(); } });
   queryState.cm = null;
   loadQuerySchema();
-  mountSqlEditor(ed);
+  mountSqlEditor(ed, queryState.mode);
   await loadSavedQueries();
   if (queryState.results) renderQueryResults();
 }
@@ -815,12 +824,14 @@ function bindQTree(el) {
 }
 
 async function runQuery() {
-  const sql = (queryState.cm ? queryState.cm.getValue() : (($('#qEditor') && $('#qEditor').value) || queryState.sql || '')).trim();
-  if (!sql) return;
-  queryState.sql = sql;
+  const code = (queryState.cm ? queryState.cm.getValue() : (($('#qEditor') && $('#qEditor').value) || queryState.sql || '')).trim();
+  if (!code) return;
+  queryState.sql = code;
   const box = $('#qResults'); box.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
   try {
-    queryState.results = await api.post(`/api/db/${enc(state.db)}/query`, { sql });
+    queryState.results = queryState.mode === 'cross'
+      ? await api.post('/api/cross', { code })
+      : await api.post(`/api/db/${enc(state.db)}/query`, { sql: code });
     renderQueryResults();
   } catch (e) { box.innerHTML = `<div class="q-error">${esc(e.message)}</div>`; }
 }
@@ -964,18 +975,18 @@ function sqlHint(cm, CM) {
   return { list: list.slice(0, 25), from, to };
 }
 
-async function mountSqlEditor(ta) {
+async function mountSqlEditor(ta, mode) {
   const CM = await loadCodeMirror();
-  if (!CM) { setupEditorAC(ta, $('#qHints')); return; } // sin red → textarea + autocompletado propio
+  if (!CM) { if (mode !== 'cross') setupEditorAC(ta, $('#qHints')); return; } // sin red → textarea + autocompletado propio (solo SQL)
+  const cross = mode === 'cross';
   const cm = CM.fromTextArea(ta, {
-    mode: 'text/x-sql', theme: 'material-darker', lineWrapping: true,
-    extraKeys: {
-      'Ctrl-Space': (c) => c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }),
-      'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery(),
-    },
+    mode: cross ? 'text/typescript' : 'text/x-sql', theme: 'material-darker', lineWrapping: true, lineNumbers: cross,
+    extraKeys: cross
+      ? { 'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery() }
+      : { 'Ctrl-Space': (c) => c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }), 'Cmd-Enter': () => runQuery(), 'Ctrl-Enter': () => runQuery() },
   });
   cm.on('change', () => { queryState.sql = cm.getValue(); });
-  cm.on('inputRead', (c, ch) => { if (/[\w.]/.test((ch.text && ch.text[0]) || '')) c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }); });
+  if (!cross) cm.on('inputRead', (c, ch) => { if (/[\w.]/.test((ch.text && ch.text[0]) || '')) c.showHint({ hint: () => sqlHint(c, CM), completeSingle: false }); });
   queryState.cm = cm;
   setTimeout(() => cm.refresh(), 40);
 }
@@ -1070,6 +1081,7 @@ function colFormRow(c = {}) {
     <label title="autoincrement"><input type="checkbox" class="cr-ai" ${c.autoincrement ? 'checked' : ''}/>AI</label>
     <label title="not null"><input type="checkbox" class="cr-nn" ${c.notnull ? 'checked' : ''}/>NN</label>
     <label title="unique"><input type="checkbox" class="cr-uq" ${c.unique ? 'checked' : ''}/>UQ</label>
+    <label title="index"><input type="checkbox" class="cr-ix" ${c.index ? 'checked' : ''}/>IX</label>
     <input class="cr-def" placeholder="default" value="${esc(c.defaultValue || '')}" />
     <input class="cr-fkt" placeholder="fk→table" value="${esc(c.fkt || '')}" />
     <button class="icon-btn cr-del" title="remove">✕</button>
@@ -1084,6 +1096,7 @@ function collectCols(container) {
     if (g('.cr-ai').checked) options.push('autoincrement');
     if (g('.cr-nn').checked) options.push('not null');
     if (g('.cr-uq').checked) options.push('unique');
+    if (g('.cr-ix').checked) options.push('index');
     const c = { name: g('.cr-name').value.trim(), type, options };
     const len = g('.cr-len').value.trim(); if (len && needsLen(type)) c.length = len;
     const def = g('.cr-def').value.trim(); if (def) c.defaultValue = def;
@@ -1139,20 +1152,22 @@ function openColumnModal(mode, col) {
     <div class="field"><div class="field-head"><span class="field-name">Default</span></div><input id="cDef" class="ctl" value="${esc(o.defaultValue == null ? '' : o.defaultValue)}" autocomplete="off" /></div>
     <div class="field"><div class="field-head"><span class="field-name">Options</span></div>
       <div class="opt-row"><label class="opt"><input type="checkbox" id="oNN" ${o.nullable === false ? 'checked' : ''}/> not null</label>
-      <label class="opt"><input type="checkbox" id="oUQ"/> unique</label></div></div>`;
+      <label class="opt"><input type="checkbox" id="oUQ"/> unique</label>
+      <label class="opt"><input type="checkbox" id="oIX"/> index</label></div></div>`;
   const { modal, close } = schemaShell(`${mode === 'add' ? 'Add column' : 'Edit column'} · ${esc(state.table)}`, body, mode === 'add' ? 'Add column' : 'Apply changes');
   modal.querySelector('[data-save]').onclick = async () => {
     const name = modal.querySelector('#cName').value.trim();
     const type = modal.querySelector('#cType').value;
     const len = modal.querySelector('#cLen').value.trim();
     const def = modal.querySelector('#cDef').value.trim();
-    const nn = modal.querySelector('#oNN').checked, uq = modal.querySelector('#oUQ').checked;
+    const nn = modal.querySelector('#oNN').checked, uq = modal.querySelector('#oUQ').checked, ix = modal.querySelector('#oIX').checked;
     if (!/^[A-Za-z_]\w*$/.test(name)) return toast('Invalid column name', '', 'err');
 
     const directives = [];
     if (mode === 'add') {
       const options = nn ? ['not null'] : ['null'];
       if (uq) options.push('unique');
+      if (ix) options.push('index');
       const c = { name, type, options };
       if (len && needsLen(type)) c.length = len;
       if (def) c.defaultValue = def;
@@ -1165,6 +1180,7 @@ function openColumnModal(mode, col) {
       if (nn && o.nullable !== false) add.push('not null');
       if (!nn && o.nullable === false) remove.push('not null');
       if (uq) add.push('unique');
+      if (ix) add.push('index');
       if (add.length || remove.length) directives.push({ kind: 'changeOptions', column: o.name, add, remove });
       if (name !== o.name) directives.push({ kind: 'renameColumn', last: o.name, new: name });
     }
