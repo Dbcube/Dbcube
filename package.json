@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/studio",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Dbcube Studio — a local database GUI (browse, edit, visualize) for PostgreSQL, MySQL, SQLite and MongoDB. Launch with `npx dbcube studio`.",
   "main": "src/server.js",
   "bin": {

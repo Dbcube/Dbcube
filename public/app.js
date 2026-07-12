@@ -72,7 +72,7 @@ async function selectTable(name) {
   await loadRows();
 }
 
-async function loadRows() {
+async function loadRows(retry = true) {
   const main = $('#view'); if (main) main.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
   try {
     const q = new URLSearchParams({ limit: state.limit, offset: state.offset });
@@ -80,7 +80,10 @@ async function loadRows() {
     const res = await api.get(`/api/db/${enc(state.db)}/tables/${enc(state.table)}/rows?${q}`);
     state.rows = res.rows || []; state.total = res.total;
     renderMain();
-  } catch (e) { renderMain(); toast('Error cargando filas', e.message, 'err'); }
+  } catch (e) {
+    if (retry) { await new Promise(r => setTimeout(r, 450)); return loadRows(false); } // conexión fría: 1 reintento
+    renderMain(); toast('Error cargando filas', e.message, 'err');
+  }
 }
 
 const enc = encodeURIComponent;
@@ -172,15 +175,16 @@ function colType(name) { const c = state.def.columns.find(c => c.name === name);
 
 function fmtCell(v, colName) {
   if (v === null || v === undefined) return `<span class="cell-null">NULL</span>`;
+  if (isFk(colName)) return `<button class="fk-chip" data-fkcol="${esc(colName)}" data-fkval="${esc(v)}" title="View referenced row">{ }<span class="fk-id">${esc(shorten(v, 16))}</span></button>`;
   if (typeof v === 'boolean') return `<span class="cell-bool">${v}</span>`;
-  if (isFk(colName)) return `<span class="cell-fk">${esc(shorten(v))}</span>`;
-  if (typeof v === 'object') return esc(shorten(JSON.stringify(v)));
+  if (typeof v === 'object') return `<span class="cell-json">${esc(shorten(JSON.stringify(v)))}</span>`;
   return esc(shorten(v));
 }
-const shorten = (s) => { s = String(s); return s.length > 60 ? s.slice(0, 60) + '…' : s; };
+const shorten = (s, n = 60) => { s = String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 
 function renderDataView() {
   const view = $('#view'); if (!view) return;
+  if (!state.def) { view.innerHTML = `<div class="center"><div class="spinner"></div></div>`; return; }
   const cols = state.def.columns;
   if (!state.rows.length) {
     view.innerHTML = `<div class="empty"><div class="big">◍</div><div>No rows yet</div><button class="btn primary sm" id="emptyInsert">+ Insert first row</button></div>`;
@@ -206,6 +210,27 @@ function renderDataView() {
   }));
   view.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => openRowModal('edit', state.rows[+b.dataset.edit])));
   view.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => deleteRow(state.rows[+b.dataset.del])));
+  view.querySelectorAll('.fk-chip').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); openRefModal(b.dataset.fkcol, b.dataset.fkval); }));
+}
+
+// Ver el JSON de la fila referenciada por una FK (estilo Prisma Studio).
+async function openRefModal(colName, value) {
+  const fk = state.def.fks && state.def.fks[colName]; if (!fk) return;
+  const modal = document.createElement('div'); modal.className = 'overlay';
+  modal.innerHTML = `<div class="modal"><header><h3>${esc(fk.table)}.${esc(fk.column)} = ${esc(value)}</h3><button class="icon-btn" id="rClose">✕</button></header>
+    <div class="body"><div class="center"><div class="spinner"></div></div></div></div>`;
+  $('#modal-root').appendChild(modal);
+  const close = () => modal.remove();
+  $('#rClose').onclick = close;
+  modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
+  document.addEventListener('keydown', function onEsc(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc); } });
+  try {
+    const row = await api.get(`/api/db/${enc(state.db)}/ref?table=${enc(fk.table)}&column=${enc(fk.column)}&value=${enc(value)}`);
+    const body = modal.querySelector('.body');
+    if (!row || row.error) { body.innerHTML = `<div class="empty" style="height:auto;padding:30px">${esc(row && row.error ? row.error : 'No matching row')}</div>`; return; }
+    body.innerHTML = `<div class="json-head"><span>Referenced row in <b>${esc(fk.table)}</b></span><button class="btn ghost sm" id="openRef">Open in ${esc(fk.table)} →</button></div><pre class="json">${esc(JSON.stringify(row, null, 2))}</pre>`;
+    const or = modal.querySelector('#openRef'); if (or) or.onclick = () => { close(); state.section = 'tables'; renderApp(); selectTable(fk.table); };
+  } catch (e) { modal.querySelector('.body').innerHTML = `<div class="empty" style="height:auto;padding:30px">${esc(e.message)}</div>`; }
 }
 
 function renderPager() {
@@ -229,6 +254,7 @@ function bindPager() {
 // ── definición ───────────────────────────────────────────────────────────────
 function renderDefinition(view) {
   const d = state.def;
+  if (!d) { view.innerHTML = `<div class="center"><div class="spinner"></div></div>`; return; }
   const rows = d.columns.map(c => {
     const fk = d.fks && d.fks[c.name];
     return `<tr>

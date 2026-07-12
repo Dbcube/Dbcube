@@ -87,7 +87,8 @@ async function handleApi(req, res, parts, query, cwd, databases) {
       if (req.method === 'PATCH') return ok(res, await data.updateRow(name, table, body.pk || {}, body.values || {}));
       if (req.method === 'DELETE') return ok(res, await data.deleteRow(name, table, body.pk || {}));
     }
-    if (sub === 'fk-options') return ok(res, await data.fkOptions(name, query.table, query.column, query.label, { search: query.search, value: query.value, limit: query.limit }));
+    if (sub === 'fk-options') return ok(res, await data.fkOptions(name, query.table, query.column, query.label, { search: query.search, value: query.value, limit: query.limit, motor: typeOf(databases, name), cwd }));
+    if (sub === 'ref') return ok(res, await data.refRow(name, query.table, query.column, query.value));
     if (sub === 'triggers') return ok(res, await triggers(name, typeOf(databases, name)));
     if (sub === 'migrations') return ok(res, migrations(cwd));
     if (sub === 'schema') {

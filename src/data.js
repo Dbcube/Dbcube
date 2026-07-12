@@ -180,6 +180,16 @@ async function introspect(name, motor, cwd = process.cwd()) {
   return Object.entries(tables).map(([tn, t]) => ({ name: tn, ...t }));
 }
 
+// Cache corto de introspección por base (evita martillar information_schema).
+const introCache = new Map();
+async function introspectCached(name, motor, cwd) {
+  const hit = introCache.get(name);
+  if (hit && Date.now() - hit.at < 15000) return hit.tables;
+  const tables = await introspect(name, motor, cwd);
+  introCache.set(name, { at: Date.now(), tables });
+  return tables;
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // CRUD (vía query builder del ORM → uniforme para SQL y Mongo)
 // ──────────────────────────────────────────────────────────────────────────
@@ -227,23 +237,52 @@ const maybeNum = (v) => (typeof v === 'string' && /^-?\d+$/.test(v) ? parseInt(v
  */
 async function fkOptions(name, refTable, refColumn, labelColumn, opts = {}) {
   const db = getDb(name);
-  const { search, value, limit = 25 } = opts;
-  const cols = labelColumn && labelColumn !== refColumn ? [refColumn, labelColumn] : [refColumn];
-  const build = (base) => {
-    if (value !== undefined && value !== null && value !== '') return base.where(refColumn, '=', maybeNum(value));
-    if (search) {
-      const lc = labelColumn && labelColumn !== refColumn ? labelColumn : refColumn;
-      return base.where(lc, 'LIKE', `%${search}%`);
-    }
-    return base;
+  const { search, value, limit = 25, motor, cwd } = opts;
+
+  // Columnas de la tabla referenciada → para buscar por CUALQUIERA (no solo name).
+  let refCols = [];
+  try { const ts = await introspectCached(name, motor, cwd); const t = ts.find(x => x.name === refTable); if (t) refCols = t.columns; } catch { refCols = []; }
+  const isText = (c) => /char|text|uuid|enum|string|varchar/.test(c.dataType);
+  const textCols = refCols.filter(isText).map(c => c.name);
+  const pkCols = refCols.filter(c => c.isPk).map(c => c.name);
+  // Columnas de preview para la etiqueta legible (PK primero, luego texto, luego lo que haya).
+  const preview = [];
+  for (const c of pkCols) if (!preview.includes(c)) preview.push(c);
+  for (const c of textCols) { if (preview.length >= 3) break; if (c !== refColumn && !preview.includes(c)) preview.push(c); }
+  if (preview.length < 2) for (const c of refCols) { if (preview.length >= 2) break; if (!preview.includes(c.name)) preview.push(c.name); }
+  const selCols = [...new Set([refColumn, ...preview])];
+
+  const applyValue = (q) => q.where(refColumn, '=', maybeNum(value));
+  const applySearch = (q) => q.whereGroup((g) => {
+    let first = true;
+    const add = (col, op, val) => { if (first) { g.where(col, op, val); first = false; } else g.orWhere(col, op, val); };
+    const s = String(search);
+    for (const col of textCols) add(col, 'LIKE', `%${s}%`);            // texto → LIKE
+    if (/^-?\d+$/.test(s)) for (const col of [refColumn, ...pkCols]) add(col, '=', parseInt(s, 10)); // numérico → PK exacta (evita LIKE sobre int en Postgres)
+    if (first) add(refColumn, '=', maybeNum(s));                        // último recurso: match exacto
+  });
+
+  const fetch = async (apply, useSel) => {
+    try { let q = db.table(refTable); if (apply) q = apply(q); if (useSel) q = q.select(selCols); return (await q.limit(Number(limit)).get()) || []; }
+    catch { try { let q = db.table(refTable); if (apply) q = apply(q); return (await q.limit(Number(limit)).get()) || []; } catch { return []; } }
   };
-  let rows = [];
-  try { rows = await build(db.table(refTable)).select(cols).limit(Number(limit)).get(); }
-  catch {
-    try { rows = await build(db.table(refTable)).limit(Number(limit)).get(); }
-    catch { rows = []; }
-  }
-  return (rows || []).map(r => ({ value: r[refColumn], label: labelColumn ? r[labelColumn] : r[refColumn] }));
+
+  let rows;
+  if (value !== undefined && value !== null && value !== '') rows = await fetch(applyValue, true);
+  else if (search) rows = await fetch(applySearch, true);
+  else rows = await fetch(null, true);
+
+  return rows.map(r => {
+    const parts = preview.map(c => r[c]).filter(v => v != null && v !== '').map(String);
+    return { value: r[refColumn], label: parts.length ? parts.join(' · ') : String(r[refColumn]), row: r };
+  });
 }
 
-module.exports = { getDb, raw, introspect, listRows, insertRow, updateRow, deleteRow, fkOptions };
+/** Fila COMPLETA de una referencia FK (para ver su JSON como en Prisma Studio). */
+async function refRow(name, refTable, refColumn, value) {
+  const db = getDb(name);
+  try { return await db.table(refTable).where(refColumn, '=', maybeNum(value)).first(); }
+  catch (e) { return { error: String(e.message) }; }
+}
+
+module.exports = { getDb, raw, introspect, introspectCached, listRows, insertRow, updateRow, deleteRow, fkOptions, refRow };

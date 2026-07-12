@@ -96,8 +96,13 @@ table.grid tbody tr:hover td { background: var(--panel); }
 table.grid td.sel, table.grid th.sel { position: sticky; left: 0; z-index: 1; background: var(--bg-2); width: 42px; text-align: center; }
 table.grid tbody tr:hover td.sel { background: var(--panel); }
 .cell-null { color: var(--muted-2); font-style: italic; }
-.cell-fk { color: var(--cyan); }
 .cell-bool { color: var(--amber); }
+.cell-json { color: var(--muted); font-family: ui-monospace, monospace; }
+.fk-chip { display: inline-flex; align-items: center; gap: 7px; padding: 2px 9px; border-radius: 20px; border: 1px solid color-mix(in srgb, var(--cyan) 35%, var(--border-2)); background: color-mix(in srgb, var(--cyan) 10%, transparent); color: var(--cyan); font-family: ui-monospace, monospace; font-weight: 700; }
+.fk-chip:hover { background: color-mix(in srgb, var(--cyan) 20%, transparent); border-color: var(--cyan); }
+.fk-chip .fk-id { color: var(--muted); font-weight: 500; font-size: 11px; }
+.json-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 10px; color: var(--muted); }
+pre.json { margin: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 14px; overflow: auto; max-height: 60vh; color: #cfe3ee; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; }
 .pk-badge, .fk-badge { font-size: 9px; padding: 1px 5px; border-radius: 20px; border: 1px solid var(--border-2); color: var(--muted); }
 .pk-badge { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, var(--border-2)); }
 .fk-badge { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 40%, var(--border-2)); }
