@@ -5,6 +5,7 @@ const path = require('path');
 const net = require('net');
 const url = require('url');
 const data = require('./data');
+const schema = require('./schema');
 const { loadDatabases } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -92,10 +93,35 @@ async function handleApi(req, res, parts, query, cwd, databases) {
     if (sub === 'triggers') return ok(res, await triggers(name, typeOf(databases, name)));
     if (sub === 'migrations') return ok(res, migrations(cwd));
     if (sub === 'schema') {
-      const tables = await data.introspect(name, typeOf(databases, name), cwd);
-      const edges = [];
-      for (const t of tables) for (const [col, fk] of Object.entries(t.fks || {})) edges.push({ from: t.name, fromColumn: col, to: fk.table, toColumn: fk.column });
-      return ok(res, { tables, edges });
+      // Visualizer: GET /api/db/:name/schema
+      if (!table && req.method === 'GET') {
+        const tables = await data.introspect(name, typeOf(databases, name), cwd);
+        const edges = [];
+        for (const t of tables) for (const [col, fk] of Object.entries(t.fks || {})) edges.push({ from: t.name, fromColumn: col, to: fk.table, toColumn: fk.column });
+        return ok(res, { tables, edges });
+      }
+      // Crear tabla: POST /api/db/:name/schema/table  { meta, columns }
+      if (table === 'table' && !subsub && req.method === 'POST') {
+        const b = await readBody(req);
+        return ok(res, await schema.createTable(cwd, name, b.meta || {}, b.columns || []));
+      }
+      // Eliminar tabla: DELETE /api/db/:name/schema/table/:table
+      if (table === 'table' && subsub && req.method === 'DELETE') {
+        return ok(res, await schema.dropTable(cwd, name, subsub, typeOf(databases, name)));
+      }
+      // Aplicar alter: POST /api/db/:name/schema/alter  { table, directives, label }
+      if (table === 'alter' && req.method === 'POST') {
+        const b = await readBody(req);
+        return ok(res, await schema.applyAlter(cwd, name, b.table, b.directives || [], b.label));
+      }
+      // Vista previa (sin aplicar): POST /api/db/:name/schema/preview
+      if (table === 'preview' && req.method === 'POST') {
+        const b = await readBody(req);
+        const content = b.kind === 'table'
+          ? schema.genTableCube(name, (b.meta || {}).name, (b.meta || {}).description, b.columns || [])
+          : schema.genAlterCube(name, b.table, b.directives || []);
+        return ok(res, { content });
+      }
     }
     if (sub === 'raw' && req.method === 'POST') {
       const body = await readBody(req);

@@ -115,7 +115,7 @@ function renderApp() {
         ${navItem('migrations', '⇄', 'Migrations')}
       </div>
       ${state.section === 'tables' ? `
-        <div class="tables-head"><span>Tables</span><span>${state.tables.length}</span></div>
+        <div class="tables-head"><span>Tables · ${state.tables.length}</span><button class="mini-btn" id="newTableBtn" title="New table">＋</button></div>
         <div class="tables-search"><input id="tableSearch" placeholder="Search tables…" value="${esc(state.tableFilter)}" /></div>
         <div class="table-list" id="tableList">${renderTableList()}</div>` : ''}
     </div>
@@ -124,6 +124,7 @@ function renderApp() {
   $('#dbPicker').addEventListener('change', (e) => selectDb(e.target.value));
   app.querySelectorAll('[data-nav]').forEach(n => n.addEventListener('click', () => { state.section = n.dataset.nav; renderApp(); renderMain(); if (state.section === 'tables' && state.table) selectTable(state.table); }));
   const ts = $('#tableSearch'); if (ts) ts.addEventListener('input', (e) => { state.tableFilter = e.target.value; $('#tableList').innerHTML = renderTableList(); bindTableList(); });
+  const nt = $('#newTableBtn'); if (nt) nt.addEventListener('click', openNewTableModal);
   bindTableList();
   renderMain();
 }
@@ -154,7 +155,7 @@ function renderMain() {
         <div class="tab ${state.tab === 'definition' ? 'active' : ''}" data-tab="definition">Definition</div>
       </div>
       <div class="spacer"></div>
-      ${state.tab === 'data' ? `<button class="btn ghost sm" id="refreshBtn">↻ Refresh</button><button class="btn primary sm" id="insertBtn">+ Insert row</button>` : ''}
+      ${state.tab === 'data' ? `<button class="btn ghost sm" id="refreshBtn">↻ Refresh</button><button class="btn primary sm" id="insertBtn">+ Insert row</button>` : `<button class="btn danger sm" id="dropTableBtn">Drop table</button><button class="btn primary sm" id="addColBtn">+ Add column</button>`}
     </div>
     <div class="content" id="view"></div>
     ${state.tab === 'data' ? renderPager() : ''}`;
@@ -165,6 +166,8 @@ function renderMain() {
     bindPager();
     renderDataView();
   } else {
+    const ac = $('#addColBtn'); if (ac) ac.onclick = () => openColumnModal('add', null);
+    const dt = $('#dropTableBtn'); if (dt) dt.onclick = () => dropTableCmd();
     renderDefinition($('#view'));
   }
 }
@@ -255,7 +258,7 @@ function bindPager() {
 function renderDefinition(view) {
   const d = state.def;
   if (!d) { view.innerHTML = `<div class="center"><div class="spinner"></div></div>`; return; }
-  const rows = d.columns.map(c => {
+  const rows = d.columns.map((c, i) => {
     const fk = d.fks && d.fks[c.name];
     return `<tr>
       <td><b>${esc(c.name)}</b></td>
@@ -263,12 +266,15 @@ function renderDefinition(view) {
       <td>${c.isPk ? '<span class="chip pk">PRIMARY</span> ' : ''}${c.autoinc ? '<span class="chip">auto</span> ' : ''}${fk ? `<span class="chip fk">FK → ${esc(fk.table)}.${esc(fk.column)}</span>` : ''}</td>
       <td>${c.nullable ? '<span class="chip null">nullable</span>' : '<span class="chip">NOT NULL</span>'}</td>
       <td>${c.defaultValue != null ? `<span class="hint">${esc(c.defaultValue)}</span>` : '<span class="chip null">—</span>'}</td>
+      <td class="def-actions"><button class="icon-btn" data-editcol="${i}" title="Edit column">✎</button><button class="icon-btn" data-dropcol="${i}" title="Drop column">🗑</button></td>
     </tr>`;
   }).join('');
   view.innerHTML = `<div class="pad">
     <div style="margin-bottom:14px;color:var(--muted)">Primary key: ${d.pk && d.pk.length ? d.pk.map(p => `<span class="chip pk">${esc(p)}</span>`).join(' ') : '<span class="chip null">none</span>'}</div>
-    <table class="def-table"><thead><tr><th>Column</th><th>Type</th><th>Constraints</th><th>Nullable</th><th>Default</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="def-table"><thead><tr><th>Column</th><th>Type</th><th>Constraints</th><th>Nullable</th><th>Default</th><th></th></tr></thead><tbody>${rows}</tbody></table>
   </div>`;
+  view.querySelectorAll('[data-editcol]').forEach(b => b.onclick = () => openColumnModal('edit', d.columns[+b.dataset.editcol]));
+  view.querySelectorAll('[data-dropcol]').forEach(b => b.onclick = () => dropColumnCmd(d.columns[+b.dataset.dropcol]));
 }
 
 // ── modal insertar/editar ────────────────────────────────────────────────────
@@ -566,6 +572,141 @@ async function renderMigrations(main) {
       <div class="card-list">${pending.length ? pending.map(f => `<div class="card"><h4>◷ ${esc(f)}</h4><div class="meta"><span>run: <code>npx dbcube run table:alter</code></span></div></div>`).join('') : '<div style="color:var(--muted-2)">Nothing pending — up to date. ✓</div>'}</div>
     </div>`;
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// ══════════════════════ EDITOR DE ESQUEMA ══════════════════════
+const CUBE_TYPES = ['int', 'bigint', 'varchar', 'text', 'boolean', 'decimal', 'float', 'double', 'date', 'datetime', 'timestamp', 'enum', 'json', 'uuid'];
+const needsLen = (t) => /^(varchar|decimal)$/.test(t);
+
+function colFormRow(c = {}) {
+  return `<div class="col-row">
+    <input class="cr-name" placeholder="column" value="${esc(c.name || '')}" autocomplete="off" />
+    <select class="cr-type">${CUBE_TYPES.map(t => `<option ${t === (c.type || 'varchar') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <input class="cr-len" placeholder="len" value="${esc(c.length || '')}" />
+    <label title="primary key"><input type="checkbox" class="cr-pk" ${c.primary ? 'checked' : ''}/>PK</label>
+    <label title="autoincrement"><input type="checkbox" class="cr-ai" ${c.autoincrement ? 'checked' : ''}/>AI</label>
+    <label title="not null"><input type="checkbox" class="cr-nn" ${c.notnull ? 'checked' : ''}/>NN</label>
+    <label title="unique"><input type="checkbox" class="cr-uq" ${c.unique ? 'checked' : ''}/>UQ</label>
+    <input class="cr-def" placeholder="default" value="${esc(c.defaultValue || '')}" />
+    <input class="cr-fkt" placeholder="fk→table" value="${esc(c.fkt || '')}" />
+    <button class="icon-btn cr-del" title="remove">✕</button>
+  </div>`;
+}
+function collectCols(container) {
+  return [...container.querySelectorAll('.col-row')].map(r => {
+    const g = (s) => r.querySelector(s);
+    const type = g('.cr-type').value;
+    const options = [];
+    if (g('.cr-pk').checked) options.push('primary');
+    if (g('.cr-ai').checked) options.push('autoincrement');
+    if (g('.cr-nn').checked) options.push('not null');
+    if (g('.cr-uq').checked) options.push('unique');
+    const c = { name: g('.cr-name').value.trim(), type, options };
+    const len = g('.cr-len').value.trim(); if (len && needsLen(type)) c.length = len;
+    const def = g('.cr-def').value.trim(); if (def) c.defaultValue = def;
+    const fkt = g('.cr-fkt').value.trim(); if (fkt) c.foreign = { table: fkt, column: 'id' };
+    return c;
+  }).filter(c => c.name);
+}
+
+function schemaShell(title, bodyHtml, saveLabel, wide) {
+  const modal = document.createElement('div'); modal.className = 'overlay';
+  modal.innerHTML = `<div class="modal${wide ? ' wide' : ''}">
+    <header><h3>${title}</h3><button class="icon-btn" data-x>✕</button></header>
+    <div class="body">${bodyHtml}</div>
+    <footer><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-save>${esc(saveLabel)}</button></footer>
+  </div>`;
+  $('#modal-root').appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelector('[data-x]').onclick = close;
+  modal.querySelector('[data-cancel]').onclick = close;
+  modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
+  document.addEventListener('keydown', function onEsc(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc); } });
+  return { modal, close };
+}
+
+function openNewTableModal() {
+  const body = `
+    <div class="field"><div class="field-head"><span class="field-name">Table name</span></div><input id="ntName" class="ctl" placeholder="products" autocomplete="off" /></div>
+    <div class="cols-head"><span>COLUMNS</span><button class="btn ghost sm" id="addColRow">+ column</button></div>
+    <div id="colRows">${colFormRow({ name: 'id', type: 'int', primary: true, autoincrement: true })}${colFormRow({ type: 'varchar' })}</div>`;
+  const { modal, close } = schemaShell(`New table · ${esc(state.db)}`, body, 'Create table', true);
+  modal.querySelector('#addColRow').onclick = () => modal.querySelector('#colRows').insertAdjacentHTML('beforeend', colFormRow({ type: 'varchar' }));
+  modal.querySelector('#colRows').addEventListener('click', (e) => { const d = e.target.closest('.cr-del'); if (d) d.closest('.col-row').remove(); });
+  modal.querySelector('[data-save]').onclick = async () => {
+    const name = modal.querySelector('#ntName').value.trim();
+    if (!/^[A-Za-z_]\w*$/.test(name)) return toast('Invalid table name', '', 'err');
+    const columns = collectCols(modal.querySelector('#colRows'));
+    if (!columns.length) return toast('Add at least one column', '', 'err');
+    try {
+      const res = await api.post(`/api/db/${enc(state.db)}/schema/table`, { meta: { name }, columns });
+      toast('Table created', res.file || name, 'ok'); close();
+      state.defCache = {}; state.section = 'tables'; state.table = name; await loadTables();
+    } catch (e) { toast('Create failed', e.message, 'err'); }
+  };
+}
+
+function openColumnModal(mode, col) {
+  const o = col || {};
+  const curType = o.dataType || 'varchar';
+  const body = `
+    <div class="field"><div class="field-head"><span class="field-name">Name</span></div><input id="cName" class="ctl" value="${esc(o.name || '')}" autocomplete="off" /></div>
+    <div class="field"><div class="field-head"><span class="field-name">Type</span></div><select id="cType" class="ctl">${CUBE_TYPES.map(t => `<option ${t === curType ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><div class="field-head"><span class="field-name">Length</span><span class="field-type">varchar/decimal</span></div><input id="cLen" class="ctl" value="${esc(o.length || '')}" placeholder="255" /></div>
+    <div class="field"><div class="field-head"><span class="field-name">Default</span></div><input id="cDef" class="ctl" value="${esc(o.defaultValue == null ? '' : o.defaultValue)}" autocomplete="off" /></div>
+    <div class="field"><div class="field-head"><span class="field-name">Options</span></div>
+      <div class="opt-row"><label class="opt"><input type="checkbox" id="oNN" ${o.nullable === false ? 'checked' : ''}/> not null</label>
+      <label class="opt"><input type="checkbox" id="oUQ"/> unique</label></div></div>`;
+  const { modal, close } = schemaShell(`${mode === 'add' ? 'Add column' : 'Edit column'} · ${esc(state.table)}`, body, mode === 'add' ? 'Add column' : 'Apply changes');
+  modal.querySelector('[data-save]').onclick = async () => {
+    const name = modal.querySelector('#cName').value.trim();
+    const type = modal.querySelector('#cType').value;
+    const len = modal.querySelector('#cLen').value.trim();
+    const def = modal.querySelector('#cDef').value.trim();
+    const nn = modal.querySelector('#oNN').checked, uq = modal.querySelector('#oUQ').checked;
+    if (!/^[A-Za-z_]\w*$/.test(name)) return toast('Invalid column name', '', 'err');
+
+    const directives = [];
+    if (mode === 'add') {
+      const options = nn ? ['not null'] : ['null'];
+      if (uq) options.push('unique');
+      const c = { name, type, options };
+      if (len && needsLen(type)) c.length = len;
+      if (def) c.defaultValue = def;
+      directives.push({ kind: 'addColumn', columns: [c] });
+    } else {
+      if (type !== o.dataType) directives.push({ kind: 'changeType', column: o.name, last: o.dataType, new: type });
+      if (needsLen(type) && len !== (o.length || '')) directives.push({ kind: 'changeLength', column: o.name, last: o.length || '', new: len });
+      if (def !== (o.defaultValue == null ? '' : String(o.defaultValue))) directives.push({ kind: 'changeDefault', column: o.name, last: o.defaultValue == null ? '' : String(o.defaultValue), new: def });
+      const add = [], remove = [];
+      if (nn && o.nullable !== false) add.push('not null');
+      if (!nn && o.nullable === false) remove.push('not null');
+      if (uq) add.push('unique');
+      if (add.length || remove.length) directives.push({ kind: 'changeOptions', column: o.name, add, remove });
+      if (name !== o.name) directives.push({ kind: 'renameColumn', last: o.name, new: name });
+    }
+    if (!directives.length) { close(); return toast('No changes', '', 'ok'); }
+    try {
+      const res = await api.post(`/api/db/${enc(state.db)}/schema/alter`, { table: state.table, directives, label: `${mode}-${name}` });
+      toast('Schema updated', res.file || '', 'ok'); close();
+      state.defCache = {}; await selectTable(state.table);
+    } catch (e) { toast('Alter failed', e.message, 'err'); }
+  };
+}
+
+async function dropColumnCmd(col) {
+  if (!confirm(`Drop column "${col.name}"? Its data is permanently lost.`)) return;
+  try {
+    await api.post(`/api/db/${enc(state.db)}/schema/alter`, { table: state.table, directives: [{ kind: 'deleteColumn', column: col.name }], label: `drop-${col.name}` });
+    toast('Column dropped', col.name, 'ok'); state.defCache = {}; await selectTable(state.table);
+  } catch (e) { toast('Drop failed', e.message, 'err'); }
+}
+async function dropTableCmd() {
+  if (!confirm(`Drop table "${state.table}"? This deletes the table AND all its data.`)) return;
+  try {
+    await api.del(`/api/db/${enc(state.db)}/schema/table/${enc(state.table)}`);
+    toast('Table dropped', state.table, 'ok'); state.table = null; state.defCache = {}; await loadTables();
+  } catch (e) { toast('Drop table failed', e.message, 'err'); }
 }
 
 const LOGO = `<svg class="logo" viewBox="0 0 100 100"><path d="M50 12 L84 32 L84 68 L50 88 L16 68 L16 32 Z" fill="none" stroke="#21CAE4" stroke-width="5"/><path d="M50 40 L66 50 L66 66 L50 76 L34 66 L34 50 Z" fill="#21CAE4"/></svg>`;
