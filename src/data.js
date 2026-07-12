@@ -216,13 +216,33 @@ async function deleteRow(name, table, pk) {
   return q.delete();
 }
 
-/** Opciones para un select de llave foránea: filas de la tabla referenciada. */
-async function fkOptions(name, refTable, refColumn, labelColumn) {
+const maybeNum = (v) => (typeof v === 'string' && /^-?\d+$/.test(v) ? parseInt(v, 10) : v);
+
+/**
+ * Opciones de una llave foránea con BÚSQUEDA en servidor (no trae toda la tabla,
+ * así funciona con 35k+ registros):
+ *  - value → resuelve una fila exacta (para mostrar la etiqueta del valor actual).
+ *  - search → filtra por la columna de etiqueta con LIKE.
+ *  - sin nada → primeras `limit` filas.
+ */
+async function fkOptions(name, refTable, refColumn, labelColumn, opts = {}) {
   const db = getDb(name);
+  const { search, value, limit = 25 } = opts;
   const cols = labelColumn && labelColumn !== refColumn ? [refColumn, labelColumn] : [refColumn];
+  const build = (base) => {
+    if (value !== undefined && value !== null && value !== '') return base.where(refColumn, '=', maybeNum(value));
+    if (search) {
+      const lc = labelColumn && labelColumn !== refColumn ? labelColumn : refColumn;
+      return base.where(lc, 'LIKE', `%${search}%`);
+    }
+    return base;
+  };
   let rows = [];
-  try { rows = await db.table(refTable).select(cols).limit(500).get(); }
-  catch { rows = await db.table(refTable).limit(500).get(); }
+  try { rows = await build(db.table(refTable)).select(cols).limit(Number(limit)).get(); }
+  catch {
+    try { rows = await build(db.table(refTable)).limit(Number(limit)).get(); }
+    catch { rows = []; }
+  }
   return (rows || []).map(r => ({ value: r[refColumn], label: labelColumn ? r[labelColumn] : r[refColumn] }));
 }
 

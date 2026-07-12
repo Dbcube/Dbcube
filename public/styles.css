@@ -140,6 +140,9 @@ tr:hover .row-actions { opacity: 1; }
 .node .row .kf { color: var(--cyan); }
 .node .row .name { color: var(--text); }
 .node .row .t { margin-left: auto; color: var(--muted-2); font-family: ui-monospace, monospace; font-size: 11px; }
+.node .row .dg { color: var(--muted-2); font-size: 8px; }
+.node .row.is-fk { background: color-mix(in srgb, var(--cyan) 9%, transparent); }
+.node .row.is-pk .name { color: var(--amber); font-weight: 600; }
 svg.edges { position: absolute; inset: 0; pointer-events: none; width: 4000px; height: 3000px; overflow: visible; }
 svg.edges path.edge { stroke: var(--cyan); stroke-width: 1.6; fill: none; stroke-dasharray: 6 5; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--cyan) 45%, transparent)); animation: marching 0.7s linear infinite; }
 svg.edges circle { fill: var(--cyan); }
@@ -166,6 +169,15 @@ svg.edges circle { fill: var(--cyan); }
 .field.is-null .ctl { opacity: .35; pointer-events: none; }
 .field.is-null .field-name { opacity: .55; }
 .field.is-null .null-toggle { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 40%, var(--border-2)); }
+
+/* Autocomplete de FK */
+.ac { position: relative; }
+.ac .ac-search { width: 100%; }
+.ac-menu { display: none; position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 20; max-height: 240px; overflow-y: auto; background: var(--panel-2); border: 1px solid var(--border-2); border-radius: 9px; box-shadow: 0 14px 34px rgba(0,0,0,.55); }
+.ac-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; cursor: pointer; }
+.ac-item:hover, .ac-item.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ac-item .ac-id { color: var(--muted-2); font-family: ui-monospace, monospace; font-size: 11px; }
+.ac-empty { padding: 11px 12px; color: var(--muted-2); }
 
 /* Toast */
 #toast-root { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 100; }

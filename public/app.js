@@ -249,14 +249,21 @@ function renderDefinition(view) {
 async function openRowModal(mode, row) {
   const d = state.def;
   const editable = d.columns.filter(c => !(mode === 'insert' && c.autoinc));
-  // pre-cargar opciones de FK
-  const fkOpts = {};
+  // Metadatos de cada FK + etiqueta del valor actual (resolución puntual, sin
+  // traer toda la tabla referenciada — puede tener decenas de miles de filas).
+  const fkMeta = {};
   await Promise.all(editable.filter(c => isFk(c.name)).map(async c => {
     const fk = d.fks[c.name];
     const refDef = state.defCache[fk.table] || await api.get(`/api/db/${enc(state.db)}/tables/${enc(fk.table)}`).catch(() => null);
     if (refDef) state.defCache[fk.table] = refDef;
-    const label = pickLabelColumn(refDef, fk.column);
-    fkOpts[c.name] = await api.get(`/api/db/${enc(state.db)}/fk-options?table=${enc(fk.table)}&column=${enc(fk.column)}&label=${enc(label)}`).catch(() => []);
+    const labelCol = pickLabelColumn(refDef, fk.column);
+    let curValue = row && row[c.name] != null ? row[c.name] : '';
+    let curLabel = curValue;
+    if (curValue !== '') {
+      const res = await api.get(`/api/db/${enc(state.db)}/fk-options?table=${enc(fk.table)}&column=${enc(fk.column)}&label=${enc(labelCol)}&value=${enc(curValue)}`).catch(() => []);
+      if (res && res[0]) curLabel = res[0].label;
+    }
+    fkMeta[c.name] = { table: fk.table, column: fk.column, labelCol, curValue, curLabel };
   }));
 
   const fields = editable.map(c => {
@@ -267,9 +274,12 @@ async function openRowModal(mode, row) {
     const numeric = /int|serial|decimal|float|double|numeric/.test(c.dataType);
     let input;
     if (fk) {
-      let opts = fkOpts[c.name] || [];
-      if (val != null && val !== '' && !opts.some(o => String(o.value) === String(val))) opts = [{ value: val, label: '(current)' }, ...opts];
-      input = `<select id="${id}" data-col="${esc(c.name)}" class="ctl">${c.nullable ? '<option value="">— none —</option>' : ''}${opts.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(val) ? 'selected' : ''}>${esc(o.label)} · ${esc(o.value)}</option>`).join('')}</select>`;
+      const meta = fkMeta[c.name] || {};
+      input = `<div class="ac ctl" data-fk-table="${esc(meta.table)}" data-fk-column="${esc(meta.column)}" data-fk-label="${esc(meta.labelCol)}">
+        <input type="hidden" class="ac-value" data-col="${esc(c.name)}" value="${esc(meta.curValue == null ? '' : meta.curValue)}" />
+        <input class="ac-search" placeholder="Search ${esc(meta.table)}…" value="${esc(meta.curLabel == null ? '' : meta.curLabel)}" autocomplete="off" />
+        <div class="ac-menu"></div>
+      </div>`;
     } else if (c.enumValues && c.enumValues.length) {
       input = `<select id="${id}" data-col="${esc(c.name)}" class="ctl">${c.enumValues.map(v => `<option ${v === val ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
     } else if (/bool/.test(c.dataType)) {
@@ -311,7 +321,43 @@ async function openRowModal(mode, row) {
     };
     cb.addEventListener('change', apply); apply();
   });
+  modal.querySelectorAll('.ac').forEach(ac => mountAutocomplete(ac, state.db));
   document.addEventListener('keydown', function onEsc(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc); } });
+}
+
+// Autocomplete de FK: busca en el servidor (limit 25) mientras escribes; guarda
+// el valor real (id) en un input oculto y muestra la etiqueta legible.
+function mountAutocomplete(root, db) {
+  const table = root.dataset.fkTable, column = root.dataset.fkColumn, label = root.dataset.fkLabel;
+  const search = root.querySelector('.ac-search');
+  const hidden = root.querySelector('.ac-value');
+  const menu = root.querySelector('.ac-menu');
+  let timer, items = [], active = -1;
+
+  const close = () => { menu.style.display = 'none'; menu.innerHTML = ''; active = -1; };
+  const render = () => {
+    menu.innerHTML = items.length
+      ? items.map((o, i) => `<div class="ac-item ${i === active ? 'active' : ''}" data-i="${i}"><span>${esc(o.label)}</span><span class="ac-id">${esc(o.value)}</span></div>`).join('')
+      : `<div class="ac-empty">No matches</div>`;
+    menu.style.display = 'block';
+  };
+  const query = async (q) => {
+    try { items = await api.get(`/api/db/${enc(db)}/fk-options?table=${enc(table)}&column=${enc(column)}&label=${enc(label)}&search=${enc(q)}&limit=25`); }
+    catch { items = []; }
+    active = items.length ? 0 : -1; render();
+  };
+  const pick = (o) => { if (!o) return; hidden.value = o.value; search.value = o.label == null ? String(o.value) : String(o.label); close(); };
+
+  search.addEventListener('input', () => { hidden.value = ''; clearTimeout(timer); const q = search.value.trim(); timer = setTimeout(() => query(q), 220); });
+  search.addEventListener('focus', () => { clearTimeout(timer); timer = setTimeout(() => query(search.value.trim()), 120); });
+  search.addEventListener('blur', () => setTimeout(close, 160));
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { active = Math.min(items.length - 1, active + 1); render(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { active = Math.max(0, active - 1); render(); e.preventDefault(); }
+    else if (e.key === 'Enter') { if (active >= 0) { pick(items[active]); e.preventDefault(); } }
+    else if (e.key === 'Escape') { close(); }
+  });
+  menu.addEventListener('mousedown', (e) => { const it = e.target.closest('.ac-item'); if (it) { e.preventDefault(); pick(items[+it.dataset.i]); } });
 }
 
 function pickLabelColumn(def, fallback) {
@@ -330,7 +376,7 @@ function collectValues(editable) {
     const inp = document.querySelector(`[data-col="${cssEsc(c.name)}"]`);
     if (!inp) continue;
     let v = inp.value;
-    if (v === '' && isFk(c.name)) { values[c.name] = null; continue; }
+    if (v === '' && isFk(c.name)) { if (c.nullable) values[c.name] = null; continue; }
     if (v === '' && c.nullable) continue; // deja el default
     if (/bool/.test(c.dataType)) v = v === '' ? null : v === 'true';
     else if (/int|serial/.test(c.dataType) && v !== '') v = parseInt(v, 10);
@@ -375,62 +421,87 @@ async function deleteRow(row) {
 
 // ── schema visualizer ────────────────────────────────────────────────────────
 async function renderSchema(main) {
-  main.innerHTML = `<div class="toolbar"><div class="title">Schema Visualizer</div><div class="sub">drag tables to rearrange</div></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
+  main.innerHTML = `<div class="toolbar"><div class="title">Schema Visualizer</div><div class="sub">drag tables to rearrange · layout is saved</div><div class="spacer"></div><button class="btn ghost sm" id="resetLayout">Reset layout</button></div><div class="content" id="view"><div class="center"><div class="spinner"></div></div></div>`;
   let data;
   try { data = await api.get(`/api/db/${enc(state.db)}/schema`); } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const view = $('#view');
+  const layoutKey = `dbcube-studio:layout:${state.db}`;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(layoutKey) || '{}'); } catch { saved = {}; }
+
   const wrap = document.createElement('div'); wrap.className = 'schema-wrap';
   wrap.innerHTML = `<svg class="edges" id="edges"></svg>`;
   const perRow = Math.max(1, Math.floor(Math.sqrt(data.tables.length)) + 1);
-  const pos = {};
   data.tables.forEach((t, i) => {
-    const x = 40 + (i % perRow) * 280, y = 40 + Math.floor(i / perRow) * 300;
-    pos[t.name] = { x, y };
+    const s = saved[t.name];
+    const x = s ? s.x : 40 + (i % perRow) * 290;
+    const y = s ? s.y : 40 + Math.floor(i / perRow) * 340;
     const node = document.createElement('div');
     node.className = 'node'; node.style.left = x + 'px'; node.style.top = y + 'px'; node.dataset.name = t.name;
-    node.innerHTML = `<div class="head">${esc(t.name)}</div>` + t.columns.slice(0, 12).map(c => {
+    node.innerHTML = `<div class="head">${esc(t.name)}</div>` + t.columns.map(c => {
       const fk = t.fks && t.fks[c.name];
-      return `<div class="row"><span class="k">${c.isPk ? '🔑' : fk ? '<span class="kf">↗</span>' : ''}</span><span class="name">${esc(c.name)}</span><span class="t">${esc(c.dataType)}</span></div>`;
+      const key = c.isPk ? '🔑' : (fk ? '<span class="kf">↗</span>' : '<span class="dg">◆</span>');
+      return `<div class="row ${c.isPk ? 'is-pk' : ''} ${fk ? 'is-fk' : ''}" data-col="${esc(c.name)}"><span class="k">${key}</span><span class="name">${esc(c.name)}</span><span class="t">${esc(c.dataType)}</span></div>`;
     }).join('');
     wrap.appendChild(node);
   });
   view.innerHTML = ''; view.appendChild(wrap);
-  makeDraggable(wrap, () => drawEdges(wrap, data.edges));
-  drawEdges(wrap, data.edges);
+
+  const saveLayout = () => {
+    const layout = {};
+    wrap.querySelectorAll('.node').forEach(n => { layout[n.dataset.name] = { x: n.offsetLeft, y: n.offsetTop }; });
+    try { localStorage.setItem(layoutKey, JSON.stringify(layout)); } catch { /* quota */ }
+  };
+  makeDraggable(wrap, () => drawEdges(wrap, data.edges), saveLayout);
+  requestAnimationFrame(() => drawEdges(wrap, data.edges));
+  const rl = $('#resetLayout'); if (rl) rl.addEventListener('click', () => { localStorage.removeItem(layoutKey); renderSchema(main); });
 }
 
 function drawEdges(wrap, edges) {
   const svg = wrap.querySelector('#edges');
-  const rectOf = (name) => { const n = wrap.querySelector(`.node[data-name="${cssEsc(name)}"]`); if (!n) return null; return { x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight }; };
+  const nodeOf = (name) => wrap.querySelector(`.node[data-name="${cssEsc(name)}"]`);
+  // y del centro de la fila de una columna concreta (para conectar FK ↔ PK exactas)
+  const rowY = (node, col) => {
+    const r = col && node.querySelector(`.row[data-col="${cssEsc(col)}"]`);
+    return node.offsetTop + (r ? r.offsetTop + r.offsetHeight / 2 : 16);
+  };
   svg.innerHTML = edges.map(e => {
-    const a = rectOf(e.from), b = rectOf(e.to); if (!a || !b) return '';
-    const ay = a.y + 30, by = b.y + 30;
-    // Sale por el lado del nodo más cercano al destino y entra por el opuesto.
-    const rightToLeft = (b.x) >= (a.x + a.w / 2);
-    const x1 = rightToLeft ? a.x + a.w : a.x;
-    const x2 = rightToLeft ? b.x : b.x + b.w;
-    const dx = Math.max(40, Math.abs(x2 - x1) / 2);
-    const c1 = rightToLeft ? x1 + dx : x1 - dx;
-    const c2 = rightToLeft ? x2 - dx : x2 + dx;
-    return `<path class="edge" d="M ${x1} ${ay} C ${c1} ${ay}, ${c2} ${by}, ${x2} ${by}" />
-      <circle cx="${x1}" cy="${ay}" r="3" /><circle cx="${x2}" cy="${by}" r="3" />`;
+    const a = nodeOf(e.from), b = nodeOf(e.to); if (!a || !b) return '';
+    const ay = rowY(a, e.fromColumn), by = rowY(b, e.toColumn);
+    const aL = a.offsetLeft, aR = a.offsetLeft + a.offsetWidth;
+    const bL = b.offsetLeft, bR = b.offsetLeft + b.offsetWidth;
+    let x1, x2;
+    if (bL >= aR - 20) { x1 = aR; x2 = bL; }        // destino a la derecha
+    else if (bR <= aL + 20) { x1 = aL; x2 = bR; }   // destino a la izquierda
+    else { x1 = aR; x2 = bR; }                        // solapados: por la derecha
+    const dx = Math.max(36, Math.abs(x2 - x1) / 2);
+    const c1 = x1 + (x1 <= x2 ? dx : -dx);
+    const c2 = x2 + (x2 <= x1 ? dx : -dx);
+    return `<path class="edge" d="M ${x1} ${ay} C ${c1} ${ay}, ${c2} ${by}, ${x2} ${by}" /><circle cx="${x1}" cy="${ay}" r="3" /><circle cx="${x2}" cy="${by}" r="3" />`;
   }).join('');
 }
 
-function makeDraggable(wrap, onMove) {
-  let drag = null;
+// Arrastre de nodos; los listeners de move/up viven solo durante el drag (sin fugas).
+function makeDraggable(wrap, onMove, onEnd) {
   wrap.addEventListener('mousedown', (e) => {
     const node = e.target.closest('.node'); if (!node) return;
-    drag = { node, sx: e.clientX, sy: e.clientY, ox: node.offsetLeft, oy: node.offsetTop };
-    node.classList.add('dragging'); e.preventDefault();
+    e.preventDefault();
+    const start = { sx: e.clientX, sy: e.clientY, ox: node.offsetLeft, oy: node.offsetTop };
+    node.classList.add('dragging');
+    const move = (ev) => {
+      node.style.left = Math.max(0, start.ox + ev.clientX - start.sx) + 'px';
+      node.style.top = Math.max(0, start.oy + ev.clientY - start.sy) + 'px';
+      onMove && onMove();
+    };
+    const up = () => {
+      node.classList.remove('dragging');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      onEnd && onEnd();
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   });
-  window.addEventListener('mousemove', (e) => {
-    if (!drag) return;
-    drag.node.style.left = Math.max(0, drag.ox + e.clientX - drag.sx) + 'px';
-    drag.node.style.top = Math.max(0, drag.oy + e.clientY - drag.sy) + 'px';
-    onMove();
-  });
-  window.addEventListener('mouseup', () => { if (drag) { drag.node.classList.remove('dragging'); drag = null; } });
 }
 
 // ── triggers ─────────────────────────────────────────────────────────────────
