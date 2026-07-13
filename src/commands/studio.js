@@ -2,8 +2,8 @@ const path = require('path');
 const chalk = require('chalk');
 const { createRequire } = require('module');
 const { spawn } = require('child_process');
-const ConfigFileUtils = require('./../../utils/ConfigFileUtils');
-const ui = require('./../../utils/ui');
+const ConfigFileUtils = require('../utils/ConfigFileUtils');
+const ui = require('../utils/ui');
 
 /**
  * dbcube studio [--port 9944] [--host 127.0.0.1] [--no-open]

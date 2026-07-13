@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/cli",
-  "version": "5.2.13",
+  "version": "5.2.15",
   "main": "src/index.js",
   "scripts": {
     "dbcube": "node src/index.js"
@@ -34,7 +34,7 @@
     "chalk": "4.1.2",
     "dbcube": "^5.2.12",
     "dotenv": "^17.4.2",
-    "fs-extra": "^11.3.5",
+    "fs-extra": "^11.3.6",
     "glob": "^13.0.6",
     "ora": "5.4.1",
     "unzipper": "^0.12.5"
