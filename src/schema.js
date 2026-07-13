@@ -182,13 +182,26 @@ function parseSeeder(text) {
   const rows = dm ? [...dm[1].matchAll(/\(([^()]*)\)/g)].map((m) => splitCsv(m[1])) : [];
   return { db, table, fields, rows };
 }
+// Busca un archivo por nombre base en cualquier subcarpeta de dbcube/.
+function findFileUnder(cwd, basename) {
+  let found = null;
+  const walk = (d) => { if (found) return; let e; try { e = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const x of e) { if (found) break; const p = path.join(d, x.name); if (x.isDirectory()) { if (x.name !== 'node_modules') walk(p); } else if (x.name === basename) found = p; } };
+  walk(path.join(cwd, 'dbcube'));
+  return found;
+}
 function seederFilePath(cwd, table, file) {
-  if (file) { const p = path.join(cwd, 'dbcube', file); if (fs.existsSync(p)) return p; const c = path.join(cwd, 'dbcube', 'cubes', file); if (fs.existsSync(c)) return c; }
+  if (file) { const found = findFileUnder(cwd, file); if (found) return found; }
   return path.join(cwd, 'dbcube', 'cubes', `${table}.seeder.cube`);
 }
 function readSeeder(cwd, file) {
   const p = seederFilePath(cwd, null, file);
   return parseSeeder(fs.readFileSync(p, 'utf8'));
+}
+function deleteSeeder(cwd, file) {
+  const p = findFileUnder(cwd, file);
+  if (p) fs.unlinkSync(p);
+  clearCaches();
+  return { ok: true };
 }
 function saveSeeder(cwd, db, table, fields, rows, file) {
   if (!table || !fields || !fields.length) throw new Error('Seeder necesita tabla y campos');
@@ -259,9 +272,17 @@ async function applyTriggers(cwd, db) {
   const { Schema } = requireFromProject(cwd, '@dbcube/schema-builder');
   return new Schema(db).executeTriggers();
 }
+async function deleteTrigger(cwd, db, file) {
+  const p = findFileUnder(cwd, file);
+  if (p) fs.unlinkSync(p);
+  clearCaches();
+  // Re-registra los triggers restantes en el engine (des-registra el borrado).
+  try { const { Schema } = requireFromProject(cwd, '@dbcube/schema-builder'); await new Schema(db).executeTriggers(); } catch { /* best effort */ }
+  return { ok: true };
+}
 
 module.exports = {
   genTableCube, genAlterCube, buildDirective, createTable, applyAlter, dropTable,
-  genSeederCube, parseSeeder, readSeeder, saveSeeder, runSeeder,
-  genTriggerCube, TRIGGER_TYPES, listCubeTriggers, saveTrigger, applyTriggers,
+  genSeederCube, parseSeeder, readSeeder, saveSeeder, runSeeder, deleteSeeder,
+  genTriggerCube, TRIGGER_TYPES, listCubeTriggers, saveTrigger, applyTriggers, deleteTrigger,
 };

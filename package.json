@@ -1,13 +1,15 @@
 {
   "name": "@dbcube/studio",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Dbcube Studio — a local database GUI (browse, edit, visualize) for PostgreSQL, MySQL, SQLite and MongoDB. Launch with `npx dbcube studio`.",
   "main": "src/server.js",
   "bin": {
     "dbcube-studio": "bin/studio.js"
   },
   "scripts": {
-    "start": "node bin/studio.js"
+    "start": "node bin/studio.js",
+    "build": "node scripts/build.js",
+    "prepublishOnly": "node scripts/build.js"
   },
   "files": [
     "src/**/*",
@@ -22,6 +24,9 @@
   },
   "peerDependencies": {
     "dbcube": ">=5.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.23.0"
   },
   "engines": {
     "node": ">=18"

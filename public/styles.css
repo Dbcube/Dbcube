@@ -133,7 +133,7 @@ tr:hover .row-actions { opacity: 1; }
 .chip.fk { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 40%, var(--border-2)); }
 .chip.null { color: var(--muted-2); }
 .chip.type { color: var(--green); border-color: color-mix(in srgb, var(--green) 35%, var(--border-2)); font-family: ui-monospace, monospace; }
-.empty { display: grid; place-items: center; height: 100%; color: var(--muted-2); text-align: center; gap: 8px; padding: 40px; }
+.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--muted-2); text-align: center; gap: 10px; padding: 40px; }
 .empty .big { font-size: 40px; opacity: .6; }
 
 .card-list { display: grid; gap: 10px; }

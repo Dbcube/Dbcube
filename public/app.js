@@ -586,8 +586,10 @@ async function renderTriggers(main) {
     $('#view').innerHTML = `<div class="pad"><div class="card-list">${files.map((f, fi) => `
       <div class="card"><h4>${icon('zap')} ${esc(f.table)} <span class="chip">${esc(f.file)}</span></h4>
         ${f.triggers.map((t, ti) => `<div class="trg-line"><span class="chip type">${esc(t.type)}</span><span class="trg-nm"><b>${esc(t.name)}</b>${t.description ? ` · ${esc(t.description)}` : ''}</span><button class="btn ghost sm" data-editfn="${fi}:${ti}">${icon('pencil')} Function</button></div>`).join('')}
+        <div class="card-actions"><button class="btn danger sm" data-deltrg="${esc(f.file)}">${icon('trash')} Delete</button></div>
       </div>`).join('')}</div></div>`;
     $('#view').querySelectorAll('[data-editfn]').forEach((b) => b.onclick = () => { const [fi, ti] = b.dataset.editfn.split(':').map(Number); const f = files[fi]; openTriggerFnEditor(f.triggers[ti], f.triggers, f.file, f.table, ti); });
+    $('#view').querySelectorAll('[data-deltrg]').forEach((b) => b.onclick = async () => { if (!confirm(`Delete trigger file "${b.dataset.deltrg}"?`)) return; try { await api.del(`/api/db/${enc(state.db)}/cube-triggers?file=${enc(b.dataset.deltrg)}`); toast('Trigger deleted', '', 'ok'); await renderTriggers($('#main')); } catch (e) { toast('Delete failed', e.message, 'err'); } });
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -602,16 +604,19 @@ function openTriggerModal() {
     <div class="field"><div class="field-head"><span class="field-name">Description</span></div><input id="trgDesc" class="ctl" autocomplete="off"/></div>
     <p style="color:var(--muted-2);font-size:12px">The trigger is created empty. Then edit its function with the code editor.</p>`;
   const { modal, close } = schemaShell(`New trigger · ${esc(state.db)}`, body, 'Create', false);
-  modal.querySelector('[data-save]').onclick = async () => {
+  const saveBtn = modal.querySelector('[data-save]');
+  saveBtn.onclick = async () => {
+    if (saveBtn.disabled) return;
     const table = modal.querySelector('#trgTable').value;
     const type = modal.querySelector('#trgType').value;
     const name = modal.querySelector('#trgName').value.trim();
     const description = modal.querySelector('#trgDesc').value.trim();
     if (!/^[A-Za-z_]\w*$/.test(name)) return toast('Invalid trigger name', '', 'err');
+    saveBtn.disabled = true;
     try {
       await api.post(`/api/db/${enc(state.db)}/cube-triggers`, { table, triggers: [{ type, name, description, fn: '' }] });
       toast('Trigger created', name, 'ok'); close(); await renderTriggers($('#main'));
-    } catch (e) { toast('Failed', e.message, 'err'); }
+    } catch (e) { saveBtn.disabled = false; toast('Failed', e.message, 'err'); }
   };
 }
 
@@ -635,14 +640,17 @@ async function openTriggerFnEditor(trg, allTriggers, file, table, idx) {
   const CM = await loadCodeMirror();
   if (CM) { cm = CM.fromTextArea(ta, { mode: 'text/typescript', theme: 'dbcube-dark', lineNumbers: true, lineWrapping: true, extraKeys: { 'Ctrl-Space': 'autocomplete' } }); setTimeout(() => cm.refresh(), 40); }
   else { ta.className = 'ctl'; ta.rows = 14; }
-  modal.querySelector('[data-save]').onclick = async () => {
+  const fnSaveBtn = modal.querySelector('[data-save]');
+  fnSaveBtn.onclick = async () => {
+    if (fnSaveBtn.disabled) return;
+    fnSaveBtn.disabled = true;
     const fn = cm ? cm.getValue() : ta.value;
     const triggers = allTriggers.map((t, i) => (i === idx ? Object.assign({}, t, { fn }) : t));
     try {
       await api.post(`/api/db/${enc(state.db)}/cube-triggers`, { table, triggers, file });
       await api.post(`/api/db/${enc(state.db)}/cube-triggers/apply`, {});
       toast('Function saved & applied', trg.name, 'ok'); close(); await renderTriggers($('#main'));
-    } catch (e) { toast('Failed', e.message, 'err'); }
+    } catch (e) { fnSaveBtn.disabled = false; toast('Failed', e.message, 'err'); }
   };
 }
 
@@ -657,9 +665,10 @@ async function renderSeeders(main) {
       <div class="card"><h4>${icon('sprout')} ${esc(s.table)}</h4>
         <div class="meta"><span>${esc(s.file)}</span><span>${s.rowCount} row${s.rowCount !== 1 ? 's' : ''}</span><span>${s.fields.length} field${s.fields.length !== 1 ? 's' : ''}</span></div>
         ${s.fields.length ? `<div class="seed-fields">${s.fields.map((f) => `<span class="chip">${esc(f)}</span>`).join(' ')}</div>` : ''}
-        <div class="card-actions"><button class="btn ghost sm" data-editseed="${esc(s.file)}">${icon('pencil')} Edit</button><button class="btn ghost sm" data-runseed="${esc(s.file)}">${icon('play')} Run</button></div></div>`).join('')}</div></div>`;
+        <div class="card-actions"><button class="btn ghost sm" data-editseed="${esc(s.file)}">${icon('pencil')} Edit</button><button class="btn ghost sm" data-runseed="${esc(s.file)}">${icon('play')} Run</button><button class="btn danger sm" data-delseed="${esc(s.file)}">${icon('trash')} Delete</button></div></div>`).join('')}</div></div>`;
     $('#view').querySelectorAll('[data-editseed]').forEach((b) => b.onclick = () => openSeederEditor(b.dataset.editseed));
     $('#view').querySelectorAll('[data-runseed]').forEach((b) => b.onclick = async () => { if (!confirm('Run this seeder? It inserts its rows into the table.')) return; try { await api.post(`/api/db/${enc(state.db)}/seeders/run`, { name: b.dataset.runseed }); toast('Seeder executed', b.dataset.runseed, 'ok'); } catch (e) { toast('Run failed', e.message, 'err'); } });
+    $('#view').querySelectorAll('[data-delseed]').forEach((b) => b.onclick = async () => { if (!confirm(`Delete seeder "${b.dataset.delseed}"?`)) return; try { await api.del(`/api/db/${enc(state.db)}/seeders/${enc(b.dataset.delseed)}`); toast('Seeder deleted', '', 'ok'); renderSeeders($('#main')); } catch (e) { toast('Delete failed', e.message, 'err'); } });
   } catch (e) { $('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -688,10 +697,13 @@ async function openSeederEditor(file) {
   modal.querySelector('#seedAddRow').onclick = () => { rows.push(fields.map(() => '')); rerender(); };
   const tsel = modal.querySelector('#seedTable');
   if (tsel && !file) tsel.onchange = () => { table = tsel.value; fields = (tget(table) ? tget(table).columns : []).filter((c) => !auto(c)).map((c) => c.name); rows = []; rerender(); };
-  modal.querySelector('[data-save]').onclick = async () => {
+  const seedSaveBtn = modal.querySelector('[data-save]');
+  seedSaveBtn.onclick = async () => {
+    if (seedSaveBtn.disabled) return;
     if (!table) return toast('Pick a table', '', 'err');
+    seedSaveBtn.disabled = true;
     try { const res = await api.post(`/api/db/${enc(state.db)}/seeders`, { table, fields, rows, file }); toast('Seeder saved', res.file, 'ok'); close(); renderSeeders($('#main')); }
-    catch (e) { toast('Save failed', e.message, 'err'); }
+    catch (e) { seedSaveBtn.disabled = false; toast('Save failed', e.message, 'err'); }
   };
 }
 

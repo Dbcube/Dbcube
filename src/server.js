@@ -31,6 +31,11 @@ function readBody(req) {
 function serveStatic(req, res) {
   let p = decodeURIComponent(url.parse(req.url).pathname);
   if (p === '/') p = '/index.html';
+  // Prefiere el bundle minificado (generado en build/prepublish) si existe.
+  if (p === '/app.js' || p === '/styles.css') {
+    const min = path.join(PUBLIC_DIR, p.slice(1).replace(/\.(js|css)$/, '.min.$1'));
+    if (fs.existsSync(min)) return send(res, 200, fs.readFileSync(min), { 'Content-Type': MIME[path.extname(min)] });
+  }
   const file = path.join(PUBLIC_DIR, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file)) {
     // SPA fallback
@@ -154,10 +159,12 @@ async function handleApi(req, res, parts, query, cwd, databases) {
       if (!table && req.method === 'GET') return ok(res, seeders(cwd, name));
       if (table === 'run' && req.method === 'POST') { const b = await readBody(req); return ok(res, await schema.runSeeder(cwd, name, b.name)); }
       if (table && table !== 'run' && req.method === 'GET') return ok(res, schema.readSeeder(cwd, table));
+      if (table && table !== 'run' && req.method === 'DELETE') return ok(res, schema.deleteSeeder(cwd, table));
       if (!table && req.method === 'POST') { const b = await readBody(req); return ok(res, schema.saveSeeder(cwd, name, b.table, b.fields, b.rows, b.file)); }
     }
     if (sub === 'cube-triggers') {
       if (table === 'apply' && req.method === 'POST') return ok(res, await schema.applyTriggers(cwd, name));
+      if (req.method === 'DELETE') return ok(res, await schema.deleteTrigger(cwd, name, query.file));
       if (req.method === 'GET') return ok(res, schema.listCubeTriggers(cwd, name));
       if (req.method === 'POST') { const b = await readBody(req); return ok(res, schema.saveTrigger(cwd, name, b.table, b.triggers, b.file)); }
     }
