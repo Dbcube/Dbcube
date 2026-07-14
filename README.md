@@ -12,17 +12,17 @@ Core runtime for the [DBCube](https://www.npmjs.com/package/dbcube) ecosystem. Y
 ## Usage
 
 ```js
-const { QueryEngine } = require('@dbcube/core');
+const { QueryEngine } = require("@dbcube/core");
 
-const engine = new QueryEngine('myapp'); // name from dbcube.config.js
-const res = await engine.rawQuery('SELECT 1');
+const engine = new QueryEngine("myapp"); // name from dbcube.config.js
+const res = await engine.rawQuery("SELECT 1");
 ```
 
 For application code use the [`dbcube`](https://www.npmjs.com/package/dbcube) ORM instead.
 
 ## Documentation
 
-https://dbcube.org
+https://dbcube.dev
 
 ## License
 
