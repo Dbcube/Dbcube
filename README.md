@@ -114,7 +114,7 @@ const one   = await db.table<User>('users').first();                     // User
 
 ## Documentation
 
-Full docs: https://dbcube.org — CLI reference: `npx dbcube help`
+Full docs: https://dbcube.dev — CLI reference: `npx dbcube help`
 
 ## License
 
