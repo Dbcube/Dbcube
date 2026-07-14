@@ -140,6 +140,15 @@ module.exports = {
   'download.availableEngines': 'Engines disponibles: {list}',
   'download.tooManyArgs': 'Demasiados argumentos.',
   'download.usage': 'Uso:',
+  // generate (types)
+  'generate.title': 'Generando tipos',
+  'generate.count': '{count} tabla(s)',
+  'generate.noFiles': 'No se encontraron archivos .table.cube en dbcube/',
+  'generate.skipped': 'no se pudieron leer las columnas',
+  'generate.written': 'Tipos escritos en {path}',
+  'generate.usage': 'Uso:',
+  'generate.generated': '{count} generados',
+
   'validate.title': 'Validando cubes',
   'validate.count': '{count} archivo(s)',
   'validate.noFiles': 'No se encontraron archivos .cube en dbcube/',
