@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://dbcube.dev">
+    <img src="https://raw.githubusercontent.com/Dbcube/cli/main/assets/banner.png" alt="@dbcube/cli" width="100%">
+  </a>
+</p>
+
 # @dbcube/cli
 
 Command-line interface for [DBCube](https://www.npmjs.com/package/dbcube): schema management with `.cube` files, tracked migrations with rollback, seeders, triggers, TypeScript type generation and database introspection.
