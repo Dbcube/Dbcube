@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://dbcube.dev">
-    <img src="https://raw.githubusercontent.com/Dbcube/orm/main/assets/banner.png" alt="dbcube" width="100%">
+    <img src="https://raw.githubusercontent.com/Dbcube/website/main/public/banners/dbcube.png" alt="dbcube" width="100%">
   </a>
 </p>
 
@@ -101,7 +101,7 @@ myapp: {
 Generate interfaces from your schema and get fully typed queries:
 
 ```ts
-// npx dbcube generate → dbcube/types.ts
+// npx dbcube generate → dbcube/types/index.ts
 import type { User } from './dbcube/types';
 
 const users = await db.table<User>('users').where('age', '>', 25).get(); // User[]
