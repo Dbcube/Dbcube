@@ -1,8 +1,18 @@
-# schema-engine v1.1.1
+# schema-engine v1.1.2
 
 The **schema engine** powers DBCube's declarative schema workflow: it reads your
 `.cube` files and turns them into real database structure across MySQL,
 PostgreSQL, SQLite and MongoDB.
+
+## What's new in v1.1.2
+
+- **`config.db` se crea siempre que se ejecute algo** — al aplicar triggers (y
+  cualquier operación que use la base de configuración local) el motor ahora crea
+  el directorio `.dbcube` y el archivo `config.db` si no existen todavía. Antes
+  solo se creaban al ejecutar `.cube` de tablas, por lo que aplicar un trigger en
+  un proyecto sin migraciones previas fallaba con
+  `unable to open database file` (SQLite code 14). El conector SQLite del config
+  usa ahora `create_if_missing`.
 
 ## What's new in v1.1.1
 
@@ -31,10 +41,10 @@ PostgreSQL, SQLite and MongoDB.
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [schema-engine-v1.1.1-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.1-windows-x64.zip) |
-| Linux x64 | [schema-engine-v1.1.1-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.1-linux-x64.zip) |
-| macOS x64 (Intel) | [schema-engine-v1.1.1-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.1-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [schema-engine-v1.1.1-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.1-macos-arm64.zip) |
+| Windows x64 | [schema-engine-v1.1.2-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-windows-x64.zip) |
+| Linux x64 | [schema-engine-v1.1.2-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-linux-x64.zip) |
+| macOS x64 (Intel) | [schema-engine-v1.1.2-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [schema-engine-v1.1.2-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-macos-arm64.zip) |
 
 ## Install / update
 
@@ -42,7 +52,7 @@ The correct binary for your platform is fetched automatically, or explicitly:
 
 ```bash
 dbcube run download schema-engine          # latest
-dbcube run download schema-engine v1.1.1   # a specific version
+dbcube run download schema-engine v1.1.2   # a specific version
 ```
 
 ## Compatibility
@@ -53,8 +63,8 @@ dbcube run download schema-engine v1.1.1   # a specific version
 ## Checksums (SHA-256)
 
 ```
-b6a0b2eaccbb272363703d90405a56c4ee0bc027d667659f51f0b47066b19bf4  schema-engine-v1.1.1-windows-x64.zip
-d8c0828733d43ae5bb83acb86bb02dd9b138a44abf26c1114c585e1c0a6200d7  schema-engine-v1.1.1-linux-x64.zip
-6da69d5f81c946448f060863710a02ac7cff56b6022e6773d20c37fc8d5d9bbf  schema-engine-v1.1.1-macos-x64.zip
-44fb9828768fd7781c043eca761a7fd6a0ba3327fd6e27a987c4f2aa0b9b7e30  schema-engine-v1.1.1-macos-arm64.zip
+730dbf4616f392680240d3031bbacdfc651a7a62f2f0c92aea830e9f26afb544  schema-engine-v1.1.2-windows-x64.zip
+a81a916caaf1507fc9a2fdeb9f3dd8e37a6de45c4efc8fda55d7d4c32249ca91  schema-engine-v1.1.2-linux-x64.zip
+9e1f332cef640290e0e0ce8b1014ac1a7351582c2584f2d0e87a6c98a7c6d5e8  schema-engine-v1.1.2-macos-x64.zip
+ec0be562380a2f59d5a25c4d1429434f4b349177ddbcf5217a7337ffdadbe7a1  schema-engine-v1.1.2-macos-arm64.zip
 ```

@@ -415,8 +415,19 @@ impl DatabaseManager {
 
     /// Ejecuta queries en una base de datos SQLite específica (por ruta absoluta)
     pub async fn execute_config_queries_path(&self, db_path: &str, queries: &[String]) -> Result<Vec<String>> {
-        let database_url = format!("sqlite:{}", db_path);
-        let pool = sqlx::SqlitePool::connect(&database_url).await
+        // El config.db debe crearse siempre que se ejecute algo y no exista todavía
+        // (antes solo se creaba al ejecutar .cube de tablas). Aseguramos el
+        // directorio contenedor (.dbcube) y dejamos que SQLite cree el archivo.
+        if let Some(parent) = Path::new(db_path).parent() {
+            if !parent.as_os_str().is_empty() && !parent.exists() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| anyhow::anyhow!("No se pudo crear el directorio del config database '{}': {}", parent.display(), e))?;
+            }
+        }
+        let options = <sqlx::sqlite::SqliteConnectOptions as std::str::FromStr>::from_str(&format!("sqlite:{}", db_path))
+            .map_err(|e| anyhow::anyhow!("Ruta de config database inválida '{}': {}", db_path, e))?
+            .create_if_missing(true);
+        let pool = sqlx::SqlitePool::connect_with(options).await
             .map_err(|e| anyhow::anyhow!("SQLx connection failed for config database (ruta personalizada): {}", e))?;
         let mut results = Vec::new();
         for (i, query) in queries.iter().enumerate() {
