@@ -13,8 +13,8 @@ npx dbcube init
 
 | Command | Description |
 |---|---|
-| `npx dbcube init` | Scaffold a new project (config + `dbcube/` + example schema) |
-| `npx dbcube generate` | Generate TypeScript types from `.table.cube` files |
+| `npx dbcube init` | Scaffold a new project (config + `dbcube/schema/` + example schema) |
+| `npx dbcube generate` | Generate TypeScript types from `.table.cube` files → `dbcube/types/index.ts` |
 | `npx dbcube validate` | Validate every `.cube` file without executing (exit 1 on errors — CI-friendly) |
 | `npx dbcube doctor` | Diagnose config, binaries and database connectivity |
 | `npx dbcube dev` | Watch mode: saving a `.cube` file applies it automatically |
@@ -32,6 +32,32 @@ npx dbcube init
 | `npx dbcube -v` | Versions of CLI, packages, engines, Node and platform |
 
 Run `npx dbcube help` for the full reference.
+
+## Output language
+
+English by default. Add `--es` to **any** command (or set `DBCUBE_LANG=es`) to
+get the output in Spanish — only the messages change, not the commands or flags:
+
+```bash
+npx dbcube help --es
+npx dbcube run table:refresh --es
+```
+
+## Project structure
+
+`init`, `run pull` and Dbcube Studio organize generated files by type. The
+engine discovers `.cube` files recursively, so a flat layout still works too:
+
+```
+dbcube/
+├── schema/
+│   ├── tables/     *.table.cube
+│   ├── seeders/    *.seeder.cube
+│   ├── triggers/   *.trigger.cube
+│   └── alters/     *.alter.cube
+└── types/
+    └── index.ts    # dbcube generate
+```
 
 ## Configuration
 
