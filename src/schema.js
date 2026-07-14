@@ -15,6 +15,18 @@ function requireFromProject(cwd, mod) {
   return require(req.resolve(mod));
 }
 
+/**
+ * Carpeta de destino para cada tipo de archivo que crea el Studio. Todo el
+ * source vive bajo dbcube/schema/<kind>/ (tables, seeders, triggers, alters).
+ * El engine descubre los .cube recursivamente, así que la subcarpeta no afecta
+ * a la ejecución; sólo organiza el proyecto. Crea la carpeta si no existe.
+ */
+function schemaDir(cwd, kind) {
+  const dir = path.join(cwd, 'dbcube', 'schema', kind);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 const q = (s) => `"${String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 const arr = (a) => `[${(a || []).map(q).join(', ')}]`;
 
@@ -82,10 +94,10 @@ async function createTable(cwd, db, meta, columns) {
   if (!meta || !meta.name || !/^[A-Za-z_]\w*$/.test(meta.name)) throw new Error('Nombre de tabla inválido');
   if (!columns || !columns.length) throw new Error('La tabla necesita al menos una columna');
   const content = genTableCube(db, meta.name, meta.description, columns);
-  const dir = path.join(cwd, 'dbcube', 'cubes');
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${meta.name}.table.cube`);
-  if (fs.existsSync(file)) throw new Error(`Ya existe ${meta.name}.table.cube`);
+  // Evita duplicados en CUALQUIER subcarpeta (proyectos viejos tenían los .cube
+  // en dbcube/ o dbcube/cubes/): dos definiciones de la misma tabla romperían.
+  if (findFileUnder(cwd, `${meta.name}.table.cube`)) throw new Error(`Ya existe ${meta.name}.table.cube`);
+  const file = path.join(schemaDir(cwd, 'tables'), `${meta.name}.table.cube`);
   fs.writeFileSync(file, content);
   try {
     const { Schema } = requireFromProject(cwd, '@dbcube/schema-builder');
@@ -113,8 +125,7 @@ function recordMigration(cwd, file) {
 async function applyAlter(cwd, db, table, directives, label) {
   if (!directives || !directives.length) throw new Error('Sin cambios que aplicar');
   const content = genAlterCube(db, table, directives);
-  const dir = path.join(cwd, 'dbcube');
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = schemaDir(cwd, 'alters');
   const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const safe = String(label || table).replace(/[^\w-]/g, '-').toLowerCase();
   const base = `${ts}-${safe}.alter.cube`;
@@ -140,11 +151,10 @@ async function dropTable(cwd, db, table, motor) {
   const result = /mongo/.test(m)
     ? await data.raw(db, JSON.stringify({ drop: table }))
     : await data.raw(db, stmt, []);
-  // borra el .table.cube si existe (para que fresh no lo recree)
+  // borra el .table.cube esté en la subcarpeta que esté (para que fresh no lo recree)
   try {
-    const f1 = path.join(cwd, 'dbcube', 'cubes', `${table}.table.cube`);
-    const f2 = path.join(cwd, 'dbcube', `${table}.table.cube`);
-    for (const f of [f1, f2]) if (fs.existsSync(f)) fs.unlinkSync(f);
+    const found = findFileUnder(cwd, `${table}.table.cube`);
+    if (found) fs.unlinkSync(found);
   } catch { /* opcional */ }
   clearCaches();
   return { ok: true, result };
@@ -190,8 +200,10 @@ function findFileUnder(cwd, basename) {
   return found;
 }
 function seederFilePath(cwd, table, file) {
+  // Al editar, respeta la ubicación existente del archivo (esté donde esté).
   if (file) { const found = findFileUnder(cwd, file); if (found) return found; }
-  return path.join(cwd, 'dbcube', 'cubes', `${table}.seeder.cube`);
+  // Nuevo seeder: bajo dbcube/schema/seeders/.
+  return path.join(schemaDir(cwd, 'seeders'), `${table}.seeder.cube`);
 }
 function readSeeder(cwd, file) {
   const p = seederFilePath(cwd, null, file);
@@ -261,9 +273,14 @@ function listCubeTriggers(cwd, db) {
 function saveTrigger(cwd, db, table, triggers, file) {
   if (!table || !triggers || !triggers.length) throw new Error('Trigger necesita tabla y al menos un handler');
   const content = genTriggerCube(db, table, triggers);
-  const dir = path.join(cwd, 'dbcube', 'triggers');
-  fs.mkdirSync(dir, { recursive: true });
-  const p = file ? path.join(cwd, 'dbcube', file) : path.join(dir, `${table}-${triggers[0].name}.trigger.cube`);
+  // Al editar un trigger existente, respeta su ubicación actual (recursivo).
+  // Nuevo trigger: bajo dbcube/schema/triggers/.
+  let p;
+  if (file) {
+    p = findFileUnder(cwd, path.basename(file)) || path.join(schemaDir(cwd, 'triggers'), path.basename(file));
+  } else {
+    p = path.join(schemaDir(cwd, 'triggers'), `${table}-${triggers[0].name}.trigger.cube`);
+  }
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, content);
   return { file: path.basename(p), content };
