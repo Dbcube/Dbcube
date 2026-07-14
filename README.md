@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://dbcube.dev">
-    <img src="https://raw.githubusercontent.com/Dbcube/studio/main/assets/banner.png" alt="@dbcube/studio" width="100%">
+    <img src="https://raw.githubusercontent.com/Dbcube/website/main/public/banners/studio.png" alt="@dbcube/studio" width="100%">
   </a>
 </p>
 
