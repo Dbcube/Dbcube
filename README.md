@@ -13,16 +13,25 @@ auto-launches your browser.
 ## Features
 
 - **Database picker** — switch between every database in `dbcube.config.js`.
-- **Table editor** — paginated data grid with sorting, insert / edit / delete.
+- **Table editor** — paginated data grid with sorting, insert / edit / delete
+  and inline cell editing.
 - **Foreign keys as selects** — when a column is an FK, editing shows a dropdown
   of the referenced rows (with a friendly label), not a raw id field.
 - **Enum & boolean inputs** rendered as selects; JSON/text as textareas.
-- **Table definition** — columns, types, PK, FK, nullability and defaults.
+- **Visual schema editor** — create tables and edit columns without SQL; Studio
+  writes the exact `.cube` grammar and applies it with the schema-engine.
+- **SQL / Mongo console** — schema-aware autocomplete, editable results and
+  saved queries with folders.
 - **Schema Visualizer** — draggable table nodes with FK relationship edges.
-- **Triggers** — list DB triggers (Postgres / MySQL / SQLite).
+- **Seeders** — view / edit / add rows, create, delete and run.
+- **Triggers** — create Dbcube JS triggers with a TypeScript-aware editor,
+  edit, list and delete them.
 - **Migrations** — applied `.alter.cube` history + pending files.
 - **SQL and NoSQL** — everything runs through the Dbcube ORM, so the same UI
   works across all engines, including MongoDB.
+
+Everything Studio creates is organized under `dbcube/schema/`
+(`tables/`, `seeders/`, `triggers/`, `alters/`).
 
 ## Flags
 
