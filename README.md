@@ -78,7 +78,7 @@ module.exports = function (config) {
 
 ## Documentation
 
-https://dbcube.org
+https://dbcube.dev
 
 ## License
 
