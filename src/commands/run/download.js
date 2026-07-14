@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-const chalk = require('chalk');
 const ui = require('../../utils/ui');
+const theme = require('../../ui/theme');
+const renderer = require('../../ui/renderer');
+const { t } = require('../../i18n');
 const { select } = require('@inquirer/prompts');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const os = require('os');
 const unzipper = require('unzipper');
-const ora = require('ora');
 
 // Parse arguments: dbcube run download:query-engine v3.1.1
 // or: dbcube run download (interactive mode)
@@ -63,63 +64,50 @@ function getBinDir() {
 }
 
 async function downloadBinary(engineType, version) {
-    const spinner = ora('Preparando descarga...').start();
+    const label = `${engineType} ${version}`;
+    renderer.taskStart(label);
 
     try {
         const { platform, arch } = getPlatformInfo();
         const prefix = SUPPORTED_BINARIES[engineType];
 
         if (!prefix) {
-            throw new Error(`Tipo de binario no soportado: ${engineType}`);
+            throw new Error(`Unsupported engine: ${engineType}`);
         }
 
         const baseName = `${prefix}-engine-${platform}-${arch}`;
         const binaryName = platform === 'windows' ? `${baseName}.exe` : baseName;
 
-        // Build download URL
         const versionTag = version === 'latest' ? version : `v${version}`;
         const url = `https://github.com/Dbcube/binaries/releases/download/${prefix}-engine/${prefix}-engine-${versionTag}-${platform}-${arch}.zip`;
 
         const binDir = getBinDir();
         const finalBinaryPath = path.join(binDir, binaryName);
 
-        // Remove existing binary of the same engine if exists
+        // Quitar la versión previa del mismo engine, si existe.
         if (fs.existsSync(finalBinaryPath)) {
-            spinner.text = `Eliminando versión anterior de ${chalk.cyan(engineType)}...`;
             try {
                 fs.unlinkSync(finalBinaryPath);
-                spinner.text = `Versión anterior eliminada, descargando ${chalk.cyan(engineType)} ${chalk.yellow(version)}...`;
-            } catch (err) {
-                spinner.warn(chalk.yellow(`No se pudo eliminar versión anterior: ${err.message}`));
+            } catch {
+                // Si no se puede borrar, la extracción lo sobrescribe.
             }
-        } else {
-            spinner.text = `Descargando ${chalk.cyan(engineType)} ${chalk.yellow(version)}...`;
         }
 
         const tempZipPath = path.join(os.tmpdir(), `dbcube-${prefix}-${Date.now()}.zip`);
 
-        // Download
         await downloadFile(url, tempZipPath, (progress) => {
-            const percentage = progress.percentage.toFixed(1);
-            const downloaded = (progress.downloaded / 1024 / 1024).toFixed(1);
-            const total = (progress.total / 1024 / 1024).toFixed(1);
-            spinner.text = `Descargando ${chalk.cyan(engineType)} ${chalk.yellow(version)}: ${percentage}% (${downloaded}/${total}MB)`;
+            renderer.taskProgress(`${progress.percentage.toFixed(0)}%`);
         });
 
-        spinner.text = `Extrayendo ${chalk.cyan(engineType)}...`;
-
-        // Extract
+        renderer.taskProgress(t('update.extracting'));
         await extractBinary(tempZipPath, finalBinaryPath);
-
-        // Cleanup
         cleanupFile(tempZipPath);
 
-        spinner.succeed(chalk.green(`✓ ${engineType} ${version} descargado exitosamente`));
-        console.log(chalk.gray(`   Ubicación: ${finalBinaryPath}`));
+        renderer.taskDone(label);
 
     } catch (error) {
-        spinner.fail(chalk.red(`Error descargando ${engineType}`));
-        console.error(chalk.red(`   ${error.message}`));
+        renderer.taskFail(label);
+        renderer.line(`  ${theme.dim(error.message)}`);
         process.exit(1);
     }
 }
@@ -227,27 +215,27 @@ function cleanupFile(filePath) {
     }
 }
 
+function unsupported(engineType) {
+    ui.error(t('download.unsupported', { engine: engineType }), [
+        t('download.availableEngines', { list: Object.keys(SUPPORTED_BINARIES).join(', ') }),
+    ]);
+    process.exit(1);
+}
+
 async function interactiveMode() {
-    console.log(chalk.blue('\n📦 Descarga de Binarios Dbcube\n'));
+    renderer.section(t('download.title'));
 
     const engineType = await select({
-        message: 'Selecciona el binario a descargar:',
+        message: t('download.selectEngine'),
         choices: [
-            { name: 'Query Engine', value: 'query-engine' },
-            { name: 'Schema Engine', value: 'schema-engine' }
-        ]
+            { name: 'query-engine', value: 'query-engine' },
+            { name: 'schema-engine', value: 'schema-engine' },
+        ],
     });
 
     const version = await select({
-        message: 'Selecciona la versión:',
-        choices: [
-            { name: 'Latest (última versión)', value: 'latest' },
-            { name: 'v3.2.1', value: '3.2.1' },
-            { name: 'v3.2.0', value: '3.2.0' },
-            { name: 'v3.1.1', value: '3.1.1' },
-            { name: 'v3.1.0', value: '3.1.0' },
-            { name: 'v3.0.0', value: '3.0.0' }
-        ]
+        message: t('download.selectVersion'),
+        choices: [{ name: t('download.latest'), value: 'latest' }],
     });
 
     await downloadBinary(engineType, version);
@@ -255,40 +243,36 @@ async function interactiveMode() {
 
 async function main() {
     if (args.length === 0) {
-        // Interactive mode
         await interactiveMode();
     } else if (args.length === 1) {
-        // Download with default version (latest)
         const engineType = args[0];
-        if (!SUPPORTED_BINARIES[engineType]) {
-            console.error(chalk.red(`\n❌ Binario no soportado: ${engineType}`));
-            console.log(chalk.yellow(`\nBinarios disponibles: ${Object.keys(SUPPORTED_BINARIES).join(', ')}\n`));
-            process.exit(1);
-        }
+        if (!SUPPORTED_BINARIES[engineType]) unsupported(engineType);
+        renderer.section(t('download.title'));
         await downloadBinary(engineType, 'latest');
     } else if (args.length === 2) {
-        // Download with specific version
         const engineType = args[0];
         let version = args[1];
 
-        // Remove 'v' prefix if present
+        // Quitar el prefijo 'v' si viene.
         if (version.startsWith('v')) {
             version = version.substring(1);
         }
 
-        if (!SUPPORTED_BINARIES[engineType]) {
-            console.error(chalk.red(`\n❌ Binario no soportado: ${engineType}`));
-            console.log(chalk.yellow(`\nBinarios disponibles: ${Object.keys(SUPPORTED_BINARIES).join(', ')}\n`));
-            process.exit(1);
-        }
+        if (!SUPPORTED_BINARIES[engineType]) unsupported(engineType);
 
+        renderer.section(t('download.title'));
         await downloadBinary(engineType, version);
     } else {
-        console.error(chalk.red('\n❌ Demasiados argumentos'));
-        console.log(chalk.yellow('\nUso:'));
-        console.log('  dbcube run download');
-        console.log('  dbcube run download query-engine');
-        console.log('  dbcube run download query-engine v3.1.1\n');
+        ui.error(t('download.tooManyArgs'));
+        renderer.line(theme.dim(t('download.usage')));
+        for (const usage of [
+            'dbcube run download',
+            'dbcube run download schema-engine',
+            'dbcube run download schema-engine v1.1.2',
+        ]) {
+            renderer.line(`  ${theme.name(usage)}`);
+        }
+        renderer.blank();
         process.exit(1);
     }
 }

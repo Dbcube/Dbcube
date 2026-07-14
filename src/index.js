@@ -1,9 +1,19 @@
 #!/usr/bin/env node
 const path = require('path');
-const chalk = require('chalk');
+const i18n = require('./i18n');
+const theme = require('./ui/theme');
+const renderer = require('./ui/renderer');
+const reporter = require('./ui/reporter');
 
-// Obtener los argumentos pasados al comando
-const args = process.argv.slice(2);
+const { t } = i18n;
+
+// Idioma: `--es` (o --lang=xx / DBCUBE_LANG) en CUALQUIER comando. Traduce sólo
+// las salidas. Los flags de idioma se quitan de argv para que los comandos no
+// los confundan con argumentos suyos.
+const args = i18n.detectFromArgv(process.argv.slice(2));
+
+// El schema-builder sólo emite eventos; aquí enchufamos el único renderer.
+reporter.install();
 
 // Procesar los argumentos
 let mainCommand = '';
@@ -133,10 +143,34 @@ async function ensureEnginesReady(command) {
   if (NO_ENGINE_COMMANDS.has(command) || command === 'update' || command === 'run:download') {
     return; // estos no usan engine, o gestionan su propia descarga
   }
+
+  // core NO debe escribir en la terminal: la UI la dibuja el CLI. Sin esto, su
+  // spinner y el nuestro compiten por la misma línea y se pisan.
+  process.env.DBCUBE_QUIET = '1';
+
+  const { Binary } = require('@dbcube/core');
+
+  // Si los binarios ya están, esto retorna al instante y no mostramos nada.
+  let alreadyPresent = true;
   try {
-    const { Binary } = require('@dbcube/core');
-    await Binary.ensureBinariesExist();
+    alreadyPresent = typeof Binary.enginesPresent === 'function' ? Binary.enginesPresent() : true;
   } catch {
+    alreadyPresent = true;
+  }
+
+  try {
+    if (alreadyPresent) {
+      await Binary.ensureBinariesExist();
+      return;
+    }
+    // Primera vez: descarga grande. Mostramos una línea propia para no dejar
+    // la terminal muda varios minutos.
+    renderer.section(t('update.title'));
+    renderer.taskStart(t('update.downloading'));
+    await Binary.ensureBinariesExist();
+    renderer.taskDone(t('update.downloading'));
+  } catch {
+    renderer.release();
     // core no resoluble o fallo de red: el comando reintentará la descarga.
   }
 }
@@ -155,32 +189,36 @@ async function executeCommand(command, commandArgs) {
       process.argv = originalArgv;
     }
   } else {
-    // Comando desconocido: error claro + sugerencias
+    // Comando desconocido: error claro + sugerencias. Sin iconos.
     const typed = [args[0], args[1]].filter(Boolean).join(' ');
-    console.log('');
-    console.log(`  ${chalk.bgRed.white.bold(' ERROR ')} ${chalk.red(`Unknown command:`)} ${chalk.bold(typed)}`);
+
+    renderer.blank();
+    renderer.line(
+      `${theme.fail(theme.title(t('error.title')))}  ${theme.name(t('error.unknownCommand', { command: typed }))}`
+    );
 
     const suggestions = suggestCommand(typed);
     if (suggestions.length > 0) {
-      console.log('');
-      console.log(`  ${chalk.cyan('Did you mean:')}`);
+      renderer.blank();
+      renderer.line(theme.dim(t('error.didYouMean')));
       for (const s of suggestions) {
-        console.log(`    ${chalk.green('→')} ${chalk.white('npx dbcube ' + s)}`);
+        renderer.line(`  ${theme.brand('npx dbcube ' + s)}`);
       }
     }
 
-    console.log('');
-    console.log(`  ${chalk.gray('Run')} ${chalk.yellow('npx dbcube help')} ${chalk.gray('to see all available commands.')}`);
-    console.log('');
+    renderer.blank();
+    renderer.line(theme.dim(t('error.runHelp', { command: 'npx dbcube help' })));
+    renderer.blank();
     process.exit(1);
   }
 }
 
 // Ejecutar el comando correspondiente
 executeCommand(mainCommand, commandArgs).catch(err => {
-  console.log('');
-  console.log(`  ${chalk.bgRed.white.bold(' FATAL ')} ${chalk.red(err.message)}`);
-  console.log(`  ${chalk.gray('Run')} ${chalk.yellow('npx dbcube doctor')} ${chalk.gray('to diagnose your setup.')}`);
-  console.log('');
+  renderer.release();
+  renderer.blank();
+  renderer.line(`${theme.fail(theme.title(t('error.title')))}  ${theme.name(err.message)}`);
+  renderer.line(theme.dim(t('error.runDoctor', { command: 'npx dbcube doctor' })));
+  renderer.blank();
   process.exit(1);
 });

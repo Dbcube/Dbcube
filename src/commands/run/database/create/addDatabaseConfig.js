@@ -1,11 +1,11 @@
 const chalk = require('chalk');
-const alwait = require('alwait');
 const ConfigFileUtils = require('../../../../utils/ConfigFileUtils');
 const path = require('path');
 
 // Importar las funciones de @inquirer/prompts
 const { select, input, password, confirm, Separator } = require('@inquirer/prompts');
-const ora = require('ora');
+const ui = require('../../../../utils/ui');
+const renderer = require('../../../../ui/renderer');
 const Config = require('../../../../utils/Config');
 
 // Obtener los argumentos pasados al comando
@@ -50,22 +50,22 @@ async function addDatabaseConfiguration(databaseName = null, motor = null) {
                     {
                         name: 'MySQL',
                         value: 'mysql',
-                        description: `⚡${chalk.white("MySQL es un sistema de gestión de bases de datos relacional")}`
+                        description: `${chalk.white("MySQL es un sistema de gestión de bases de datos relacional")}`
                     },
                     {
                         name: 'PostgreSQL',
                         value: 'postgresql',
-                        description: `⚡${chalk.white("PostgreSQL es un sistema de gestión de bases de datos relacional orientado a objetos")}`
+                        description: `${chalk.white("PostgreSQL es un sistema de gestión de bases de datos relacional orientado a objetos")}`
                     },
                     {
                         name: 'SQLite',
                         value: 'sqlite',
-                        description: `⚡${chalk.white("SQLite es un sistema de gestión de bases de datos relacional ligero")}`
+                        description: `${chalk.white("SQLite es un sistema de gestión de bases de datos relacional ligero")}`
                     },
                     {
                         name: 'MongoDB\n',
                         value: 'mongodb',
-                        description: `⚡${chalk.white("MongoDB es un sistema de base de datos NoSQL orientado a documentos")}`
+                        description: `${chalk.white("MongoDB es un sistema de base de datos NoSQL orientado a documentos")}`
                     }
                 ]
             });
@@ -119,23 +119,20 @@ async function addDatabaseConfiguration(databaseName = null, motor = null) {
             HOST, USER, PASSWORD, DATABASE, PORT
         };
         
-        console.log('\n')
-        const spinner2 = ora('Agregando configuración al archivo...').start();
-        
+        renderer.blank();
+        renderer.taskStart(databaseName);
+
         // Agregar la nueva configuración al archivo
         const result = await ConfigFileUtils.addDatabaseConfig(databaseName, motor, configAnswers);
-        
+
         if (!result) {
-            console.log('\n')
-            spinner2.fail('Hubo un error al agregar la configuración.');
+            renderer.taskFail(databaseName);
+            ui.error('Could not write the database configuration.');
             process.exit(1);
         }
-        
-        await alwait(1000);
-        spinner2.succeed("Configuración agregada correctamente!\n");
-        
-        console.log(`✅ Configuración para '${databaseName}' creada exitosamente`);
-        
+
+        renderer.taskDone(databaseName);
+
         // Escribir el nombre a un archivo temporal para el siguiente proceso
         const fs = require('fs');
         const tempFile = path.join(__dirname, '.temp_db_name');
@@ -174,7 +171,7 @@ function parseArguments(args) {
 
 // Función principal
 async function main() {
-    console.log(`\n💚 ${chalk.green("Agregando configuración de base de datos...")}`);
+    console.log(`\n ${chalk.green("Agregando configuración de base de datos...")}`);
     
     try {
         const parsedArgs = parseArguments(args);

@@ -224,13 +224,13 @@ async function main() {
     fs.mkdirSync(cubesDir, { recursive: true });
 
     for (const db of dbs) {
-        console.log(`\n📥 ${chalk.green.bold('Pulling schema from')} ${chalk.bold(db.name)} (${db.type})...\n`);
+        console.log(`\n${chalk.green.bold('Pulling schema from')} ${chalk.bold(db.name)} (${db.type})...\n`);
         const engine = new Engine(db.name);
         const tables = await introspect(engine, db.name, db.type);
         const names = Object.keys(tables);
 
         if (names.length === 0) {
-            console.log(`  ${chalk.yellow('⚠')} No tables found`);
+            console.log(`  ${chalk.yellow('!')} No tables found`);
             continue;
         }
 
@@ -240,15 +240,15 @@ async function main() {
             if (fs.existsSync(file)) {
                 const backup = file + '.pulled';
                 fs.writeFileSync(backup, cube, 'utf8');
-                console.log(`  ${chalk.yellow('⚠')} ${t}.table.cube exists — wrote ${path.basename(backup)} instead (diff & merge manually)`);
+                console.log(`  ${chalk.yellow('!')} ${t}.table.cube exists — wrote ${path.basename(backup)} instead (diff & merge manually)`);
             } else {
                 fs.writeFileSync(file, cube, 'utf8');
-                console.log(`  ${chalk.green('✓')} dbcube/${t}.table.cube (${tables[t].columns.length} columns${Object.keys(tables[t].fks).length ? `, ${Object.keys(tables[t].fks).length} FK` : ''})`);
+                console.log(`  ${chalk.green('OK')} dbcube/${t}.table.cube (${tables[t].columns.length} columns${Object.keys(tables[t].fks).length ? `, ${Object.keys(tables[t].fks).length} FK` : ''})`);
             }
         }
     }
 
-    console.log(`\n${chalk.green('✓ Pull complete.')} Review the generated cubes, then your schema is fully managed by DBCube.\n`);
+    console.log(`\n${chalk.green('Pull complete.')} Review the generated cubes, then your schema is fully managed by DBCube.\n`);
     process.exit(0);
 }
 

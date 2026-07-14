@@ -10,7 +10,7 @@ const ui = require('../utils/ui');
  */
 async function main() {
     const root = process.cwd();
-    ui.header('Initializing DBCube project', '📦');
+    ui.header('Initializing DBCube project');
     console.log('');
 
     // 1. dbcube.config.(js|cjs) — getConfigPath elige .cjs en proyectos ESM
@@ -20,14 +20,14 @@ async function main() {
         console.log(`  ${chalk.yellow('•')} ${configName} already exists — skipped`);
     } else {
         ConfigFileUtils.crearArchivoConfig(configPath);
-        console.log(`  ${chalk.green('✓')} ${configName} created`);
+        console.log(`  ${chalk.green('OK')} ${configName} created`);
     }
 
     // 2. dbcube/ directory
     const cubesDir = path.join(root, 'dbcube');
     if (!fs.existsSync(cubesDir)) {
         fs.mkdirSync(cubesDir, { recursive: true });
-        console.log(`  ${chalk.green('✓')} dbcube/ directory created`);
+        console.log(`  ${chalk.green('OK')} dbcube/ directory created`);
     } else {
         console.log(`  ${chalk.yellow('•')} dbcube/ already exists — skipped`);
     }
@@ -58,7 +58,7 @@ async function main() {
     };
 });
 `, 'utf8');
-        console.log(`  ${chalk.green('✓')} dbcube/example.table.cube created`);
+        console.log(`  ${chalk.green('OK')} dbcube/example.table.cube created`);
     }
 
     // 4. .gitignore entries
@@ -69,7 +69,7 @@ async function main() {
     if (missing.length > 0) {
         gitignore += (gitignore.endsWith('\n') || gitignore === '' ? '' : '\n') + '\n# DBCube\n' + missing.join('\n') + '\n';
         fs.writeFileSync(gitignorePath, gitignore, 'utf8');
-        console.log(`  ${chalk.green('✓')} .gitignore updated (${missing.join(', ')})`);
+        console.log(`  ${chalk.green('OK')} .gitignore updated (${missing.join(', ')})`);
     }
 
     console.log(`\n${chalk.cyan.bold('Next steps:')}`);

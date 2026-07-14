@@ -1,28 +1,35 @@
+'use strict';
+
 const path = require('path');
-const chalk = require('chalk');
 const ui = require('../../utils/ui');
+const theme = require('../../ui/theme');
+const renderer = require('../../ui/renderer');
+const { t } = require('../../i18n');
 const { loadHistory, hashFile, collectAlterFiles } = require('./lib');
 
 /**
- * dbcube migrate:status — Shows applied and pending .alter.cube migrations.
+ * dbcube migrate:status — Muestra las migraciones .alter.cube aplicadas y pendientes.
  */
 async function main() {
     const history = loadHistory();
     const files = collectAlterFiles();
     const appliedByFile = new Map(history.applied.map(a => [a.file, a]));
 
-    console.log(`\n📋 ${chalk.green.bold('Migration status')}\n`);
+    renderer.section(t('migrate.statusTitle'));
 
     if (history.applied.length === 0 && files.length === 0) {
-        console.log(`  ${chalk.gray('No .alter.cube migrations found.')}\n`);
+        renderer.line(theme.dim(t('migrate.none')));
+        renderer.blank();
         return;
     }
 
     if (history.applied.length > 0) {
-        console.log(chalk.cyan.bold('  Applied:'));
+        renderer.line(theme.dim(t('migrate.applied')));
         for (const a of history.applied) {
-            const reversible = a.reverse ? chalk.gray('reversible') : chalk.yellow('irreversible');
-            console.log(`    ${chalk.green('✓')} ${a.file}  ${chalk.gray(`batch ${a.batch} · ${a.applied_at}`)} · ${reversible}`);
+            const reversible = a.reverse ? t('migrate.reversible') : t('migrate.irreversible');
+            renderer.line(
+                `  ${theme.ok('OK')}  ${theme.name(a.file)}  ${theme.dim(`batch ${a.batch} — ${a.applied_at} — ${reversible}`)}`
+            );
         }
     }
 
@@ -36,18 +43,27 @@ async function main() {
     }
 
     if (pending.length > 0) {
-        console.log(`\n${chalk.cyan.bold('  Pending:')}`);
-        for (const p of pending) console.log(`    ${chalk.yellow('○')} ${p}`);
-        console.log(`\n  ${chalk.gray('Apply with:')} ${chalk.white('npx dbcube run table:alter')}`);
+        renderer.blank();
+        renderer.line(theme.dim(t('migrate.pending')));
+        for (const p of pending) {
+            renderer.line(`  ${theme.warn('--')}  ${theme.name(p)}`);
+        }
+        renderer.blank();
+        renderer.line(theme.dim(t('migrate.applyWith', { command: 'npx dbcube run table:alter' })));
     } else {
-        console.log(`\n  ${chalk.green('Everything up to date — no pending migrations.')}`);
+        renderer.blank();
+        renderer.line(theme.ok(t('alter.noPending')));
     }
 
     if (modified.length > 0) {
-        console.log(`\n${chalk.red.bold('  ⚠ Modified after being applied:')}`);
-        for (const m of modified) console.log(`    ${chalk.red('!')} ${m} ${chalk.gray('— create a NEW alter file instead of editing applied ones')}`);
+        renderer.blank();
+        renderer.line(theme.fail(t('migrate.modified')));
+        for (const m of modified) {
+            renderer.line(`  ${theme.fail('!')}   ${theme.name(m)} ${theme.dim(t('migrate.modifiedHint'))}`);
+        }
     }
-    console.log('');
+
+    renderer.blank();
 }
 
 main().catch(ui.handleError);

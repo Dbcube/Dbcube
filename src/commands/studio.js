@@ -69,7 +69,7 @@ async function main() {
     });
 
     console.log('');
-    console.log(`  ${chalk.cyan.bold('🧊 Dbcube Studio')}`);
+    console.log(`  ${chalk.cyan.bold('Dbcube Studio')}`);
     console.log(`  ${chalk.gray('─────────────────────────────')}`);
     console.log(`  ${chalk.green('▲')}  Running at   ${chalk.bold(info.url)}`);
     console.log(`  ${chalk.gray('   Databases:  ')}${info.databases.map(d => `${d.name} (${d.type})`).join(', ')}`);

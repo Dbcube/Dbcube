@@ -1,29 +1,30 @@
-const chalk = require('chalk');
-const alwait = require('alwait');
-const ora = require('ora');
+'use strict';
+
+const ui = require('../../../../utils/ui');
+const reporter = require('../../../../ui/reporter');
 const { Schema } = require('@dbcube/schema-builder');
+const ConfigFileUtils = require('../../../../utils/ConfigFileUtils');
 
 // Obtener los argumentos pasados al comando
 const args = process.argv.slice(2);
 
+const USAGE = 'Usage: --name=<name> | -n <name> | --database=<name> | -d <name>';
+
 /**
- * Función para crear la base de datos física
+ * Crea la base de datos física. El progreso lo dibuja el renderer del CLI a
+ * partir de los eventos del schema-builder (no imprimimos nada aquí).
  */
 async function createDatabasePhysically(databaseName) {
+    // Para que la cabecera muestre "mibase (postgresql)".
     try {
-        if (!databaseName) {
-            console.error('❌ Error: Debe proporcionar el nombre de la base de datos');
-            console.log('Uso: node createDatabase.js --name=<nombre> | -n <nombre>');
-            process.exit(1);
-        }
-        const schema = new Schema(databaseName);
-        await schema.createDatabase();
-
-    } catch (error) {
-        console.log('\n')
-        console.error('❌ Error al crear la base de datos:', error.message || error);
-        process.exit(1);
+        const dbs = await ConfigFileUtils.getConfiguredDatabases();
+        reporter.setDatabaseTypes(Object.fromEntries(dbs.map((d) => [d.name, d.type])));
+    } catch {
+        // Sin config todavía: la cabecera sale sin el tipo.
     }
+
+    const schema = new Schema(databaseName);
+    await schema.createDatabase();
 }
 
 // Procesar argumentos de línea de comandos
@@ -37,39 +38,27 @@ function parseArguments(args) {
             parsedArgs.name = arg.split('=')[1];
         } else if (arg === '--name' || arg === '-n') {
             parsedArgs.name = args[i + 1];
-            i++; // Saltar el siguiente argumento
+            i++;
         } else if (arg.startsWith('--database=') || arg.startsWith('--db=')) {
             parsedArgs.name = arg.split('=')[1];
         } else if (arg === '--database' || arg === '--db' || arg === '-d') {
             parsedArgs.name = args[i + 1];
-            i++; // Saltar el siguiente argumento
+            i++;
         }
     }
 
     return parsedArgs;
 }
 
-// Función principal
 async function main() {
-    console.clear();
-    try {
-        const parsedArgs = parseArguments(args);
+    const parsedArgs = parseArguments(args);
 
-        if (!parsedArgs.name) {
-            console.error('❌ Error: Debe proporcionar el nombre de la base de datos');
-            console.log('Uso: --name=<nombre> | -n <nombre> | --database=<nombre> | -d <nombre>');
-            process.exit(1);
-        }
-
-        await createDatabasePhysically(parsedArgs.name);
-    } catch (error) {
-        console.error(`\n${chalk.red('✖')} ${error.message || error}`);
+    if (!parsedArgs.name) {
+        ui.error('A database name is required.', [USAGE]);
         process.exit(1);
     }
+
+    await createDatabasePhysically(parsedArgs.name);
 }
 
-// Ejecutar el comando
-main().catch(error => {
-    console.error(`\n${chalk.red('✖')} ${error.message || error}`);
-    process.exit(1);
-});
+main().catch(ui.handleError);

@@ -1,8 +1,6 @@
 const chalk = require('chalk');
-const alwait = require('alwait');
 const ConfigFileUtils = require('../../../../utils/ConfigFileUtils');
 const { select, input } = require('@inquirer/prompts');
-const ora = require('ora');
 const { execFileSync } = require('child_process');
 const path = require('path');
 
@@ -18,7 +16,7 @@ async function createNewDatabase() {
                 cwd: process.cwd()
             });
         } catch (error) {
-            console.error(`\n${chalk.red('✖')} No se pudo completar la configuración.`);
+            console.error(`\n${chalk.red('FAIL')} No se pudo completar la configuración.`);
             process.exit(1);
         }
 
@@ -30,7 +28,7 @@ async function createNewDatabase() {
         try {
             databaseName = fs.readFileSync(tempFile, 'utf8');
         } catch (error) {
-            console.error(`\n${chalk.red('✖')} No se pudo obtener el nombre de la base de datos configurada.`);
+            console.error(`\n${chalk.red('FAIL')} No se pudo obtener el nombre de la base de datos configurada.`);
             process.exit(1);
         } finally {
             try { fs.unlinkSync(tempFile); } catch { /* ya no existe */ }
@@ -47,7 +45,7 @@ async function createNewDatabase() {
             process.exit(1);
         }
     } catch (error) {
-        console.error(`\n${chalk.red('✖')} ${error.message}`);
+        console.error(`\n${chalk.red('FAIL')} ${error.message}`);
         process.exit(1);
     }
 }
@@ -71,15 +69,15 @@ async function useExistingDatabase(databaseName) {
         }
 
     } catch (error) {
-        console.error(`\n${chalk.red('✖')} ${error.message}`);
+        console.error(`\n${chalk.red('FAIL')} ${error.message}`);
         process.exit(1);
     }
 }
 
 async function main() {
-    //const dbcubelog = new DBCubeLogger(`❤️ ${chalk.green("Creemos una base de datos...")}\n`);
+    //const dbcubelog = new DBCubeLogger(` ${chalk.green("Creemos una base de datos...")}\n`);
     console.clear();
-    console.log(`💚 ${chalk.green("Creemos una base de datos...")}`);
+    console.log(` ${chalk.green("Creemos una base de datos...")}`);
 
     try {
         // Obtener las bases de datos configuradas
@@ -93,7 +91,7 @@ async function main() {
             choices.push({
                 name: `${element.name} (${element.type})`,
                 value: element.name,
-                description: `${chalk.white(` Usar la configuración para la base de datos: \n 📦 ${element.name}`)}`
+                description: `${chalk.white(` Usar la configuración para la base de datos: \n ${element.name}`)}`
             });
         });
         let selected = 'create';
@@ -102,7 +100,7 @@ async function main() {
             choices.push({
                 name: 'Crear nueva configuración\n',
                 value: 'create',
-                description: `📦 ${chalk.white(" Crear una nueva configuración de base de datos")}`
+                description: `${chalk.white(" Crear una nueva configuración de base de datos")}`
             });
             // Mostrar menú de selección con inquirer
             selected = await select({
@@ -125,13 +123,13 @@ async function main() {
             process.exit(0);
         }
         // Errores de config ya vienen con mensaje claro y accionable.
-        console.error(`\n${chalk.red('✖')} ${error.message}`);
+        console.error(`\n${chalk.red('FAIL')} ${error.message}`);
         process.exit(1);
     }
 }
 
 // Ejecutar el ejemplo
 main().catch(error => {
-    console.error(`\n${chalk.red('✖')} ${error.message}`);
+    console.error(`\n${chalk.red('FAIL')} ${error.message}`);
     process.exit(1);
 });

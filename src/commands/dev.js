@@ -42,12 +42,12 @@ function flush() {
         runCli('run trigger:fresh');
     }
     if (kinds.includes('seeder')) {
-        console.log(`\n${chalk.gray('ℹ seeder changed — run when ready:')} ${chalk.white('npx dbcube run seeder:add')}`);
+        console.log(`\n${chalk.gray('seeder changed — run when ready:')} ${chalk.white('npx dbcube run seeder:add')}`);
     }
     if (kinds.includes('alter')) {
-        console.log(`\n${chalk.gray('ℹ alter file changed — apply explicitly:')} ${chalk.white('npx dbcube run table:alter')}`);
+        console.log(`\n${chalk.gray('alter file changed — apply explicitly:')} ${chalk.white('npx dbcube run table:alter')}`);
     }
-    console.log(`\n${chalk.green('👀 watching dbcube/ ...')} ${chalk.gray('(Ctrl+C to stop)')}`);
+    console.log(`\n${chalk.green('watching dbcube/ ...')} ${chalk.gray('(Ctrl+C to stop)')}`);
 }
 
 function onChange(filename) {
@@ -71,7 +71,7 @@ async function main() {
         process.exit(1);
     }
 
-    ui.header('DBCube dev mode', '🛰️');
+    ui.header('DBCube dev mode');
     ui.dim('Save a .cube file and the change applies automatically.');
     console.log(`${chalk.green('›')} watching dbcube/ ... ${chalk.gray('(Ctrl+C to stop)')}\n`);
 

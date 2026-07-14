@@ -1,8 +1,13 @@
-const chalk = require('chalk');
+'use strict';
+
 const { Schema } = require('@dbcube/schema-builder');
 const ConfigFileUtils = require('./../../../utils/ConfigFileUtils');
 const { selectDatabases } = require('./../../../utils/selectDatabases');
 const ui = require('./../../../utils/ui');
+const theme = require('./../../../ui/theme');
+const renderer = require('./../../../ui/renderer');
+const reporter = require('./../../../ui/reporter');
+const { t } = require('./../../../i18n');
 
 /**
  * dbcube run table:fresh [--seeder] [--force] [--all | --database <name>]
@@ -14,21 +19,21 @@ const ui = require('./../../../utils/ui');
 async function confirmDestruction(databases) {
   const { input } = require('@inquirer/prompts');
 
-  console.log('');
-  console.log(`  ${chalk.bgRed.white.bold(' ⚠ DESTRUCTIVE OPERATION ')}`);
-  console.log('');
-  console.log(`  ${chalk.red('table:fresh will DROP and recreate ALL tables.')}`);
-  console.log(`  ${chalk.red.bold('ALL DATA WILL BE PERMANENTLY LOST')} in:`);
+  renderer.blank();
+  renderer.line(theme.fail(theme.title(t('fresh.destructive'))));
+  renderer.blank();
+  renderer.line(theme.name(t('fresh.willDrop')));
+  renderer.line(theme.fail(t('fresh.dataLost')));
   for (const db of databases) {
-    console.log(`    ${chalk.yellow('•')} ${chalk.bold(db.name)} ${chalk.gray(`(${db.type})`)}`);
+    renderer.line(`  ${theme.strong(db.name)} ${theme.dim(`(${db.type})`)}`);
   }
-  console.log('');
-  console.log(`  ${chalk.gray('To update schemas WITHOUT losing data use:')} ${chalk.white('npx dbcube run table:refresh')}`);
-  console.log('');
+  renderer.blank();
+  renderer.line(theme.dim(t('fresh.useRefresh', { command: 'npx dbcube run table:refresh' })));
+  renderer.blank();
 
   const expected = databases.length === 1 ? databases[0].name : 'all';
   const answer = await input({
-    message: `Type ${chalk.bold(expected)} to confirm (anything else aborts):`,
+    message: t('fresh.confirm', { name: expected }),
   });
 
   return answer.trim() === expected;
@@ -43,29 +48,34 @@ async function main() {
     const configuredDatabases = await ConfigFileUtils.getConfiguredDatabases();
 
     // Elegir sobre qué base(s) correr (selector interactivo si hay más de una).
-    // Con --force se asume no interactivo: usa --all/--database o todas.
     const targetDatabases = await selectDatabases(configuredDatabases, {
       actionLabel: 'FRESH (drop & recreate)',
       nonInteractive: force,
     });
 
     if (targetDatabases.length === 0) {
-      console.log(`\n${chalk.yellow('No database selected.')} ${chalk.gray('Nothing to do.')}\n`);
+      renderer.blank();
+      renderer.line(theme.warn(t('fresh.noDatabase')));
+      renderer.blank();
       process.exit(0);
     }
 
     if (!force) {
       if (!process.stdin.isTTY) {
-        console.error(`\n${chalk.red('❌ table:fresh is destructive and needs confirmation.')}`);
-        console.error(`${chalk.gray('Non-interactive environment detected — pass')} ${chalk.white('--force')} ${chalk.gray('to proceed (e.g. in CI).')}\n`);
+        ui.error(t('fresh.needsConfirm'), [t('fresh.nonInteractive', { flag: '--force' })]);
         process.exit(1);
       }
       const confirmed = await confirmDestruction(targetDatabases);
       if (!confirmed) {
-        console.log(`\n${chalk.yellow('Aborted.')} ${chalk.gray('No changes were made.')}\n`);
+        ui.aborted();
         process.exit(0);
       }
     }
+
+    // Para que la cabecera muestre "tienda (postgresql)".
+    reporter.setDatabaseTypes(
+      Object.fromEntries(targetDatabases.map((d) => [d.name, d.type]))
+    );
 
     for (const config of targetDatabases) {
       const schema = new Schema(config.name);
@@ -76,7 +86,7 @@ async function main() {
     }
   } catch (error) {
     if (error.name === 'ExitPromptError') {
-      console.log(`\n${chalk.yellow('Aborted.')} ${chalk.gray('No changes were made.')}\n`);
+      ui.aborted();
       process.exit(0);
     }
     ui.handleError(error);

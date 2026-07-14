@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-const chalk = require('chalk');
 const ui = require('../utils/ui');
-const ora = require('ora');
+const theme = require('../ui/theme');
+const renderer = require('../ui/renderer');
+const { t } = require('../i18n');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -156,9 +157,8 @@ function deleteOldBinary(binDir, prefix) {
                 const filePath = path.join(binDir, file);
                 try {
                     fs.unlinkSync(filePath);
-                    console.log(chalk.gray(`   🗑️  Deleted: ${file}`));
-                } catch (err) {
-                    console.warn(chalk.yellow(`   ⚠️  Could not delete: ${file}`));
+                } catch {
+                    // Si no se puede borrar, la descarga lo sobrescribe igual.
                 }
             }
         });
@@ -167,59 +167,47 @@ function deleteOldBinary(binDir, prefix) {
     }
 }
 
+/**
+ * Actualiza un engine. El progreso se dibuja en la ÚNICA línea viva del
+ * renderer (nada de spinners paralelos que se pisen entre sí).
+ */
 async function updateBinary(engineType, localVersion, remoteVersion) {
-    const spinner = ora(`Updating ${engineType}...`).start();
+    renderer.taskStart(`${engineType} ${remoteVersion}`);
 
     try {
         const { platform, arch } = getPlatformInfo();
         const prefix = BINARY_PREFIX_MAP[engineType];
 
         if (!prefix) {
-            throw new Error(`Tipo de binario no soportado: ${engineType}`);
+            throw new Error(`Unsupported engine: ${engineType}`);
         }
 
         const baseName = `${prefix}-engine-${remoteVersion}-${platform}-${arch}`;
         const binaryName = platform === 'windows' ? `${baseName}.exe` : baseName;
 
-        // Build download URL
         const url = `https://github.com/Dbcube/binaries/releases/download/${prefix}-engine/${prefix}-engine-${remoteVersion}-${platform}-${arch}.zip`;
 
         const binDir = getBinDir();
         const finalBinaryPath = path.join(binDir, binaryName);
 
-        spinner.text = `Deleting old ${engineType} (${localVersion || 'none'})...`;
-
-        // Delete old binary first
         deleteOldBinary(binDir, prefix);
 
         const tempZipPath = path.join(os.tmpdir(), `dbcube-${prefix}-${Date.now()}.zip`);
 
-        spinner.text = `Downloading ${engineType} ${remoteVersion}...`;
-
-        // Download
         await downloadFile(url, tempZipPath, (progress) => {
-            const percentage = progress.percentage.toFixed(1);
-            const downloaded = (progress.downloaded / 1024 / 1024).toFixed(1);
-            const total = (progress.total / 1024 / 1024).toFixed(1);
-            spinner.text = `Downloading ${chalk.cyan(engineType)} ${chalk.yellow(remoteVersion)}: ${percentage}% (${downloaded}/${total}MB)`;
+            renderer.taskProgress(`${progress.percentage.toFixed(0)}%`);
         });
 
-        spinner.text = `Extracting ${engineType}...`;
-
-        // Extract
+        renderer.taskProgress(t('update.extracting'));
         await extractBinary(tempZipPath, finalBinaryPath);
-
-        // Cleanup
         cleanupFile(tempZipPath);
 
-        spinner.succeed(chalk.green(`✓ ${engineType} updated: ${localVersion || 'none'} → ${remoteVersion}`));
-        console.log(chalk.gray(`   Location: ${finalBinaryPath}`));
-
+        renderer.taskDone(`${engineType} ${remoteVersion}`);
         return true;
 
     } catch (error) {
-        spinner.fail(chalk.red(`✗ Error updating ${engineType}`));
-        console.error(chalk.red(`   ${error.message}`));
+        renderer.taskFail(`${engineType} ${remoteVersion}`);
+        renderer.line(`  ${theme.dim(error.message)}`);
         return false;
     }
 }
@@ -328,84 +316,69 @@ function cleanupFile(filePath) {
 }
 
 async function main() {
-    console.log(chalk.blue('\n🔄 Dbcube Update - Check and Update Binaries\n'));
-
     const binDir = getBinDir();
     const binaries = ['query-engine', 'schema-engine'];
 
-    const spinner = ora('Checking versions...').start();
+    renderer.section(t('update.title'));
 
     const updates = [];
 
-    // Check all binaries
     for (const engineType of binaries) {
+        renderer.taskStart(engineType);
         try {
             const prefix = BINARY_PREFIX_MAP[engineType];
             const localVersion = getLocalVersion(binDir, prefix);
             const remoteVersion = await fetchLatestVersion(engineType);
             const needsUpdate = isNewerVersion(localVersion, remoteVersion);
 
-            updates.push({
-                engineType,
-                localVersion,
-                remoteVersion,
-                needsUpdate
-            });
+            updates.push({ engineType, localVersion, remoteVersion, needsUpdate });
 
+            renderer.release();
+            const label = needsUpdate
+                ? t('update.available', {
+                      engine: engineType,
+                      local: localVersion || t('update.notInstalled'),
+                      remote: remoteVersion,
+                  })
+                : t('update.current', { engine: engineType, version: localVersion });
+            renderer.line(needsUpdate ? theme.name(label) : theme.dim(label));
         } catch (error) {
-            console.warn(chalk.yellow(`\n⚠️  Could not check ${engineType}: ${error.message}`));
+            renderer.release();
+            renderer.line(theme.warn(t('update.checkFailed', { engine: engineType, message: error.message })));
         }
     }
 
-    spinner.stop();
+    const pending = updates.filter((u) => u.needsUpdate);
 
-    // Show status
-    console.log(chalk.cyan('📊 Version Status:\n'));
-
-    let updatesAvailable = 0;
-
-    for (const update of updates) {
-        if (update.needsUpdate) {
-            console.log(chalk.yellow(`   📦 ${update.engineType}: ${update.localVersion || 'not installed'} → ${update.remoteVersion}`));
-            updatesAvailable++;
-        } else if (update.localVersion) {
-            console.log(chalk.green(`   ✅ ${update.engineType}: ${update.localVersion} (up to date)`));
-        } else {
-            console.log(chalk.gray(`   ℹ️  ${update.engineType}: not installed`));
-        }
-    }
-
-    if (updatesAvailable === 0) {
-        console.log(chalk.green('\n✨ All binaries are up to date!\n'));
+    if (pending.length === 0) {
+        renderer.blank();
+        renderer.line(theme.ok(t('update.upToDate')));
+        renderer.blank();
         return;
     }
 
-    console.log(chalk.cyan(`\n🔄 Updating ${updatesAvailable} binary(ies)...\n`));
+    renderer.section(t('update.updating'));
 
-    // Update binaries
     let successCount = 0;
     let failCount = 0;
 
-    for (const update of updates) {
-        if (update.needsUpdate) {
-            const success = await updateBinary(update.engineType, update.localVersion, update.remoteVersion);
-            if (success) {
-                successCount++;
-            } else {
-                failCount++;
-            }
-        }
+    for (const update of pending) {
+        const ok = await updateBinary(update.engineType, update.localVersion, update.remoteVersion);
+        if (ok) successCount++;
+        else failCount++;
     }
 
-    // Summary
-    console.log('');
+    renderer.blank();
     if (failCount === 0) {
-        console.log(chalk.green.bold(`✅ All binaries (${successCount}/${updatesAvailable}) updated successfully!\n`));
+        renderer.line(theme.ok(t('update.done', { count: successCount })));
+        renderer.blank();
     } else if (successCount > 0) {
-        console.log(chalk.yellow.bold(`⚠️  Partial update: ${successCount}/${updatesAvailable} binaries updated\n`));
+        renderer.line(theme.warn(t('update.partial', { ok: successCount, total: pending.length })));
+        renderer.blank();
         process.exit(1);
     } else {
-        console.log(chalk.red.bold(`❌ No binaries were updated\n`));
+        renderer.line(theme.fail(t('update.none')));
+        renderer.blank();
         process.exit(1);
     }
 }

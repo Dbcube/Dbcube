@@ -4,6 +4,10 @@ const { Schema } = require('@dbcube/schema-builder');
 const ConfigFileUtils = require('./../../../utils/ConfigFileUtils');
 const { selectDatabases } = require('./../../../utils/selectDatabases');
 const ui = require('./../../../utils/ui');
+const theme = require('./../../../ui/theme');
+const renderer = require('./../../../ui/renderer');
+const reporter = require('./../../../ui/reporter');
+const { t } = require('./../../../i18n');
 const { loadHistory, saveHistory, hashFile, collectAlterFiles, buildReverse } = require('../../migrate/lib');
 
 /**
@@ -26,8 +30,10 @@ async function main() {
     const targetFiles = runAll ? allFiles : allFiles.filter(f => !appliedNames.has(path.basename(f)));
 
     if (targetFiles.length === 0) {
-      console.log('\n✅ No pending migrations — everything up to date.');
-      console.log('   (use --all to re-run applied alter files)\n');
+      renderer.blank();
+      renderer.line(theme.ok(t('alter.noPending')));
+      renderer.line(theme.dim(t('alter.useAllHint')));
+      renderer.blank();
       return;
     }
 
@@ -41,9 +47,16 @@ async function main() {
     });
 
     if (targetDatabases.length === 0) {
-      console.log('\nNo database selected. Nothing to do.\n');
+      renderer.blank();
+      renderer.line(theme.warn(t('fresh.noDatabase')));
+      renderer.blank();
       return;
     }
+
+    // Para que la cabecera muestre "tienda (postgresql)".
+    reporter.setDatabaseTypes(
+      Object.fromEntries(targetDatabases.map((d) => [d.name, d.type]))
+    );
 
     let totalErrors = 0;
     for (const config of targetDatabases) {
@@ -59,8 +72,7 @@ async function main() {
     // Una migración que falló NO puede quedar registrada como aplicada:
     // jamás se reintentaría y la DB quedaría desincronizada del historial
     if (totalErrors > 0) {
-      console.error(`\n❌ ${totalErrors} error(s) applying migrations — batch NOT recorded.`);
-      console.error('   Fix the .alter.cube files and run table:alter again.\n');
+      ui.error(t('alter.errors', { count: totalErrors }), [t('alter.fixHint')]);
       process.exit(1);
     }
 
@@ -82,25 +94,27 @@ async function main() {
       }
       history.lastBatch = batch;
       saveHistory(history);
-      console.log(`\n📋 Recorded batch ${batch} in dbcube/migrations.json`);
-      console.log('   Status: npx dbcube migrate:status · Rollback: npx dbcube migrate:rollback\n');
+      renderer.line(theme.name(t('alter.recorded', { batch })));
+      renderer.line(theme.dim(t('alter.statusHint')));
+      renderer.blank();
     }
   } catch (error) {
     if (error.name === 'ExitPromptError') {
-      console.log('\nAborted. No changes were made.\n');
+      ui.aborted();
       process.exit(0);
     }
     if (error.message && error.message.includes("There are no .alter.cube files")) {
-      ui.error('No .alter.cube files found in dbcube/.', [
-        'Create one, e.g. dbcube/add_email.alter.cube:',
-      ]);
-      console.error(ui.chalk.gray([
-        '  @database("my_db");',
-        '  @table("users");',
-        '  @addColumn({',
-        '      email: { type: "varchar"; length: "255"; options: ["not null"]; };',
-        '  });',
-      ].join('\n')) + '\n');
+      ui.error(t('alter.noFiles'), [t('alter.createOne')]);
+      for (const line of [
+        '@database("my_db");',
+        '@table("users");',
+        '@addColumn({',
+        '    email: { type: "varchar"; length: "255"; options: ["not null"]; };',
+        '});',
+      ]) {
+        renderer.line(`  ${theme.dim(line)}`);
+      }
+      renderer.blank();
       process.exit(1);
     }
     ui.handleError(error);

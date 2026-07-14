@@ -1,106 +1,132 @@
-const chalk = require('chalk');
+'use strict';
+
 const ui = require('../utils/ui');
+const theme = require('../ui/theme');
+const renderer = require('../ui/renderer');
+const { t } = require('../i18n');
 
 /**
- * Shows help information with all available Dbcube CLI commands
+ * Ayuda del CLI. La estructura es DATOS y las descripciones son claves i18n,
+ * así `dbcube help --es` sale en español sin duplicar el layout.
  */
-async function showHelp() {
-    try {
-        ui.banner();
-        console.log('');
 
-        console.log(`${chalk.cyan.bold('USAGE:')}`);
-        console.log(`  ${chalk.white('npx dbcube')} ${chalk.yellow('<command>')} ${chalk.gray('[options]')}\n`);
+const SECTIONS = [
+  ['help.section.project', [
+    ['init', 'help.init'],
+    ['generate', 'help.generate'],
+    ['validate', 'help.validate'],
+    ['doctor', 'help.doctor'],
+    ['dev', 'help.dev'],
+    ['studio', 'help.studio'],
+  ]],
+  ['help.section.database', [
+    ['database:create', 'help.databaseCreate'],
+    ['run database:create:config', 'help.databaseCreateConfig'],
+    ['run database:create:physical', 'help.databaseCreatePhysical'],
+  ]],
+  ['help.section.tables', [
+    ['run table:fresh', 'help.tableFresh'],
+    ['run table:refresh', 'help.tableRefresh'],
+    ['run table:alter', 'help.tableAlter'],
+  ]],
+  ['help.section.migrations', [
+    ['migrate:status', 'help.migrateStatus'],
+    ['migrate:rollback', 'help.migrateRollback'],
+    ['run pull [database]', 'help.pull'],
+  ]],
+  ['help.section.seedersTriggers', [
+    ['run seeder:add', 'help.seederAdd'],
+    ['run trigger:fresh', 'help.triggerFresh'],
+  ]],
+  ['help.section.binaries', [
+    ['update', 'help.update'],
+    ['run download <engine> [ver]', 'help.download'],
+  ]],
+  ['help.section.utility', [
+    ['version, -v', 'help.version'],
+    ['help, -h', 'help.help'],
+  ]],
+];
 
-        console.log(`${chalk.cyan.bold('PROJECT COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('init')}                      ${chalk.white('Scaffold a new DBCube project (config + dbcube/ + example)')}`);
-        console.log(`  ${chalk.yellow('generate')}                  ${chalk.white('Generate TypeScript types from .table.cube files')}`);
-        console.log(`  ${chalk.yellow('validate')}                  ${chalk.white('Validate every .cube file without executing (CI-friendly)')}`);
-        console.log(`  ${chalk.yellow('doctor')}                    ${chalk.white('Diagnose config, binaries, and database connectivity')}`);
-        console.log(`  ${chalk.yellow('dev')}                       ${chalk.white('Watch mode: .cube changes apply automatically')}\n`);
+const FILES = [
+  ['dbcube/*.table.cube', 'help.fileTable'],
+  ['dbcube/*.alter.cube', 'help.fileAlter'],
+  ['dbcube/*.seeder.cube', 'help.fileSeeder'],
+  ['dbcube/*.trigger.cube', 'help.fileTrigger'],
+  ['dbcube.config.js', 'help.fileConfig'],
+];
 
-        console.log(`${chalk.cyan.bold('DATABASE COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('database:create')}           ${chalk.white('Create a new database with interactive setup')}`);
-        console.log(`  ${chalk.yellow('run database:create')}       ${chalk.white('Alternative syntax for database creation')}`);
-        console.log(`  ${chalk.yellow('run database:create:config')} ${chalk.white('Add database configuration only')}`);
-        console.log(`  ${chalk.yellow('run database:create:physical')} ${chalk.white('Create physical database using existing config')}\n`);
-        
-        console.log(`${chalk.cyan.bold('TABLE COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('run table:fresh')}           ${chalk.white('Drop and recreate all tables from .cube files')}`);
-        console.log(`  ${chalk.yellow('run table:refresh')}         ${chalk.white('Refresh table structures without dropping data')}`);
-        console.log(`  ${chalk.yellow('run table:alter')}           ${chalk.white('Apply PENDING .alter.cube migrations (tracked)')}`);
-        console.log(`  ${chalk.gray('  Options:')} --dry-run ${chalk.gray('(print SQL only)')} · --all ${chalk.gray('(ignore history)')}\n`);
+const EXAMPLES = [
+  ['help.exSetup', 'npx dbcube database:create'],
+  ['help.exFresh', 'npx dbcube run table:fresh'],
+  ['help.exAlter', 'npx dbcube run table:alter'],
+  ['help.exSeed', 'npx dbcube run seeder:add'],
+  ['help.exSpanish', 'npx dbcube run table:alter --es'],
+];
 
-        console.log(`${chalk.cyan.bold('MIGRATION COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('migrate:status')}            ${chalk.white('Show applied and pending migrations')}`);
-        console.log(`  ${chalk.yellow('migrate:rollback')}          ${chalk.white('Revert the last applied migration batch')}`);
-        console.log(`  ${chalk.yellow('run pull [database]')}       ${chalk.white('Generate .table.cube files FROM an existing database')}\n`);
-        
-        console.log(`${chalk.cyan.bold('TRIGGER COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('run trigger:fresh')}         ${chalk.white('Recreate all database triggers from .cube files')}\n`);
-        
-        console.log(`${chalk.cyan.bold('SEEDER COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('run seeder:add')}            ${chalk.white('Add test data from seeder .cube files')}\n`);
-
-        console.log(`${chalk.cyan.bold('BINARY MANAGEMENT:')}`);
-        console.log(`  ${chalk.yellow('update')}                    ${chalk.white('Check and update binaries to latest version')}`);
-        console.log(`  ${chalk.yellow('run download')}              ${chalk.white('Download binaries interactively')}`);
-        console.log(`  ${chalk.yellow('run download <engine>')}     ${chalk.white('Download specific engine (latest version)')}`);
-        console.log(`  ${chalk.yellow('run download <engine> <ver>')} ${chalk.white('Download specific engine version')}`);
-        console.log(`  ${chalk.gray('  Engines:')} query-engine, schema-engine\n`);
-
-        console.log(`${chalk.cyan.bold('UTILITY COMMANDS:')}`);
-        console.log(`  ${chalk.yellow('version, --version, -v')}    ${chalk.white('Show CLI version information')}`);
-        console.log(`  ${chalk.yellow('help, --help, -h')}          ${chalk.white('Show this help information')}\n`);
-        
-        console.log(`${chalk.cyan.bold('FILE STRUCTURE:')}`);
-        console.log(`  ${chalk.gray('dbcube/')}`);
-        console.log(`  ${chalk.gray('├── *.table.cube')}             ${chalk.white('Table schema definitions')}`);
-        console.log(`  ${chalk.gray('├── *.alter.cube')}             ${chalk.white('ALTER TABLE migrations and changes')}`);
-        console.log(`  ${chalk.gray('├── *.seeder.cube')}            ${chalk.white('Test data and seeders')}`);
-        console.log(`  ${chalk.gray('├── *.trigger.cube')}           ${chalk.white('Database triggers')}`);
-        console.log(`  ${chalk.gray('└── dbcube.config.js')}         ${chalk.white('Database configuration file')}\n`);
-        
-        console.log(`${chalk.cyan.bold('EXAMPLES:')}`);
-        console.log(`  ${chalk.gray('# Setup a new database')}`);
-        console.log(`  ${chalk.white('npx dbcube database:create')}\n`);
-        
-        console.log(`  ${chalk.gray('# Recreate all tables')}`);
-        console.log(`  ${chalk.white('npx dbcube run table:fresh')}\n`);
-        
-        console.log(`  ${chalk.gray('# Apply ALTER TABLE changes (.alter.cube)')}`);
-        console.log(`  ${chalk.white('npx dbcube run table:alter')}\n`);
-
-        console.log(`  ${chalk.gray('# Add seed data')}`);
-        console.log(`  ${chalk.white('npx dbcube run seeder:add')}\n`);
-
-        console.log(`  ${chalk.gray('# Download a specific binary version')}`);
-        console.log(`  ${chalk.white('npx dbcube run download query-engine v3.1.1')}\n`);
-
-        console.log(`  ${chalk.gray('# Check and update binaries if needed')}`);
-        console.log(`  ${chalk.white('npx dbcube update')}\n`);
-        
-        console.log(`${chalk.cyan.bold('CONFIGURATION:')}`);
-        console.log(`  ${chalk.white('Create a')} ${chalk.yellow('dbcube.config.js')} ${chalk.white('file in your project root (or run')} ${chalk.yellow('npx dbcube init')}${chalk.white('):')}`);
-        console.log(`  ${chalk.gray("module.exports = function (config) {")}`);
-        console.log(`  ${chalk.gray('  config.set({')}`);
-        console.log(`  ${chalk.gray('    databases: {')}`);
-        console.log(`  ${chalk.gray('      myapp: {')}`);
-        console.log(`  ${chalk.gray('        type: "sqlite", // mysql, postgres, sqlite, mongodb')}`);
-        console.log(`  ${chalk.gray('        config: { DATABASE: process.env.DBCUBE_MYAPP_DATABASE }')}`);
-        console.log(`  ${chalk.gray('      }')}`);
-        console.log(`  ${chalk.gray('    }')}`);
-        console.log(`  ${chalk.gray('  });')}`);
-        console.log(`  ${chalk.gray('};')}\n`);
-        
-        console.log(`${chalk.cyan.bold('MORE INFO:')}`);
-        console.log(`  ${chalk.white('Documentation:')} ${chalk.blue('https://github.com/Dbcube/query-builder')}`);
-        console.log(`  ${chalk.white('Issues:')} ${chalk.blue('https://github.com/Dbcube/query-builder/issues')}\n`);
-        
-    } catch (error) {
-        ui.handleError(error);
-    }
+/** Ancho de la columna izquierda (comando), para alinear las descripciones. */
+function columnWidth(rows) {
+  return rows.reduce((max, [left]) => Math.max(max, left.length), 0) + 2;
 }
 
-// Ejecutar función
+async function showHelp() {
+  try {
+    renderer.blank();
+    renderer.line(`${theme.brand(theme.title('DBCube'))} ${theme.dim('CLI')}`);
+    renderer.line(theme.dim(t('help.tagline')));
+
+    // USAGE
+    renderer.blank();
+    renderer.line(theme.dim(t('help.usage')));
+    renderer.line(`  ${theme.name(t('help.usageLine'))}`);
+
+    // Comandos, alineados en una sola rejilla global.
+    const allRows = SECTIONS.flatMap(([, items]) => items);
+    const pad = columnWidth(allRows);
+
+    for (const [sectionKey, items] of SECTIONS) {
+      renderer.blank();
+      renderer.line(theme.dim(t(sectionKey)));
+      for (const [cmd, descKey] of items) {
+        renderer.line(`  ${theme.brand(cmd.padEnd(pad))}${theme.name(t(descKey))}`);
+      }
+      if (sectionKey === 'help.section.tables') {
+        renderer.line(`  ${' '.repeat(pad)}${theme.dim(t('help.tableAlterOpts'))}`);
+      }
+      if (sectionKey === 'help.section.binaries') {
+        renderer.line(`  ${' '.repeat(pad)}${theme.dim(t('help.engines'))}`);
+      }
+    }
+
+    // Estructura de archivos
+    renderer.blank();
+    renderer.line(theme.dim(t('help.section.files')));
+    const filePad = columnWidth(FILES);
+    for (const [file, descKey] of FILES) {
+      renderer.line(`  ${theme.name(file.padEnd(filePad))}${theme.dim(t(descKey))}`);
+    }
+
+    // Ejemplos
+    renderer.blank();
+    renderer.line(theme.dim(t('help.section.examples')));
+    for (const [descKey, cmd] of EXAMPLES) {
+      renderer.line(`  ${theme.dim('# ' + t(descKey))}`);
+      renderer.line(`  ${theme.name(cmd)}`);
+    }
+
+    // Idioma
+    renderer.blank();
+    renderer.line(theme.dim(t('help.langHint')));
+
+    // Más info
+    renderer.blank();
+    renderer.line(theme.dim(t('help.section.more')));
+    renderer.line(`  ${theme.name(t('help.docs').padEnd(16))}${theme.brand('https://github.com/Dbcube/query-builder')}`);
+    renderer.line(`  ${theme.name(t('help.issues').padEnd(16))}${theme.brand('https://github.com/Dbcube/query-builder/issues')}`);
+    renderer.blank();
+  } catch (error) {
+    ui.handleError(error);
+  }
+}
+
 showHelp().catch(ui.handleError);

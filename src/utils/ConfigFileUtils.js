@@ -256,7 +256,7 @@ class ConfigFileUtils {
                 
                 if (stats.isDirectory()) {
                     // Si .env es un directorio, elimínalo y crea el archivo
-                    console.warn(`⚠️  Se encontró un directorio llamado .env, eliminándolo para crear el archivo`);
+                    console.warn(`Se encontró un directorio llamado .env, eliminándolo para crear el archivo`);
                     fs.rmSync(rutaAbsoluta, { recursive: true, force: true });
                 } else if (stats.isFile()) {
                     // Si es un archivo, leer su contenido
@@ -265,15 +265,15 @@ class ConfigFileUtils {
             }
         } catch (error) {
             if (error.code === 'EISDIR') {
-                console.warn(`⚠️  Conflicto detectado: .env existe como directorio, eliminándolo`);
+                console.warn(`Conflicto detectado: .env existe como directorio, eliminándolo`);
                 try {
                     fs.rmSync(rutaAbsoluta, { recursive: true, force: true });
                 } catch (removeError) {
-                    console.error(`❌ Error al eliminar directorio .env:`, removeError.message);
+                    console.error(`Error al eliminar directorio .env:`, removeError.message);
                     throw removeError;
                 }
             } else {
-                console.error(`❌ Error al leer .env:`, error.message);
+                console.error(`Error al leer .env:`, error.message);
                 throw error;
             }
         }
@@ -297,20 +297,20 @@ class ConfigFileUtils {
             const value = valueParts.join('='); // En caso de que el valor contenga '='
             
             if (!key || value === undefined) {
-                console.warn(`⚠️  Entrada inválida ignorada: ${entry}`);
+                console.warn(`Entrada inválida ignorada: ${entry}`);
                 continue;
             }
     
             if (!mapaEnv.hasOwnProperty(key)) {
                 // Agregar nueva línea si no existe
                 lineas.push(`${key}=${value}`);
-                console.log(`➕ Agregando nueva variable: ${key}`);
+                console.log(`Agregando nueva variable: ${key}`);
             } else if (mapaEnv[key] !== value) {
                 // Actualizar línea existente
                 const index = lineas.findIndex(line => line.startsWith(`${key}=`));
                 if (index !== -1) {
                     lineas[index] = `${key}=${value}`;
-                    console.log(`🔄 Actualizando variable: ${key}`);
+                    console.log(`Actualizando variable: ${key}`);
                 }
             }
             // Si existe y tiene el mismo valor, no se hace nada
@@ -322,10 +322,10 @@ class ConfigFileUtils {
             
             // Escribir de nuevo el archivo .env
             fs.writeFileSync(rutaAbsoluta, contenidoFinal + '\n', 'utf8');
-            console.log(`✅ .env actualizado en: ${rutaAbsoluta}`);
+            console.log(`.env actualizado en: ${rutaAbsoluta}`);
             
         } catch (error) {
-            console.error(`❌ Error al escribir .env:`, error.message);
+            console.error(`Error al escribir .env:`, error.message);
             throw error;
         }
     }
@@ -354,7 +354,7 @@ module.exports = function (config) {
 
         // Escribir archivo
         fs.writeFileSync(rutaDestino, contenido, 'utf8');
-        //console.log(`\n✅ Archivo creado en: ${rutaDestino}`);
+        //console.log(`\nArchivo creado en: ${rutaDestino}`);
     }
 }
 

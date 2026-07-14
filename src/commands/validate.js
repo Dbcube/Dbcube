@@ -1,12 +1,16 @@
+'use strict';
+
 const fs = require('fs');
 const path = require('path');
-const chalk = require('chalk');
 const ui = require('../utils/ui');
+const theme = require('../ui/theme');
+const renderer = require('../ui/renderer');
+const { t } = require('../i18n');
 const { CubeValidator } = require('@dbcube/schema-builder');
 
 /**
- * dbcube validate — Validates every .cube file in dbcube/ without executing
- * anything. Exit code 1 when any file is invalid (CI-friendly).
+ * dbcube validate — Valida todos los .cube de dbcube/ sin ejecutar nada.
+ * Sale con código 1 si alguno es inválido (apto para CI).
  */
 function collectCubeFiles(dir, acc = []) {
     if (!fs.existsSync(dir)) return acc;
@@ -26,18 +30,21 @@ async function main() {
     const files = collectCubeFiles(cubesDir);
 
     if (files.length === 0) {
-        console.log(`${chalk.yellow('⚠')} No .cube files found in dbcube/`);
+        renderer.blank();
+        renderer.line(theme.warn(t('validate.noFiles')));
+        renderer.blank();
         process.exit(0);
     }
 
-    console.log(`\n🔎 ${chalk.green('Validating')} ${files.length} cube file(s)...\n`);
+    renderer.section(t('validate.title'), t('validate.count', { count: files.length }));
 
     const validator = new CubeValidator();
-    let errorCount = 0;
+    const failures = [];
 
     for (const file of files) {
-        const rel = path.relative(process.cwd(), file);
-        // CubeValidator covers .table.cube structure; other types get a syntax-level pass
+        const rel = path.relative(cubesDir, file);
+        renderer.taskStart(rel);
+
         let result;
         try {
             result = validator.validateCubeFile(file);
@@ -46,23 +53,36 @@ async function main() {
         }
 
         if (result.isValid) {
-            console.log(`  ${chalk.green('✓')} ${rel}`);
+            renderer.taskDone(rel);
         } else {
-            errorCount++;
-            console.log(`  ${chalk.red('✗')} ${rel}`);
+            renderer.taskFail(rel);
             for (const err of result.errors) {
-                const line = err.lineNumber ? chalk.gray(`:${err.lineNumber}`) : '';
-                console.log(`      ${chalk.red('[error]')} ${err.error}${line}`);
+                failures.push({
+                    itemName: rel,
+                    error: err.error,
+                    filePath: file,
+                    lineNumber: err.lineNumber,
+                });
             }
         }
     }
 
-    console.log('');
-    if (errorCount > 0) {
-        console.log(`${chalk.red('✗')} ${errorCount} file(s) with errors\n`);
-        process.exit(1);
-    }
-    console.log(`${chalk.green('✓')} All cube files are valid\n`);
+    const failedFiles = new Set(failures.map((f) => f.itemName)).size;
+
+    renderer.operationEnd({
+        startTime: Date.now(),
+        successCount: files.length - failedFiles,
+        errorCount: failedFiles,
+        totalProcessed: files.length,
+        processedItems: [],
+        operationName: 'VALIDATE',
+        okKey: 'validate.valid',
+        failKey: 'validate.invalid',
+        databaseName: '',
+        errors: failures,
+    });
+
+    if (failedFiles > 0) process.exit(1);
 }
 
 main().catch(ui.handleError);

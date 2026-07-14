@@ -9,12 +9,12 @@ const { Engine } = require('@dbcube/schema-builder');
  * dbcube doctor — Diagnoses the project setup: config file, databases,
  * connectivity, cube files, and environment. Kills 80% of support issues.
  */
-const ok = (msg) => console.log(`  ${chalk.green('✓')} ${msg}`);
-const warn = (msg) => console.log(`  ${chalk.yellow('⚠')} ${msg}`);
-const fail = (msg) => console.log(`  ${chalk.red('✗')} ${msg}`);
+const ok = (msg) => console.log(`  ${chalk.green('OK')} ${msg}`);
+const warn = (msg) => console.log(`  ${chalk.yellow('!')} ${msg}`);
+const fail = (msg) => console.log(`  ${chalk.red('FAIL')} ${msg}`);
 
 async function main() {
-    ui.header('DBCube Doctor', '🩺');
+    ui.header('DBCube Doctor', '');
     let problems = 0;
 
     // 1. Node version
@@ -87,9 +87,9 @@ async function main() {
 
     console.log('');
     if (problems === 0) {
-        console.log(`${chalk.green.bold('✅ Everything looks healthy!')}\n`);
+        console.log(`${chalk.green.bold('Everything looks healthy!')}\n`);
     } else {
-        console.log(`${chalk.red.bold(`❌ ${problems} problem(s) found`)}\n`);
+        console.log(`${chalk.red.bold(`${problems} problem(s) found`)}\n`);
         process.exit(1);
     }
     process.exit(0);

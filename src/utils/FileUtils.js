@@ -41,7 +41,7 @@ class FileUtils {
    * @returns {string[]} - Rutas absolutas de los archivos encontrados y ordenados.
    */
    static getCubeFilesRecursively(dir, suffix) {
-    const baseDir = path.resolve(dir); // ✅ Asegura que sea absoluto
+    const baseDir = path.resolve(dir); // Asegura que sea absoluto
     const cubeFiles = [];
 
     function recurse(currentDir) {
