@@ -1,4 +1,10 @@
-# @dbcube/studio 🧊
+<p align="center">
+  <a href="https://dbcube.dev">
+    <img src="https://raw.githubusercontent.com/Dbcube/studio/main/assets/banner.png" alt="@dbcube/studio" width="100%">
+  </a>
+</p>
+
+# @dbcube/studio
 
 A local database GUI for Dbcube projects — browse, edit and visualize your data
 for **PostgreSQL, MySQL, SQLite and MongoDB** from one app.
