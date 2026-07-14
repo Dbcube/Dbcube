@@ -115,7 +115,7 @@ const posts = await db.table('posts')
 
 ## Documentation
 
-Full docs: https://dbcube.org
+Full docs: https://dbcube.dev
 
 ## License
 
