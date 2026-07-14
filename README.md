@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://dbcube.dev">
+    <img src="https://raw.githubusercontent.com/Dbcube/core/main/assets/banner.png" alt="@dbcube/core" width="100%">
+  </a>
+</p>
+
 # @dbcube/core
 
 Core runtime for the [DBCube](https://www.npmjs.com/package/dbcube) ecosystem. You normally don't install this package directly — it ships as a dependency of `dbcube` (the ORM), `@dbcube/query-builder` and `@dbcube/schema-builder`.
