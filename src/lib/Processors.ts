@@ -21,7 +21,7 @@ export class ComputedFieldProcessor {
           computedFields = [];
         }
       } catch (error) {
-        console.error('Error fetching computed fields:', error);
+        if (process.env.DBCUBE_DEBUG === '1') console.error('Error fetching computed fields:', error);
         computedFields = [];
       }
       await DbConfig.disconnect()
@@ -485,7 +485,7 @@ export class TableProcessor {
           }
         }
       } catch (error) {
-        console.error('Error fetching computed fields:', error);
+        if (process.env.DBCUBE_DEBUG === '1') console.error('Error fetching computed fields:', error);
       }
       await DbConfig.disconnect()
       return [nowQuery];
@@ -505,7 +505,7 @@ export class TableProcessor {
         const tableExistsQuery = `INSERT INTO dbcube_schemas_config (table_ref, database_ref, struct) VALUES (?, ?, ?)`;
         await DbConfig.queryWithParameters(tableExistsQuery, [table_ref, database_ref, struct]);
       } catch (error) {
-        console.error('Error fetching computed fields:', error);
+        if (process.env.DBCUBE_DEBUG === '1') console.error('Error fetching computed fields:', error);
       }
       await DbConfig.disconnect()
     }
@@ -531,7 +531,7 @@ export class TriggerProcessor {
           triggers = [];
         }
       } catch (error) {
-        console.error('Error fetching computed fields:', error);
+        if (process.env.DBCUBE_DEBUG === '1') console.error('Error fetching computed fields:', error);
         triggers = [];
       }
       await DbConfig.disconnect()

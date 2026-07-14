@@ -28,6 +28,17 @@ interface BinaryVersion {
 
 class Downloader {
     private static mainSpinner: any = null;
+
+    /** El CLI dibuja su propia UI: core no debe escribir en la terminal. */
+    private static get quiet(): boolean {
+        return process.env.DBCUBE_QUIET === '1';
+    }
+
+    /** Spinner inerte para el modo silencioso (misma interfaz, sin salida). */
+    private static noopSpinner(): any {
+        const noop: any = { text: '', start() { return noop; }, succeed() {}, fail() {}, stop() {}, warn() {}, info() {} };
+        return noop;
+    }
     private static currentSpinner: any = null;
     private static readonly VERSION_URLS = {
         query: 'https://raw.githubusercontent.com/Dbcube/binaries/main/query-engines.json',
@@ -128,7 +139,7 @@ class Downloader {
                     const filePath = path.join(binDir, file);
                     try {
                         fs.unlinkSync(filePath);
-                        console.log(`🗑️  Deleted old binary: ${file}`);
+                        if (!Downloader.quiet) console.log(`Deleted old binary: ${file}`);
                     } catch (err) {
                         console.warn(`⚠️  Could not delete: ${file}`);
                     }
@@ -235,11 +246,14 @@ class Downloader {
         const binDir = targetDir || this.getDefaultBinDir();
         fs.mkdirSync(binDir, { recursive: true });
 
-        // Initialize main spinner
-        this.mainSpinner = ora({
-            text: chalk.blue('Verificando versiones de binarios...'),
-            spinner: 'dots12'
-        }).start();
+        // Spinner principal. En modo silencioso (el CLI dibuja su propia UI) usamos
+        // uno inerte: dos procesos escribiendo en la misma TTY se pisan entre sí.
+        this.mainSpinner = Downloader.quiet
+            ? Downloader.noopSpinner()
+            : ora({
+                text: chalk.blue('Checking engine versions...'),
+                spinner: 'dots12'
+            }).start();
 
         const binariesToProcess: Array<{ prefix: 'query' | 'schema'; needsUpdate: boolean; localVersion: string | null; remoteVersion: string }> = [];
 
@@ -258,10 +272,12 @@ class Downloader {
                     remoteVersion
                 });
 
-                if (needsUpdate) {
-                    console.log(`\n📦 ${prefix}-engine: ${localVersion || 'not installed'} → ${remoteVersion}`);
-                } else if (localVersion) {
-                    console.log(`\n✅ ${prefix}-engine: ${localVersion} (up to date)`);
+                if (!Downloader.quiet) {
+                    if (needsUpdate) {
+                        console.log(`\n${prefix}-engine: ${localVersion || 'not installed'} -> ${remoteVersion}`);
+                    } else if (localVersion) {
+                        console.log(`\n${prefix}-engine: ${localVersion} (up to date)`);
+                    }
                 }
             } catch (error) {
                 console.warn(`⚠️  Could not check version for ${prefix}-engine, will attempt download`);
@@ -313,7 +329,7 @@ class Downloader {
                         // Extract
                         await this.extractBinary(tempZipPath, finalBinaryPath, binary.prefix);
 
-                        console.log(`✅ ${binary.prefix}-engine updated to ${binary.remoteVersion}`);
+                        if (!Downloader.quiet) console.log(`${binary.prefix}-engine updated to ${binary.remoteVersion}`);
                         break;
 
                     } catch (error: unknown) {
@@ -326,7 +342,7 @@ class Downloader {
                             errorMessage.includes('ENOTFOUND')
                         )) {
                             attempt++;
-                            console.log(`🔄 Retrying ${binary.prefix}-engine (${attempt}/${maxRetries})...`);
+                            if (!Downloader.quiet) console.log(`Retrying ${binary.prefix}-engine (${attempt}/${maxRetries})...`);
                             await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 1000));
                         } else {
                             throw new Error(`Error downloading ${binary.prefix}: ${errorMessage}`);

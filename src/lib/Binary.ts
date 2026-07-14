@@ -42,6 +42,15 @@ class Binary{
         }
     }
 
+    /**
+     * ¿Están ya instalados los engines? Público y sin argumentos: el CLI lo usa
+     * para saber si debe mostrar una línea de descarga (la primera vez son
+     * decenas de MB) o quedarse callado.
+     */
+    static enginesPresent(): boolean {
+        return this.binariesPresent(this.getBinDir());
+    }
+
     /** ¿Están ya presentes query-engine y schema-engine en binDir? */
     private static binariesPresent(binDir: string): boolean {
         try {
