@@ -1,9 +1,29 @@
 const fs = require('fs');
 const path = require('path');
-const chalk = require('chalk');
 const ConfigFileUtils = require('../../utils/ConfigFileUtils');
 const ui = require('../../utils/ui');
+const theme = require('../../ui/theme');
+const renderer = require('../../ui/renderer');
+const { t } = require('../../i18n');
 const { Engine } = require('@dbcube/schema-builder');
+
+/** Busca un .table.cube por nombre base en cualquier subcarpeta de dbcube/. */
+function findCubeUnder(cubesDir, basename) {
+    let found = null;
+    const walk = (d) => {
+        if (found) return;
+        let entries;
+        try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+        for (const e of entries) {
+            if (found) break;
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); }
+            else if (e.name === basename) found = p;
+        }
+    };
+    walk(cubesDir);
+    return found;
+}
 
 /**
  * dbcube run pull [database] — Introspects an EXISTING database and generates
@@ -221,34 +241,51 @@ async function main() {
     }
 
     const cubesDir = path.join(process.cwd(), 'dbcube');
-    fs.mkdirSync(cubesDir, { recursive: true });
+    // Las tablas introspectadas van a dbcube/schema/tables/.
+    const tablesDir = path.join(cubesDir, 'schema', 'tables');
+    fs.mkdirSync(tablesDir, { recursive: true });
 
     for (const db of dbs) {
-        console.log(`\n${chalk.green.bold('Pulling schema from')} ${chalk.bold(db.name)} (${db.type})...\n`);
+        renderer.operationStart('pull.title', db.name, db.type);
+
         const engine = new Engine(db.name);
         const tables = await introspect(engine, db.name, db.type);
         const names = Object.keys(tables);
 
         if (names.length === 0) {
-            console.log(`  ${chalk.yellow('!')} No tables found`);
+            renderer.line(theme.warn(t('pull.noTables')));
+            renderer.blank();
             continue;
         }
 
-        for (const t of names) {
-            const cube = renderCube(db.name, t, tables[t]);
-            const file = path.join(cubesDir, `${t}.table.cube`);
-            if (fs.existsSync(file)) {
-                const backup = file + '.pulled';
+        let written = 0;
+        const notes = [];
+        for (const name of names) {
+            renderer.taskStart(name);
+            const cube = renderCube(db.name, name, tables[name]);
+            const base = `${name}.table.cube`;
+            // Respeta un cube existente en CUALQUIER subcarpeta: no lo pisa.
+            const existing = findCubeUnder(cubesDir, base);
+            if (existing) {
+                const backup = existing + '.pulled';
                 fs.writeFileSync(backup, cube, 'utf8');
-                console.log(`  ${chalk.yellow('!')} ${t}.table.cube exists — wrote ${path.basename(backup)} instead (diff & merge manually)`);
+                renderer.taskSkip(name);
+                notes.push(t('pull.exists', { table: name, backup: path.basename(backup) }));
             } else {
-                fs.writeFileSync(file, cube, 'utf8');
-                console.log(`  ${chalk.green('OK')} dbcube/${t}.table.cube (${tables[t].columns.length} columns${Object.keys(tables[t].fks).length ? `, ${Object.keys(tables[t].fks).length} FK` : ''})`);
+                fs.writeFileSync(path.join(tablesDir, base), cube, 'utf8');
+                renderer.taskDone(name);
+                written++;
             }
         }
+
+        renderer.blank();
+        renderer.line(theme.ok(t('pull.written', { count: written })));
+        for (const note of notes) renderer.line(`  ${theme.dim(note)}`);
+        renderer.blank();
     }
 
-    console.log(`\n${chalk.green('Pull complete.')} Review the generated cubes, then your schema is fully managed by DBCube.\n`);
+    renderer.line(theme.dim(t('pull.complete')));
+    renderer.blank();
     process.exit(0);
 }
 

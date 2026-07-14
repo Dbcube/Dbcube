@@ -143,6 +143,27 @@ module.exports = {
   'download.availableEngines': 'Available engines: {list}',
   'download.tooManyArgs': 'Too many arguments.',
   'download.usage': 'Usage:',
+  // init
+  'init.title': 'Initializing project',
+  'init.configCreated': '{name} created',
+  'init.configExists': '{name} already exists',
+  'init.dirCreated': 'dbcube/ created',
+  'init.dirExists': 'dbcube/ already exists',
+  'init.exampleCreated': '{path} created',
+  'init.gitignore': '.gitignore updated',
+  'init.nextSteps': 'Next steps',
+  'init.step1': 'npx dbcube run database:create   — configure your first database',
+  'init.step2': 'edit {path}   — define your schema',
+  'init.step3': 'npx dbcube run table:fresh   — create the tables',
+  'init.step4': 'npx dbcube generate   — generate TypeScript types',
+
+  // pull (introspection)
+  'pull.title': 'Pulling schema',
+  'pull.noTables': 'No tables found.',
+  'pull.exists': '{table} already exists — wrote {backup} instead (diff & merge manually)',
+  'pull.complete': 'Pull complete. Review the generated cubes.',
+  'pull.written': '{count} table(s) written',
+
   // generate (types)
   'generate.title': 'Generating types',
   'generate.count': '{count} table(s)',
