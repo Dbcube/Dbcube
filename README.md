@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://dbcube.dev">
+    <img src="https://raw.githubusercontent.com/Dbcube/query-builder/main/assets/banner.png" alt="@dbcube/query-builder" width="100%">
+  </a>
+</p>
+
 # @dbcube/query-builder
 
 Fluent, engine-agnostic query builder for **MySQL, PostgreSQL, SQLite and MongoDB**, powered by the DBCube Rust query engine (persistent daemon mode, sub-millisecond dispatch).
