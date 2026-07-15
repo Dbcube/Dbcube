@@ -40,5 +40,13 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dbcube/Dbcube.git"
+  },
+  "homepage": "https://dbcube.dev",
+  "bugs": {
+    "url": "https://github.com/Dbcube/Dbcube/issues"
   }
 }
