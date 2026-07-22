@@ -40,6 +40,17 @@ export interface DatabasePoolConfig {
   acquireTimeoutMs?: number;
   /** Close connections idle longer than this (ms) */
   idleTimeoutMs?: number;
+  /**
+   * Server-side idle SESSION timeout (ms): the database itself terminates a
+   * session left idle longer than this. Bounds how long orphaned connections
+   * survive after an ungraceful client death (e.g. a container that keeps
+   * crashing and restarting), which otherwise pile up until the server runs
+   * out of connections. Applies to MySQL (`wait_timeout`), PostgreSQL
+   * (`idle_session_timeout`) and MongoDB (`maxIdleTimeMS`); SQLite is local and
+   * unaffected. Set to 0 to disable and keep server defaults.
+   * Default: 300000 (5 minutes).
+   */
+  sessionIdleTimeoutMs?: number;
 }
 
 /**

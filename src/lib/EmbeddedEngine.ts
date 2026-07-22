@@ -257,6 +257,7 @@ export class EmbeddedEngine {
                 minConnections: config.pool?.minConnections,
                 acquireTimeoutMs: config.pool?.acquireTimeoutMs,
                 idleTimeoutMs: config.pool?.idleTimeoutMs,
+                sessionIdleTimeoutMs: config.pool?.sessionIdleTimeoutMs,
             };
             const handle = await be.connect(JSON.stringify(cfg));
             handles.set(connectionId, handle);

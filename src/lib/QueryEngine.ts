@@ -139,6 +139,7 @@ class QueryEngine {
         if (pool.minConnections != null) args.push('--min-connections', String(pool.minConnections));
         if (pool.acquireTimeoutMs != null) args.push('--acquire-timeout-ms', String(pool.acquireTimeoutMs));
         if (pool.idleTimeoutMs != null) args.push('--idle-timeout-ms', String(pool.idleTimeoutMs));
+        if (pool.sessionIdleTimeoutMs != null) args.push('--session-idle-timeout-ms', String(pool.sessionIdleTimeoutMs));
 
         return args;
     }
