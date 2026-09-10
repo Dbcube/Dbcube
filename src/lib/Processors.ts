@@ -2,6 +2,38 @@ import { ComputedFieldConfig, DataObject, DataType } from "../@types/DataObject"
 import { Column, DatabaseType, TableSchema } from "../@types/Processor";
 import DbConfig from "./DbConfig";
 
+/**
+ * Reads vector-column metadata that the schema-engine persisted in
+ * `dbcube_vectors_config` (config.db) during `table:fresh`/`refresh`. The query
+ * builder uses it to auto-embed on insert/update and to search on the column.
+ */
+export class VectorFieldProcessor {
+
+  static async getVectorFields(name: string): Promise<any[]> {
+    let vectorFields: any[] = [];
+    if (await DbConfig.ifExist()) {
+      await DbConfig.connect();
+      try {
+        const tableExistsQuery = `SELECT name FROM sqlite_master WHERE type='table' AND name='dbcube_vectors_config'`;
+        const tableExistsResult = await DbConfig.query(tableExistsQuery);
+        if (tableExistsResult.status === 'success' && tableExistsResult.data && tableExistsResult.data.length > 0) {
+          const rows = await DbConfig.queryWithParameters(`SELECT * FROM dbcube_vectors_config WHERE database_ref=?`, [name]);
+          vectorFields = (rows.data ?? []).map((r: any) => ({
+            ...r,
+            // embed_from se guarda como JSON de texto ("[\"name\"]") → array
+            embed_from: (() => { try { return r.embed_from ? JSON.parse(r.embed_from) : []; } catch { return []; } })(),
+          }));
+        }
+      } catch (error) {
+        if (process.env.DBCUBE_DEBUG === '1') console.error('Error fetching vector fields:', error);
+        vectorFields = [];
+      }
+      await DbConfig.disconnect();
+    }
+    return vectorFields;
+  }
+}
+
 export class ComputedFieldProcessor {
 
   static async getComputedFields(name: string): Promise<any[]> {

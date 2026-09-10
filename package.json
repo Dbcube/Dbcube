@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/core",
-  "version": "5.2.15",
+  "version": "6.0.0",
   "description": "DBCube core runtime: manages the Rust query/schema engines (daemon mode, binary download, config loading) shared by the query builder, schema builder and ORM.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -70,13 +70,13 @@
     "dts-bundle-generator": "^9.5.1",
     "rollup": "^4.62.2",
     "tsup": "^8.5.1",
-    "typescript": "^7.0.2"
+    "typescript": "^5.9.3"
   },
   "dependencies": {
     "chalk": "4.1.2",
     "deasync": "^0.1.31",
     "follow-redirects": "^1.16.0",
-    "koffi": "^3.1.1",
+    "koffi": "^3.1.2",
     "ora": "5.4.1",
     "unzipper": "^0.12.5"
   },
