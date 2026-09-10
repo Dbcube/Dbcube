@@ -4,6 +4,8 @@ import { randomUUID } from 'crypto';
 import { QueryEngine, ComputedFieldProcessor, TriggerProcessor } from "@dbcube/core";
 import { ComputedFieldConfig, DatabaseRecord, DML, MutationInfo, PaginatedResult, RelationOptions, TriggerConfig, WhereCallback, WhereCondition } from "../@types/Database";
 import { Trigger } from './Trigger';
+import { getRag, whereToFilter, getVectorFieldForTable, columnVectorSearch, autoEmbedInserted, embedQueryText, captureAffectedIds, autoEmbedByIds, reEmbedRows, extractTextFromFile, isImportable } from './Ai';
+import type { VecState } from './Ai';
 
 /**
  * Main class to handle MySQL database connections and queries.
@@ -220,6 +222,10 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
     /** En modo batch (db.batch) las escrituras se encolan aquí en vez de
      *  ejecutarse: toda la transacción viaja al engine en UN solo cruce. */
     _batchSink: DML[] | null = null;
+
+    /** Estado de búsqueda vectorial/IA (aditivo). `null` = builder clásico,
+     *  comportamiento byte-a-byte idéntico al Dbcube de siempre. */
+    private _vec: VecState | null = null;
 
     private instance: Database;
 
@@ -885,6 +891,9 @@ clone.dml.columns = [`MIN(${column}) AS min`];
     * console.log(users); // [{ id: 1, name: 'John' }, { id: 2, name: 'Jane' }]
     */
     async get(): Promise<T[]> {
+        // Ruta vectorial/IA (aditiva): SOLO si se usó .search()/.vector()/.similarTo().
+        // Sin esos métodos, este guard es un null-check y el camino clásico queda intacto.
+        if (this._vec) return this.vectorGet() as Promise<T[]>;
         try {
             const clone = this.clone();
             clone.dml.type = 'select';
@@ -899,6 +908,166 @@ clone.dml.columns = [`MIN(${column}) AS min`];
         catch (error) {
             throw error;
         }
+    }
+
+    // ═══════════════ AI / VECTOR SEARCH (Data + AI ORM) — ADITIVO ═══════════════
+    // Estos métodos solo despiertan si los llamas; requieren los paquetes
+    // opcionales @dbcube/ai + @dbcube/vector + @dbcube/rag y un bloque `ai`
+    // en dbcube.config.js (o AI.configure global). Sin nada de eso, el builder
+    // se comporta exactamente igual que siempre.
+
+    private vecState(): VecState {
+        if (!this._vec) this._vec = {};
+        return this._vec;
+    }
+
+    private aiRag(): any {
+        return getRag(this.instance, this.engine, this.dml.database, this.dml.table);
+    }
+
+    /** Búsqueda semántica por texto. Combínala con .where() para híbrida. */
+    search(text: string): this { this.vecState().text = text; return this; }
+
+    /** Búsqueda con un embedding YA calculado. */
+    vector(embedding: number[]): this { this.vecState().vector = embedding; return this; }
+
+    /** Registros similares a un registro existente (se excluye a sí mismo). */
+    similarTo(id: string | number): this { this.vecState().similarTo = id; return this; }
+
+    /** Máximo de resultados por similitud. */
+    topK(k: number): this { this.vecState().topK = k; return this; }
+
+    /** Umbral mínimo de score normalizado (mayor = más similar). */
+    minScore(score: number): this { this.vecState().minScore = score; return this; }
+
+    /** Métrica de distancia (si el backend permite override por query). */
+    metric(m: 'cosine' | 'euclidean' | 'dotProduct'): this { this.vecState().metric = m; return this; }
+    cosine(): this { return this.metric('cosine'); }
+    euclidean(): this { return this.metric('euclidean'); }
+    dotProduct(): this { return this.metric('dotProduct'); }
+
+    /** Incluye el score de similitud en cada resultado. */
+    withScore(): this { this.vecState().withScore = true; return this; }
+
+    private async vectorGet(): Promise<DatabaseRecord[]> {
+        const v = this._vec as VecState;
+
+        // ── MODO COLUMNA: la tabla tiene una columna vectorial (.cube) ──
+        // .search() devuelve tus FILAS reales (híbrido con .where()), no chunks.
+        const vf = await getVectorFieldForTable(this.dml.database, this.dml.table);
+        if (vf) {
+            const opts = {
+                topK: v.topK, minScore: v.minScore, metric: v.metric, withScore: v.withScore,
+                where: this.dml.where as unknown as Record<string, any>[],
+            };
+            let queryVec: number[];
+            if (v.vector !== undefined) {
+                queryVec = v.vector;
+            } else if (v.text !== undefined) {
+                queryVec = await embedQueryText(this.engine, this.dml.database, v.text);
+            } else if (v.similarTo !== undefined) {
+                // vecino: leemos el vector del registro y excluimos su id
+                const pk = 'id';
+                const found = await this.instance.raw(
+                    `SELECT ${'"' + String(vf.column) + '"'}::text AS embedding FROM ${'"' + String(vf.table_ref) + '"'} WHERE "${pk}" = $1`,
+                    [v.similarTo],
+                );
+                if (!found[0]) throw new Error(`similarTo: id "${v.similarTo}" not found in "${vf.table_ref}".`);
+                queryVec = JSON.parse(found[0].embedding);
+                (opts as any).excludeId = v.similarTo;
+                (opts as any).pk = pk;
+            } else {
+                throw new Error('Vector query needs .search(text), .vector(embedding) or .similarTo(id) before .get().');
+            }
+            return await columnVectorSearch(this.instance, vf, queryVec, opts) as DatabaseRecord[];
+        }
+
+        // ── MODO RAG: sin columna vectorial → colección de documentos (vec_&lt;tabla&gt;) ──
+        const rag = this.aiRag();
+        const opts = {
+            topK: v.topK,
+            minScore: v.minScore,
+            metric: v.metric,
+            filter: whereToFilter(this.dml.where as unknown as Record<string, any>[]),
+        };
+        let sources: Array<Record<string, unknown>>;
+        if (v.text !== undefined) sources = await rag.search(v.text, opts);
+        else if (v.vector !== undefined) sources = await rag.searchVector(v.vector, opts);
+        else if (v.similarTo !== undefined) sources = await rag.similarTo(v.similarTo, opts);
+        else throw new Error('Vector query needs .search(text), .vector(embedding) or .similarTo(id) before .get().');
+        if (!v.withScore) return sources.map(({ score: _score, ...rest }) => rest) as DatabaseRecord[];
+        return sources as DatabaseRecord[];
+    }
+
+    /** Ingesta texto: trocea → embebe → indexa. Devuelve el nº de chunks. */
+    async add(text: string, options: { source?: string; metadata?: Record<string, unknown> } = {}): Promise<number> {
+        return this.aiRag().add(text, options);
+    }
+
+    /** Importa un archivo (txt/md/html/pdf/docx/csv): extrae → trocea → embebe → indexa. */
+    async import(filePath: string, options: { metadata?: Record<string, unknown> } = {}): Promise<{ source: string; chunks: number }> {
+        const text = await extractTextFromFile(filePath);
+        const source = path.basename(filePath);
+        if (!text || !text.trim()) return { source, chunks: 0 };
+        const chunks = await this.aiRag().add(text, { source, metadata: { path: filePath, ...(options.metadata ?? {}) } });
+        return { source, chunks };
+    }
+
+    /**
+     * Importa TODOS los archivos soportados de una carpeta (recursivo). Devuelve
+     * un resumen: archivos importados, chunks totales y saltados (no soportados).
+     *
+     * @example await db.table('docs').importDirectory('./docs');
+     */
+    async importDirectory(
+        dirPath: string,
+        options: { recursive?: boolean; metadata?: Record<string, unknown> } = {}
+    ): Promise<{ files: number; chunks: number; skipped: string[]; imported: Array<{ source: string; chunks: number }> }> {
+        const recursive = options.recursive !== false;
+        const files: string[] = [];
+        const skipped: string[] = [];
+        const walk = (dir: string) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) { if (recursive) walk(full); }
+                else if (isImportable(full)) files.push(full);
+                else skipped.push(entry.name);
+            }
+        };
+        walk(dirPath);
+
+        const imported: Array<{ source: string; chunks: number }> = [];
+        let totalChunks = 0;
+        for (const f of files.sort()) {
+            try {
+                const r = await this.import(f, { metadata: options.metadata });
+                imported.push(r);
+                totalChunks += r.chunks;
+            } catch (e: any) {
+                skipped.push(`${path.basename(f)} (${e.message.split(':')[0]})`);
+            }
+        }
+        return { files: imported.length, chunks: totalChunks, skipped, imported };
+    }
+
+    /** Pregunta con RAG: recupera contexto y responde con fuentes citadas. */
+    async answer(question: string): Promise<{ answer: string; sources: Array<Record<string, unknown>> }> {
+        const v = this._vec ?? {};
+        return this.aiRag().answer(question, {
+            topK: (v as VecState).topK,
+            minScore: (v as VecState).minScore,
+            filter: whereToFilter(this.dml.where as unknown as Record<string, any>[]),
+        });
+    }
+
+    /** Conversación con memoria sobre esta tabla/colección. */
+    chat(): { ask(question: string): Promise<{ answer: string; sources: Array<Record<string, unknown>> }>; reset(): void } {
+        return this.aiRag().chat();
+    }
+
+    /** Elimina todos los embeddings de esta tabla/colección. */
+    async clearEmbeddings(): Promise<void> {
+        return this.aiRag().clear();
     }
 
     /**
@@ -1017,7 +1186,9 @@ clone.dml.columns = [`MIN(${column}) AS min`];
                 returnFormattedError(response.status, response.message);
                 throw new Error(String(response.message));
             }
-            return (response.data ?? data) as T[];
+            const rows = (response.data ?? data) as T[];
+            await this.autoEmbed(rows);
+            return rows;
         }
 
         const clone = this.clone();
@@ -1025,8 +1196,17 @@ clone.dml.columns = [`MIN(${column}) AS min`];
         clone.dml.data = data;
 
         const result = await clone.getResponse(clone.dml, 'Add');
+        const rows = (result ?? data) as T[];
+        await this.autoEmbed(rows);
+        return rows;
+    }
 
-        return result ?? data;
+    /** Auto-embed de columnas vectoriales con sync:"auto" tras un insert.
+     *  Early-return instantáneo si la tabla no tiene columna vectorial (cacheado). */
+    private async autoEmbed(rows: T[]): Promise<void> {
+        const vf = await getVectorFieldForTable(this.dml.database, this.dml.table);
+        if (!vf || vf.sync !== 'auto' || !Array.isArray(vf.embed_from) || vf.embed_from.length === 0) return;
+        await autoEmbedInserted(this.instance, this.engine, this.dml.database, vf, rows as any[]);
     }
 
     /**
@@ -1055,6 +1235,11 @@ clone.dml.columns = [`MIN(${column}) AS min`];
             return undefined as any;
         }
 
+        // Auto-embed en update: si el update toca una columna `from`, capturamos
+        // los ids ANTES (el propio update puede cambiar las columnas del where)
+        // y re-embebemos después con los valores nuevos.
+        const reembedIds = await this.captureReembedIds(data);
+
         if (this.triggers.length === 0 && this.computedFields.length === 0) {
             const dml: DML = { ...this.dml, type: 'update', data };
             const response = await this.engine.executeDml(dml, this.txId ?? undefined);
@@ -1062,6 +1247,7 @@ clone.dml.columns = [`MIN(${column}) AS min`];
                 returnFormattedError(response.status, response.message);
                 throw new Error(String(response.message));
             }
+            await this.runReembed(reembedIds);
             return response.data as MutationInfo[];
         }
 
@@ -1069,7 +1255,46 @@ clone.dml.columns = [`MIN(${column}) AS min`];
         clone.dml.type = 'update';
         clone.dml.data = data;
 
-        return clone.getResponse(clone.dml, 'Update');
+        const res = await clone.getResponse(clone.dml, 'Update');
+        await this.runReembed(reembedIds);
+        return res;
+    }
+
+    /** Ids a re-embeber si el update toca alguna columna `from`. null = nada que hacer. */
+    private async captureReembedIds(data: Partial<T>): Promise<{ vf: any; ids: unknown[] } | null> {
+        const vf = await getVectorFieldForTable(this.dml.database, this.dml.table);
+        if (!vf || vf.sync !== 'auto' || !Array.isArray(vf.embed_from) || vf.embed_from.length === 0) return null;
+        const touched = vf.embed_from.some((c: string) => Object.prototype.hasOwnProperty.call(data, c));
+        if (!touched) return null;
+        const ids = await captureAffectedIds(this.instance, vf, this.dml.where as unknown as Record<string, any>[]);
+        return ids.length > 0 ? { vf, ids } : null;
+    }
+
+    private async runReembed(captured: { vf: any; ids: unknown[] } | null): Promise<void> {
+        if (!captured) return;
+        await autoEmbedByIds(this.instance, this.engine, this.dml.database, captured.vf, captured.ids);
+    }
+
+    /**
+     * Re-embebe (backfill) la columna vectorial de esta tabla. Úsalo tras añadir
+     * una columna vector a una tabla con datos, o si cambiaste el modelo.
+     * Acota con `.where(...)` si no quieres re-embeber todo.
+     *
+     * @returns número de filas re-embebidas
+     * @example await db.table('products').reEmbed();
+     */
+    async reEmbed(): Promise<number> {
+        const vf = await getVectorFieldForTable(this.dml.database, this.dml.table);
+        if (!vf) {
+            throw new Error(`Table "${this.dml.table}" has no vector column declared in its .cube schema.`);
+        }
+        if (!Array.isArray(vf.embed_from) || vf.embed_from.length === 0) {
+            throw new Error(
+                `Vector column "${vf.column}" has no \`from\` columns, so there is nothing to re-embed. ` +
+                `Add e.g. from: ["name"] to the .cube, or write the vectors yourself.`
+            );
+        }
+        return reEmbedRows(this.instance, this.engine, this.dml.database, vf, this.dml.where as unknown as Record<string, any>[]);
     }
 
     /**
