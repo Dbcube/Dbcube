@@ -1,42 +1,51 @@
-# query-engine v1.1.1
+# query-engine v2.0.0
 
-**The performance release.** This version reworks the PostgreSQL execution path
-for dramatically better throughput under concurrency, plus faster reads, writes
-and transactions across the board. In a head-to-head on a real PostgreSQL 16
-database, DBCube now **wins or ties every operation** against Prisma, Drizzle,
-TypeORM and Knex — and is the **fastest of all** for primary-key reads, updates,
-transactions and concurrent traffic.
+**The Data + AI release.** Dbcube stops being only an ORM: a table can now carry
+a `vector` column and be searched semantically with the same builder you already
+use. This engine is the execution half of that — and it got there without a
+single new code path for vectors, because embeddings ride the `raw()` route that
+was already there. Shipped alongside it: the connection-resilience work from the
+unreleased v1.1.2/v1.1.3 line, now folded in.
 
 ## Highlights
 
-- **Cloud databases over TLS** — connect to Supabase, Neon, RDS, PlanetScale,
-  Aiven, MongoDB Atlas and **Turso (libSQL)** with a single `URL` connection
-  string. TLS is negotiated automatically; the same engine serves local and
-  cloud.
-- **Concurrency at parity with the fastest** — 100 concurrent lookups dropped
-  **~3.5×** versus the previous release.
-- **Faster everywhere** — primary-key reads, filtered lists, counts, relation
-  loads, inserts, updates, transactions and bulk inserts all improved.
-- **Single-round-trip transactions** — `db.batch()` commits a whole sequence of
-  writes in one network round-trip.
+- **Vector queries need no special engine support.** Embeddings travel as text
+  casts (`$n::text::vector`), so KNN, hybrid `WHERE` + similarity and auto-embed
+  all run through the existing prepared-statement path, the same pool and the
+  same daemon. Nothing about the classic query path changed.
+- **`sessionIdleTimeoutMs` pool option** (default **300000** = 5 min) — the
+  database itself terminates a session left idle longer than this. When a client
+  dies ungracefully (SIGKILL, OOM, a crashing container), its connections are
+  never closed cleanly and the server keeps them as *idle* until its own timeout
+  notices — by default, hours. A crash-loop then piles up a fresh batch on every
+  restart until the server runs out of connections. This bounds that window.
+- **Per-engine, native mapping** — MySQL `wait_timeout`, PostgreSQL
+  `idle_session_timeout` (14+), MongoDB `maxIdleTimeMS`. SQLite is a local file
+  and is unaffected.
+- **Zero impact on live traffic** — PostgreSQL keeps its warm shared connections
+  alive with a lightweight keep-alive ping, so the timeout only ever reaps
+  orphans; MySQL revalidates a connection before handing it out. Set the option
+  to `0` to disable it and keep the server's own defaults.
+- **Fixes an over-long MySQL default** — the engine previously pinned MySQL's
+  `wait_timeout` to 8 hours on every connection, which made leaked connections
+  linger far longer than necessary.
 
-## Benchmarks (median of 6 runs · PostgreSQL 16 · Node 22)
+## Configuring it
 
-Latency in ms, lower is better. **Bold** = fastest of all five.
+In `dbcube.config.js`, per database:
 
-| Operation | DBCube | Prisma | Drizzle | TypeORM | Knex |
-|---|---:|---:|---:|---:|---:|
-| SELECT by primary key | **0.73** | 1.01 | 0.93 | 0.88 | 0.76 |
-| Filtered list (WHERE+ORDER+LIMIT 20) | **1.63** | 2.00 | 1.72 | 1.65 | 2.05 |
-| COUNT with filter | **1.64** | 2.04 | 2.04 | 1.73 | 1.69 |
-| Relation load: 50 users + orders | 3.28 | 4.55 | 3.10 | 2.96 | **2.49** |
-| INSERT single row | 1.49 | 1.83 | **1.39** | 1.57 | 1.40 |
-| UPDATE by primary key | **1.41** | 1.82 | 1.51 | 1.58 | 1.46 |
-| Transaction (2 atomic updates) | **2.07** | 3.82 | 3.45 | 3.54 | 3.56 |
-| Bulk INSERT 1,000 rows | 14.93 | 21.56 | 27.99 | 13.17 | **6.99** |
-| 100 concurrent lookups (per round) | **8.05** | 8.04 | 21.29 | 22.82 | 17.92 |
+```js
+app: {
+  type: "postgres",
+  config: { URL: process.env.DATABASE_URL },
+  pool: {
+    sessionIdleTimeoutMs: 300000, // 5 min (default). 0 disables.
+  },
+}
+```
 
-Faster than Prisma in **8 of 9** operations, tied on the 9th.
+The full picture — including why the real cure is a graceful shutdown — is on
+[dbcube.dev](https://dbcube.dev/getting-started/configuration).
 
 ## Binaries available
 
@@ -44,10 +53,14 @@ Faster than Prisma in **8 of 9** operations, tied on the 9th.
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [query-engine-v1.1.1-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v1.1.1-windows-x64.zip) |
-| Linux x64 | [query-engine-v1.1.1-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v1.1.1-linux-x64.zip) |
-| macOS x64 (Intel) | [query-engine-v1.1.1-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v1.1.1-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [query-engine-v1.1.1-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v1.1.1-macos-arm64.zip) |
+| Windows x64 | [query-engine-v2.0.0-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-windows-x64.zip) |
+| Linux x64 | [query-engine-v2.0.0-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-linux-x64.zip) |
+| macOS x64 (Intel) | [query-engine-v2.0.0-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [query-engine-v2.0.0-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-macos-arm64.zip) |
+
+Each ZIP carries three artifacts: the standalone executable (versioned), the
+embedded FFI library and the napi addon (both unversioned — the loader resolves
+them by fixed name).
 
 ## Install / update
 
@@ -56,19 +69,23 @@ explicitly:
 
 ```bash
 dbcube run download query-engine          # latest
-dbcube run download query-engine v1.1.1   # a specific version
+dbcube run download query-engine v2.0.0   # a specific version
 ```
 
 ## Compatibility
 
 - Node.js 18+ · Windows x64, Linux x64, macOS x64 & arm64.
 - Works with MySQL, PostgreSQL, SQLite, MongoDB and Turso — local or cloud (TLS).
+- Vector columns require PostgreSQL with the `pgvector` extension; every other
+  engine is unaffected.
+- Backward-compatible with v1.1.1: `sessionIdleTimeoutMs` defaults to a safe
+  5 minutes and no config change is required.
 
 ## Checksums (SHA-256)
 
 ```
-b52eeda5e19b16cd8487a25a5a39338f17993817d5955da661032c0745b509bc  query-engine-v1.1.1-windows-x64.zip
-f5cb11d7ca0b9c946081e259e7cdb421737f8e3fb94307fdc97ce0ce22954b98  query-engine-v1.1.1-linux-x64.zip
-9bc40e39f31d816020a84ddf12afb92ba67320004ecf9debfd9b659da7945c22  query-engine-v1.1.1-macos-x64.zip
-ae4e09e18f1189d69ad2901a0bc82107f425d8b263e7787fe60e6e7653ef0187  query-engine-v1.1.1-macos-arm64.zip
+86b0ea2611783536db4b998632f6bec0bcf30c70bba5b8847179bf31cb150257  query-engine-v2.0.0-windows-x64.zip
+a89246eba28198a69f64a2680dca6e07cf224c7b97013ef7443be3df33bf6185  query-engine-v2.0.0-linux-x64.zip
+1fd6cb1d27ca2c78aa1f8bcde3ba2caa9ef5f8664aab94181b2a7b6a83f0efe5  query-engine-v2.0.0-macos-x64.zip
+8a4a9e309d53f1f1a3e597f006e4e8518445f4903412c9f91347eb24b5354454  query-engine-v2.0.0-macos-arm64.zip
 ```

@@ -2343,12 +2343,13 @@ dependencies = [
 
 [[package]]
 name = "query-engine"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "bytes",
  "chrono",
  "clap",
+ "deadpool",
  "deadpool-postgres",
  "futures",
  "lazy_static",

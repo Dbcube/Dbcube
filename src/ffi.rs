@@ -96,6 +96,7 @@ pub(crate) fn args_from_config(cfg: &serde_json::Value) -> Result<engine::Args, 
         ("minConnections", "--min-connections"),
         ("acquireTimeoutMs", "--acquire-timeout-ms"),
         ("idleTimeoutMs", "--idle-timeout-ms"),
+        ("sessionIdleTimeoutMs", "--session-idle-timeout-ms"),
     ] {
         if let Some(v) = cfg[json_key].as_u64() {
             argv.push(flag.into());

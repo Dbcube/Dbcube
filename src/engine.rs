@@ -255,6 +255,12 @@ impl SmartDatabasePools {
         let acquire_timeout = Duration::from_millis(args.acquire_timeout_ms.unwrap_or(3000));
         let idle_timeout = Duration::from_millis(args.idle_timeout_ms.unwrap_or(3_600_000));
 
+        // Timeout de sesión IDLE del lado servidor. Acota la vida de conexiones
+        // huérfanas cuando el cliente muere de golpe (contenedor que se cae y
+        // revive): el propio motor las cierra en vez de acumularlas hasta agotar
+        // max_connections. 0 = desactivado (defaults del servidor).
+        let session_idle_timeout_ms = args.session_idle_timeout_ms.unwrap_or(300_000);
+
         match args.motor.as_str() {
             "mysql" => {
                 // Connection string (TLS para PlanetScale/Aiven/RDS): sqlx parsea
@@ -283,6 +289,18 @@ impl SmartDatabasePools {
                     opts
                 };
 
+                // wait_timeout del servidor (en segundos). Con un valor corto,
+                // MySQL cierra por sí mismo las conexiones huérfanas en `Sleep`
+                // tras una muerte abrupta del cliente, en vez de retenerlas hasta
+                // el default de 8h. Las conexiones VIVAS del pool que el servidor
+                // cierre por inactividad se revalidan con test_before_acquire y se
+                // reconectan de forma transparente.
+                let mysql_wait_secs: Option<u64> = if session_idle_timeout_ms > 0 {
+                    Some((session_idle_timeout_ms / 1000).max(1))
+                } else {
+                    None
+                };
+
                 // Pool con auto-reconexión y validación
                 let pool = Arc::new(sqlx::mysql::MySqlPoolOptions::new()
                     .max_connections(max_conns)
@@ -291,11 +309,12 @@ impl SmartDatabasePools {
                     .idle_timeout(Some(idle_timeout))
                     .max_lifetime(Some(Duration::from_secs(18000))) // Reciclar conexiones cada 5 horas
                     .test_before_acquire(true)  // ✅ Validar que la conexión esté viva antes de usar
-                    .after_connect(|conn, _meta| {
+                    .after_connect(move |conn, _meta| {
                         Box::pin(async move {
-                            // Enable TCP keep-alive to detect dead connections
-                            sqlx::query("SET SESSION wait_timeout = 28800").execute(&mut *conn).await?;
-                            sqlx::query("SET SESSION interactive_timeout = 28800").execute(&mut *conn).await?;
+                            if let Some(secs) = mysql_wait_secs {
+                                sqlx::query(&format!("SET SESSION wait_timeout = {}", secs))
+                                    .execute(&mut *conn).await?;
+                            }
                             Ok(())
                         })
                     })
@@ -355,7 +374,39 @@ impl SmartDatabasePools {
                             eprintln!("🔴 PostgreSQL connection error: {}", e);
                         }
                     });
+                    // idle_session_timeout hace que el propio servidor termine una
+                    // sesión idle huérfana (cliente muerto) en vez de retenerla.
+                    // Se aplica con SET (no por `-c` en el arranque) para que en
+                    // PostgreSQL < 14 —donde el GUC no existe— falle en silencio en
+                    // lugar de tumbar la conexión. Un ping periódico (ver abajo)
+                    // mantiene vivas las conexiones compartidas EN USO, así que el
+                    // timeout solo golpea a las huérfanas.
+                    if session_idle_timeout_ms > 0 {
+                        let _ = client
+                            .batch_execute(&format!("SET idle_session_timeout = {}", session_idle_timeout_ms))
+                            .await;
+                    }
                     clients.push(Arc::new(PgConn::new(client)));
+                }
+
+                // Keep-alive: cada conexión compartida se pinguea a intervalos <
+                // idle_session_timeout para que NUNCA la reape el servidor mientras
+                // el daemon viva. Si el daemon (o su contenedor) muere, el ping cesa
+                // y el servidor cierra la sesión huérfana pasado el timeout.
+                if session_idle_timeout_ms > 0 {
+                    let ping_interval = std::cmp::max(10_000, session_idle_timeout_ms / 3);
+                    for conn in &clients {
+                        let conn = conn.clone();
+                        tokio::spawn(async move {
+                            loop {
+                                tokio::time::sleep(Duration::from_millis(ping_interval)).await;
+                                if conn.client.is_closed() {
+                                    break;
+                                }
+                                let _ = conn.client.simple_query("SELECT 1").await;
+                            }
+                        });
+                    }
                 }
 
                 // --- Pool de transacciones (deadpool, conexiones exclusivas) ---
@@ -375,9 +426,29 @@ impl SmartDatabasePools {
                     recycling_method: deadpool_postgres::RecyclingMethod::Fast,
                 });
                 dp_cfg.pool = Some(deadpool_postgres::PoolConfig::new((max_conns as usize).max(1)));
+                // Igual que las conexiones compartidas: cada conexión del tx_pool
+                // fija idle_session_timeout al crearse (hook post_create), para que
+                // las de transacción tampoco se acumulen como huérfanas. deadpool
+                // (RecyclingMethod::Fast) valida is_closed() al reutilizar, así que
+                // una conexión que el servidor cierre por inactividad se reemplaza
+                // de forma transparente en el siguiente uso.
+                let idle_ms = session_idle_timeout_ms;
                 let tx_pool = dp_cfg
-                    .create_pool(Some(deadpool_postgres::Runtime::Tokio1), tls)
-                    .with_context(|| "Failed to create PostgreSQL transaction pool")?;
+                    .builder(tls)
+                    .with_context(|| "Failed to create PostgreSQL transaction pool")?
+                    .runtime(deadpool_postgres::Runtime::Tokio1)
+                    .post_create(deadpool::managed::Hook::async_fn(move |client: &mut <deadpool_postgres::Manager as deadpool::managed::Manager>::Type, _metrics: &deadpool::managed::Metrics| {
+                        Box::pin(async move {
+                            if idle_ms > 0 {
+                                let _ = client
+                                    .batch_execute(&format!("SET idle_session_timeout = {}", idle_ms))
+                                    .await;
+                            }
+                            Ok::<(), deadpool::managed::HookError<tokio_postgres::Error>>(())
+                        })
+                    }))
+                    .build()
+                    .with_context(|| "Failed to build PostgreSQL transaction pool")?;
 
                 Ok(SmartDatabasePools::Postgres {
                     clients,
@@ -439,7 +510,15 @@ impl SmartDatabasePools {
                 // Connection string (Atlas): el driver soporta mongodb+srv:// y TLS
                 // de forma nativa. Si hay URL, se usa tal cual.
                 if let Some(url) = args.url.as_deref().filter(|u| !u.is_empty()) {
-                    let client = Client::with_uri_str(url).await
+                    let mut opts = mongodb::options::ClientOptions::parse(url).await
+                        .with_context(|| "Failed to parse MongoDB connection URL")?;
+                    // max_idle_time: el driver cierra las conexiones ociosas del
+                    // pool pasado este tiempo (cierre limpio → el servidor libera
+                    // el backend), acotando el consumo de conexiones.
+                    if session_idle_timeout_ms > 0 {
+                        opts.max_idle_time = Some(Duration::from_millis(session_idle_timeout_ms));
+                    }
+                    let client = Client::with_options(opts)
                         .with_context(|| "Failed to connect MongoDB (URL)")?;
                     let db = client.database(&args.database);
                     return Ok(SmartDatabasePools::MongoDB { database: db, circuit_breaker });
@@ -474,7 +553,11 @@ impl SmartDatabasePools {
                     "mongodb://{}{}:{}/?directConnection=true",
                     credentials, host, port
                 );
-                let client = Client::with_uri_str(&database_url).await?;
+                let mut opts = mongodb::options::ClientOptions::parse(&database_url).await?;
+                if session_idle_timeout_ms > 0 {
+                    opts.max_idle_time = Some(Duration::from_millis(session_idle_timeout_ms));
+                }
+                let client = Client::with_options(opts)?;
                 let db = client.database(&args.database);
 
                 Ok(SmartDatabasePools::MongoDB {
@@ -674,6 +757,14 @@ pub struct Args {
     /// Close idle connections after this many ms (default: 3600000)
     #[arg(long)]
     idle_timeout_ms: Option<u64>,
+
+    /// Server-side idle SESSION timeout in ms: the database itself terminates a
+    /// session left idle longer than this. Bounds how long orphaned connections
+    /// survive after an ungraceful client death (e.g. a container that crashes
+    /// and restarts), which otherwise pile up until the server runs out of
+    /// connections. 0 disables it (use server defaults). (default: 300000 = 5 min)
+    #[arg(long)]
+    session_idle_timeout_ms: Option<u64>,
 
     /// DML JSON for execute action
     #[arg(long)]

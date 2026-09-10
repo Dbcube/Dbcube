@@ -1,6 +1,6 @@
 [package]
 name = "query-engine"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
 
 # Un core, dos artefactos por compilación:
@@ -48,6 +48,9 @@ lazy_static = "1.4"
 # que cierra la brecha de concurrencia. MySQL/SQLite siguen con sqlx.
 tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
 deadpool-postgres = "0.14"
+# Necesario para el hook post_create del tx_pool (fija idle_session_timeout en
+# cada conexión de transacción). Versión alineada con la que ya usa deadpool-postgres.
+deadpool = "0.12"
 rust_decimal = { version = "1", features = ["db-tokio-postgres"] }
 bytes = "1"
 
