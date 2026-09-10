@@ -49,6 +49,13 @@ pub struct FieldProperties {
     pub value: Option<String>,
     pub comment: Option<String>,
     pub nullable: Option<String>,
+    // ── Columnas vectoriales (Data + AI ORM) — aditivo ──
+    pub dimension: Option<String>,
+    pub metric: Option<String>,
+    pub vector_index: Option<String>,
+    pub embed_from: Option<Vec<String>>,
+    pub model: Option<String>,
+    pub sync: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -326,6 +333,12 @@ impl ColumnProcessor {
             value: None,
             comment: None,
             nullable: None,
+            dimension: None,
+            metric: None,
+            vector_index: None,
+            embed_from: None,
+            model: None,
+            sync: None,
         };
 
         // Procesar el contenido caracter por caracter para manejar correctamente
@@ -406,6 +419,17 @@ impl ColumnProcessor {
                 "comment" => props.comment = Some(self.clean_string_value(&prop_value)),
                 "nullable" => props.nullable = Some(self.clean_string_value(&prop_value)),
                 "foreign" => props.foreign = Some(self.parse_object_value(&prop_value)),
+                // ── Propiedades de columna vectorial (Data + AI ORM) ──
+                "dimension" => props.dimension = Some(self.clean_string_value(&prop_value)),
+                "metric" => props.metric = Some(self.clean_string_value(&prop_value)),
+                // `index` en una columna vector es HNSW/IVFFlat; se guarda aparte
+                // para no chocar con el `index` booleano de columnas normales.
+                "index" if props.field_type.as_deref() == Some("vector") => {
+                    props.vector_index = Some(self.clean_string_value(&prop_value))
+                }
+                "from" => props.embed_from = Some(self.parse_array_value(&prop_value)),
+                "model" => props.model = Some(self.clean_string_value(&prop_value)),
+                "sync" => props.sync = Some(self.clean_string_value(&prop_value)),
                 _ => {}
             }
         }
@@ -639,6 +663,10 @@ impl ColumnProcessor {
     ) -> Result<Vec<DMLAction>, String> {
         let mut dml_actions = Vec::new();
 
+        // 0. Extensión pgvector si hay columnas vectoriales (antes de crear la tabla)
+        let (vec_ext, vec_indexes) = self.generate_vector_actions(schema, db_type);
+        dml_actions.extend(vec_ext);
+
         // 1. Eliminar tabla si existe
         dml_actions.push(DMLAction {
             operation: "drop_table".to_string(),
@@ -661,6 +689,9 @@ impl ColumnProcessor {
             }),
             conditions: None,
         });
+
+        // 2b. Índices vectoriales (HNSW/IVFFlat) tras crear la tabla
+        dml_actions.extend(vec_indexes);
 
         // 3. Crear tabla de metadata si no existe
         dml_actions.push(DMLAction {
@@ -724,6 +755,11 @@ impl ColumnProcessor {
             self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
         dml_actions.extend(compute_actions);
 
+        // Persistir metadata de columnas vectoriales (auto-embed + search)
+        let vector_config_actions =
+            self.generate_vector_config_dml(&schema.table, &schema.column, &database_ref)?;
+        dml_actions.extend(vector_config_actions);
+
         Ok(dml_actions)
     }
 
@@ -734,6 +770,10 @@ impl ColumnProcessor {
         database_ref: &str,
     ) -> Result<Vec<DMLAction>, String> {
         let mut dml_actions = Vec::new();
+
+        // 0. Extensión pgvector si hay columnas vectoriales (antes de crear la tabla)
+        let (vec_ext, vec_indexes) = self.generate_vector_actions(schema, db_type);
+        dml_actions.extend(vec_ext);
 
         // 1. Crear tabla si no existe
         let table_definition = self.build_table_definition(&schema.column, db_type)?;
@@ -747,6 +787,9 @@ impl ColumnProcessor {
             }),
             conditions: None,
         });
+
+        // 1b. Índices vectoriales (HNSW/IVFFlat) tras crear la tabla
+        dml_actions.extend(vec_indexes);
 
         // 2. Crear tabla de metadata si no existe
         dml_actions.push(DMLAction {
@@ -809,6 +852,11 @@ impl ColumnProcessor {
         let compute_actions =
             self.generate_compute_dml(&schema.table, &schema.column, &database_ref)?;
         dml_actions.extend(compute_actions);
+
+        // Persistir metadata de columnas vectoriales (auto-embed + search)
+        let vector_config_actions =
+            self.generate_vector_config_dml(&schema.table, &schema.column, &database_ref)?;
+        dml_actions.extend(vector_config_actions);
 
         Ok(dml_actions)
     }
@@ -879,6 +927,55 @@ impl ColumnProcessor {
         }))
     }
 
+    /// Acciones extra para columnas vectoriales (pgvector): la extensión y un
+    /// índice HNSW/IVFFlat por columna. Devuelve (extensión, índices) para
+    /// colocarlos antes/después del CREATE TABLE. No-op fuera de Postgres.
+    fn generate_vector_actions(
+        &self,
+        schema: &ParsedSchema,
+        db_type: &str,
+    ) -> (Vec<DMLAction>, Vec<DMLAction>) {
+        let mut ext = Vec::new();
+        let mut indexes = Vec::new();
+        if db_type != "postgresql" {
+            return (ext, indexes);
+        }
+        let mut vec_cols: Vec<(&String, &FieldProperties)> = schema
+            .column
+            .iter()
+            .filter(|(_, p)| p.field_type.as_deref() == Some("vector"))
+            .collect();
+        if vec_cols.is_empty() {
+            return (ext, indexes);
+        }
+        vec_cols.sort_by(|a, b| a.0.cmp(b.0)); // orden determinista entre corridas
+
+        ext.push(DMLAction {
+            operation: "create_extension".to_string(),
+            target: "vector".to_string(),
+            data: json!({ "name": "vector" }),
+            conditions: None,
+        });
+
+        for (name, props) in vec_cols {
+            let index_type = props.vector_index.as_deref().unwrap_or("hnsw");
+            if index_type.eq_ignore_ascii_case("none") {
+                continue;
+            }
+            indexes.push(DMLAction {
+                operation: "create_vector_index".to_string(),
+                target: schema.table.clone(),
+                data: json!({
+                    "column": name,
+                    "metric": props.metric.as_deref().unwrap_or("cosine"),
+                    "index": index_type,
+                }),
+                conditions: None,
+            });
+        }
+        (ext, indexes)
+    }
+
     fn build_column_definition(
         &self,
         field_name: &str,
@@ -898,6 +995,41 @@ impl ColumnProcessor {
                 self.type_mapper
                     .map_type(field_type, db_type, field_props.length.as_deref());
             column_def["type"] = json!(mapped_type);
+        }
+
+        // ── Columna VECTORIAL (Data + AI ORM) — pgvector, aditivo ──
+        // `type: "vector"` → `vector(dimension)` + metadatos que aguas abajo
+        // generan el índice HNSW y el auto-embed. Solo Postgres/pgvector; en
+        // otros motores las columnas vectoriales viven en un driver externo
+        // (Qdrant…) declarado en dbcube.config.js, no en la tabla.
+        if field_props.field_type.as_deref() == Some("vector") {
+            if db_type != "postgresql" {
+                return Err(format!(
+                    "Vector column '{}' needs Postgres + pgvector. For {} use an external vector \
+                     backend (e.g. driver \"qdrant\") in dbcube.config.js instead of an in-table column.",
+                    field_name, db_type
+                ));
+            }
+            let dim = field_props.dimension.as_deref().ok_or_else(|| {
+                format!("Vector column '{}' requires 'dimension' (e.g. dimension: 1536).", field_name)
+            })?;
+            let dim_num: u32 = dim.trim().parse().map_err(|_| {
+                format!("Vector column '{}': dimension must be a positive integer, got '{}'.", field_name, dim)
+            })?;
+            column_def["type"] = json!(format!("vector({})", dim_num));
+            column_def["is_vector"] = json!(true);
+            column_def["dimension"] = json!(dim_num);
+            column_def["metric"] = json!(field_props.metric.as_deref().unwrap_or("cosine"));
+            column_def["vector_index"] = json!(field_props.vector_index.as_deref().unwrap_or("hnsw"));
+            if let Some(from) = &field_props.embed_from {
+                column_def["embed_from"] = json!(from);
+            }
+            if let Some(model) = &field_props.model {
+                column_def["model"] = json!(model);
+            }
+            column_def["sync"] = json!(field_props.sync.as_deref().unwrap_or(
+                if field_props.embed_from.is_some() { "auto" } else { "manual" }
+            ));
         }
 
         // Longitud
@@ -1048,6 +1180,86 @@ impl ColumnProcessor {
                     });
                 }
             }
+        }
+
+        Ok(dml_actions)
+    }
+
+    /// Persiste la metadata de las columnas VECTORIALES en `dbcube_vectors_config`
+    /// (config.db) para que el query-builder haga auto-embed en insert/update y
+    /// busque sobre la columna. Espejo exacto de `generate_compute_dml`.
+    fn generate_vector_config_dml(
+        &self,
+        table: &str,
+        columns: &HashMap<String, FieldProperties>,
+        database_ref: &str,
+    ) -> Result<Vec<DMLAction>, String> {
+        let mut dml_actions = Vec::new();
+
+        dml_actions.push(DMLAction {
+            operation: "create_table_if_not_exists".to_string(),
+            target: "dbcube_vectors_config".to_string(),
+            data: json!({
+                "definition": {
+                    "columns": {
+                        "id": {"type": "INTEGER", "primary": true, "auto_increment": true, "nullable": false},
+                        "table_ref": {"type": "TEXT", "nullable": false},
+                        "column": {"type": "TEXT", "nullable": false},
+                        "database_ref": {"type": "TEXT", "nullable": false},
+                        "dimension": {"type": "INTEGER", "nullable": false},
+                        "metric": {"type": "TEXT", "nullable": false},
+                        "index_type": {"type": "TEXT", "nullable": true},
+                        "embed_from": {"type": "TEXT", "nullable": true},
+                        "model": {"type": "TEXT", "nullable": true},
+                        "sync": {"type": "TEXT", "nullable": false}
+                    },
+                    "constraints": {
+                        "primary_keys": ["id"],
+                        "foreign_keys": [],
+                        "unique_constraints": [],
+                        "indexes": []
+                    }
+                }
+            }),
+            conditions: None,
+        });
+
+        // Limpiar la config vectorial existente de esta tabla
+        dml_actions.push(DMLAction {
+            operation: "delete".to_string(),
+            target: "dbcube_vectors_config".to_string(),
+            data: json!({}),
+            conditions: Some(json!({ "table_ref": table })),
+        });
+
+        // Insertar una fila por columna vectorial
+        for (field_name, props) in columns {
+            if props.field_type.as_deref() != Some("vector") {
+                continue;
+            }
+            let embed_from = props
+                .embed_from
+                .as_ref()
+                .map(|arr| serde_json::to_string(arr).unwrap_or_else(|_| "[]".to_string()));
+            let sync = props.sync.clone().unwrap_or_else(|| {
+                if props.embed_from.is_some() { "auto".to_string() } else { "manual".to_string() }
+            });
+            dml_actions.push(DMLAction {
+                operation: "insert".to_string(),
+                target: "dbcube_vectors_config".to_string(),
+                data: json!({
+                    "table_ref": table,
+                    "column": field_name,
+                    "database_ref": database_ref,
+                    "dimension": props.dimension.as_deref().and_then(|d| d.trim().parse::<i64>().ok()).unwrap_or(0),
+                    "metric": props.metric.as_deref().unwrap_or("cosine"),
+                    "index_type": props.vector_index.as_deref().unwrap_or("hnsw"),
+                    "embed_from": embed_from,
+                    "model": props.model,
+                    "sync": sync
+                }),
+                conditions: None,
+            });
         }
 
         Ok(dml_actions)

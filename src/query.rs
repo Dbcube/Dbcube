@@ -120,6 +120,8 @@ impl QueryGenerator {
             "alter_table_modify_options" => self.generate_alter_table_modify_options(operation, database_type),
             "alter_table_change_enum" => self.generate_alter_table_change_enum(operation, database_type),
             "create_index" => self.generate_create_index(operation, database_type),
+            "create_extension" => self.generate_create_extension(operation, database_type),
+            "create_vector_index" => self.generate_create_vector_index(operation, database_type),
             "insert" => self.generate_insert(operation, database_type),
             "delete" => self.generate_delete(operation, database_type),
             _ => {
@@ -1645,6 +1647,56 @@ impl QueryGenerator {
         }
     }
 
+    /// `CREATE EXTENSION IF NOT EXISTS vector;` (pgvector). No-op fuera de Postgres.
+    fn generate_create_extension(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        if database_type != "postgresql" {
+            return Ok(String::new());
+        }
+        let name = operation
+            .data
+            .as_ref()
+            .and_then(|d| d.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("vector");
+        // Solo identificadores simples (evita inyección en DDL).
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(anyhow::anyhow!("Invalid extension name: {}", name));
+        }
+        Ok(format!("CREATE EXTENSION IF NOT EXISTS {};", name))
+    }
+
+    /// Índice ANN de pgvector: `CREATE INDEX ... USING hnsw (col vector_cosine_ops);`
+    /// El opclass se deriva de la métrica; el método de `index` (hnsw|ivfflat).
+    fn generate_create_vector_index(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
+        if database_type != "postgresql" {
+            return Ok(String::new());
+        }
+        let data = operation
+            .data
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No data provided for create_vector_index"))?;
+        let column = data
+            .get("column")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Missing 'column' in create_vector_index"))?;
+        let metric = data.get("metric").and_then(|v| v.as_str()).unwrap_or("cosine");
+        let index = data.get("index").and_then(|v| v.as_str()).unwrap_or("hnsw");
+        let table = &operation.target;
+
+        let opclass = match metric.to_lowercase().as_str() {
+            "euclidean" | "l2" => "vector_l2_ops",
+            "dotproduct" | "dot" | "inner" | "ip" => "vector_ip_ops",
+            _ => "vector_cosine_ops", // cosine (default)
+        };
+        let method = if index.eq_ignore_ascii_case("ivfflat") { "ivfflat" } else { "hnsw" };
+        let index_name = format!("idx_{}_{}_{}", table, column, method);
+
+        Ok(format!(
+            "CREATE INDEX IF NOT EXISTS {} ON {} USING {} ({} {});",
+            index_name, table, method, column, opclass
+        ))
+    }
+
     fn generate_create_index(&self, operation: &DmlOperation, database_type: &str) -> Result<String> {
         let data = operation.data.as_ref()
             .ok_or_else(|| anyhow::anyhow!("No data provided for create_index operation"))?;
@@ -1723,7 +1775,7 @@ impl QueryGenerator {
 
         for operation in operations {
             match operation.target.as_str() {
-                "dbcube_metadata_config" | "dbcube_computes_config" | "dbcube_schemas_config" => {
+                "dbcube_metadata_config" | "dbcube_computes_config" | "dbcube_schemas_config" | "dbcube_vectors_config" => {
                     config_operations.push(operation);
                 }
                 _ => {
