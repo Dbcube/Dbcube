@@ -1,18 +1,55 @@
-# schema-engine v1.1.2
+# schema-engine v2.0.0
 
-The **schema engine** powers DBCube's declarative schema workflow: it reads your
+The **schema engine** powers Dbcube's declarative schema workflow: it reads your
 `.cube` files and turns them into real database structure across MySQL,
 PostgreSQL, SQLite and MongoDB.
 
-## What's new in v1.1.2
+## What's new in v2.0.0
 
-- **`config.db` se crea siempre que se ejecute algo** — al aplicar triggers (y
-  cualquier operación que use la base de configuración local) el motor ahora crea
-  el directorio `.dbcube` y el archivo `config.db` si no existen todavía. Antes
-  solo se creaban al ejecutar `.cube` de tablas, por lo que aplicar un trigger en
-  un proyecto sin migraciones previas fallaba con
-  `unable to open database file` (SQLite code 14). El conector SQLite del config
-  usa ahora `create_if_missing`.
+**Vector columns are now part of the schema language.** A table stops being
+either relational or vectorial — it can be both, and the engine materializes it.
+
+- **New column types `vector` and `blob`.** A `vector` column declares its
+  dimension, and optionally a metric, an index method and the columns that feed
+  it:
+
+  ```ts
+  embedding: {
+    type: "vector";
+    dimension: 1536;                 // required — the per-column lock
+    metric: "cosine";                // cosine | euclidean | dotProduct
+    index: "hnsw";                   // hnsw | ivfflat | none
+    from: ["name", "description"];   // auto-embed source columns
+    model: "text-embedding-3-small";
+    sync: "auto";
+  };
+  ```
+
+- **What it generates on PostgreSQL** — `CREATE EXTENSION IF NOT EXISTS vector`
+  before the table, the column as `vector(<dimension>)`, and an ANN index after
+  it with the opclass derived from the metric (cosine → `vector_cosine_ops`,
+  euclidean → `vector_l2_ops`, dotProduct → `vector_ip_ops`). Both `table:fresh`
+  and `table:refresh` emit them.
+
+- **`dbcube_vectors_config`** — the engine persists one row per vector column
+  (dimension, metric, index type, `from`, model, sync) into the local config
+  database. This is the contract the ORM reads to auto-embed on insert/update
+  and to search the column; without it the declarative half would not exist.
+
+- **Vectors are PostgreSQL-only, and say so.** On another engine, or with the
+  dimension missing, `table:fresh` fails with an explicit error instead of
+  producing a table that would break at the first query.
+
+Everything is additive: a `.cube` without vector columns parses and behaves
+exactly as before.
+
+### Also included (from the unreleased v1.1.2 line)
+
+- **`config.db` is created whenever the engine runs.** Applying a trigger in a
+  project with no prior migration used to fail with `unable to open database
+  file` (SQLite code 14), because `.dbcube/config.db` was only created by table
+  operations. The config's SQLite connector now uses `create_if_missing`.
+- PostgreSQL seeder, autoincrement and `fresh` drop-order fixes.
 
 ## What's new in v1.1.1
 
@@ -41,10 +78,10 @@ PostgreSQL, SQLite and MongoDB.
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [schema-engine-v1.1.2-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-windows-x64.zip) |
-| Linux x64 | [schema-engine-v1.1.2-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-linux-x64.zip) |
-| macOS x64 (Intel) | [schema-engine-v1.1.2-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [schema-engine-v1.1.2-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v1.1.2-macos-arm64.zip) |
+| Windows x64 | [schema-engine-v2.0.0-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-windows-x64.zip) |
+| Linux x64 | [schema-engine-v2.0.0-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-linux-x64.zip) |
+| macOS x64 (Intel) | [schema-engine-v2.0.0-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [schema-engine-v2.0.0-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-macos-arm64.zip) |
 
 ## Install / update
 
@@ -52,19 +89,20 @@ The correct binary for your platform is fetched automatically, or explicitly:
 
 ```bash
 dbcube run download schema-engine          # latest
-dbcube run download schema-engine v1.1.2   # a specific version
+dbcube run download schema-engine v2.0.0   # a specific version
 ```
 
 ## Compatibility
 
 - Node.js 18+ · Windows x64, Linux x64, macOS x64 & arm64.
 - Works with MySQL, PostgreSQL, SQLite and MongoDB — local or cloud (TLS).
+- Vector columns require PostgreSQL with the `pgvector` extension available.
 
 ## Checksums (SHA-256)
 
 ```
-730dbf4616f392680240d3031bbacdfc651a7a62f2f0c92aea830e9f26afb544  schema-engine-v1.1.2-windows-x64.zip
-a81a916caaf1507fc9a2fdeb9f3dd8e37a6de45c4efc8fda55d7d4c32249ca91  schema-engine-v1.1.2-linux-x64.zip
-9e1f332cef640290e0e0ce8b1014ac1a7351582c2584f2d0e87a6c98a7c6d5e8  schema-engine-v1.1.2-macos-x64.zip
-ec0be562380a2f59d5a25c4d1429434f4b349177ddbcf5217a7337ffdadbe7a1  schema-engine-v1.1.2-macos-arm64.zip
+37156b6825207f6185007b9a3a6a4a062f9bacac26b1e9a3d249dbb778ab4f8c  schema-engine-v2.0.0-windows-x64.zip
+bd62c7ed4576afb6e5ddaadae975eb4850bd48786c0e68400c10e2abf98bf88c  schema-engine-v2.0.0-linux-x64.zip
+45356c4aee5ff7ba54350b0825c27bfd9709b646aa44aee6c1f73dfb6f1eb11d  schema-engine-v2.0.0-macos-x64.zip
+06ada769c58821e3c03642f5e5945ca128d48eebed628e48a1138dc01aadec54  schema-engine-v2.0.0-macos-arm64.zip
 ```
