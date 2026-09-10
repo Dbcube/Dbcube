@@ -20,6 +20,7 @@ const TYPE_MAP = {
     date: 'string', datetime: 'string', timestamp: 'string',
     boolean: 'boolean', bool: 'boolean',
     json: 'any',
+    vector: 'number[]', blob: 'Buffer | Uint8Array',
 };
 
 function collectTableCubes(dir, acc = []) {
@@ -80,11 +81,23 @@ function parseCube(content) {
         const hasDefault = /defaultValue\s*:/.test(def) || /"autoincrement"/.test(options);
         const isComputed = /@compute/.test(def);
 
+        // Columna vectorial con auto-embed (`from` + sync != manual): el ORM llena
+        // el embedding en insert/update → opcional en el tipo New<Tabla>.
+        const isVector = cubeType === 'vector';
+        const hasFrom = /\bfrom\s*:\s*\[/.test(def);
+        const isManual = /sync\s*:\s*"manual"/.test(def);
+        const isAutoVector = isVector && hasFrom && !isManual;
+
+        let comment = null;
+        if (isComputed) comment = 'computed field (read-only, requires useComputes())';
+        else if (isAutoVector) comment = 'vector — auto-embedded from source columns on insert/update';
+        else if (isVector) comment = 'vector embedding';
+
         columns.push({
             name: colName,
             tsType: notNull ? tsType : `${tsType} | null`,
-            optional: !notNull || hasDefault || isComputed,
-            comment: isComputed ? 'computed field (read-only, requires useComputes())' : null,
+            optional: !notNull || hasDefault || isComputed || isAutoVector,
+            comment,
         });
     }
 
