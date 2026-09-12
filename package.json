@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/rag",
-  "version": "6.0.0",
+  "version": "2.1.0",
   "description": "RAG orchestration for Dbcube: composes @dbcube/ai (providers) and @dbcube/vector (stores) into the killer methods — add/import, search(text), answer(question) with sources, and chat(). The L3 layer of the Dbcube Data + AI ORM.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -29,8 +29,8 @@
   "author": "Albert Araya",
   "license": "MIT",
   "peerDependencies": {
-    "@dbcube/ai": "^6.0.0",
-    "@dbcube/vector": "^6.0.0"
+    "@dbcube/ai": "^2.1.0",
+    "@dbcube/vector": "^2.1.0"
   },
   "files": [
     "dist/**/*"
