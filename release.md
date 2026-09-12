@@ -1,4 +1,4 @@
-# query-engine v2.0.0
+# query-engine v2.1.0
 
 **The Data + AI release.** Dbcube stops being only an ORM: a table can now carry
 a `vector` column and be searched semantically with the same builder you already
@@ -53,10 +53,10 @@ The full picture — including why the real cure is a graceful shutdown — is o
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [query-engine-v2.0.0-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-windows-x64.zip) |
-| Linux x64 | [query-engine-v2.0.0-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-linux-x64.zip) |
-| macOS x64 (Intel) | [query-engine-v2.0.0-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [query-engine-v2.0.0-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.0.0-macos-arm64.zip) |
+| Windows x64 | [query-engine-v2.1.0-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.0-windows-x64.zip) |
+| Linux x64 | [query-engine-v2.1.0-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.0-linux-x64.zip) |
+| macOS x64 (Intel) | [query-engine-v2.1.0-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.0-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [query-engine-v2.1.0-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.0-macos-arm64.zip) |
 
 Each ZIP carries three artifacts: the standalone executable (versioned), the
 embedded FFI library and the napi addon (both unversioned — the loader resolves
@@ -69,7 +69,7 @@ explicitly:
 
 ```bash
 dbcube run download query-engine          # latest
-dbcube run download query-engine v2.0.0   # a specific version
+dbcube run download query-engine v2.1.0   # a specific version
 ```
 
 ## Compatibility
@@ -84,8 +84,8 @@ dbcube run download query-engine v2.0.0   # a specific version
 ## Checksums (SHA-256)
 
 ```
-86b0ea2611783536db4b998632f6bec0bcf30c70bba5b8847179bf31cb150257  query-engine-v2.0.0-windows-x64.zip
-a89246eba28198a69f64a2680dca6e07cf224c7b97013ef7443be3df33bf6185  query-engine-v2.0.0-linux-x64.zip
-1fd6cb1d27ca2c78aa1f8bcde3ba2caa9ef5f8664aab94181b2a7b6a83f0efe5  query-engine-v2.0.0-macos-x64.zip
-8a4a9e309d53f1f1a3e597f006e4e8518445f4903412c9f91347eb24b5354454  query-engine-v2.0.0-macos-arm64.zip
+f044c695b37b5e86863b9669d97dcd625072e0afb5d57be1db57e5a99b6fa62b  query-engine-v2.1.0-windows-x64.zip
+be1466f3a1e78df0e1bb967fa11bace70558bf7b7a116dc42854d13aceaf301c  query-engine-v2.1.0-linux-x64.zip
+b60535edd1d5d60dad71242eeb78917624455fbfa49c93c100ba5ebb9e62f108  query-engine-v2.1.0-macos-x64.zip
+6db89058bfd8f30d28f217059055be53dd9934c72b8cd23ecbbe44acd1907b07  query-engine-v2.1.0-macos-arm64.zip
 ```
