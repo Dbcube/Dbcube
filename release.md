@@ -1,10 +1,10 @@
-# schema-engine v2.0.0
+# schema-engine v2.1.0
 
 The **schema engine** powers Dbcube's declarative schema workflow: it reads your
 `.cube` files and turns them into real database structure across MySQL,
 PostgreSQL, SQLite and MongoDB.
 
-## What's new in v2.0.0
+## What's new in v2.1.0
 
 **Vector columns are now part of the schema language.** A table stops being
 either relational or vectorial — it can be both, and the engine materializes it.
@@ -93,10 +93,10 @@ exactly as before.
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [schema-engine-v2.0.0-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-windows-x64.zip) |
-| Linux x64 | [schema-engine-v2.0.0-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-linux-x64.zip) |
-| macOS x64 (Intel) | [schema-engine-v2.0.0-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [schema-engine-v2.0.0-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.0.0-macos-arm64.zip) |
+| Windows x64 | [schema-engine-v2.1.0-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.1.0-windows-x64.zip) |
+| Linux x64 | [schema-engine-v2.1.0-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.1.0-linux-x64.zip) |
+| macOS x64 (Intel) | [schema-engine-v2.1.0-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.1.0-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [schema-engine-v2.1.0-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/schema-engine/schema-engine-v2.1.0-macos-arm64.zip) |
 
 ## Install / update
 
@@ -104,7 +104,7 @@ The correct binary for your platform is fetched automatically, or explicitly:
 
 ```bash
 dbcube run download schema-engine          # latest
-dbcube run download schema-engine v2.0.0   # a specific version
+dbcube run download schema-engine v2.1.0   # a specific version
 ```
 
 ## Compatibility
@@ -116,8 +116,8 @@ dbcube run download schema-engine v2.0.0   # a specific version
 ## Checksums (SHA-256)
 
 ```
-1d83fc5745124d9c5d54a192ce29cf79943aeca1a4817fc1d822e4de8c8c9e04  schema-engine-v2.0.0-windows-x64.zip
-db3a8f862ad1d0bde98c3cc9fb479eb4b954326124f72ecbb9a4122f1e735f2d  schema-engine-v2.0.0-linux-x64.zip
-70307c45034fb4acd2ce5eee6847e01c77b1e662d904763414a3cc3d02e5b461  schema-engine-v2.0.0-macos-x64.zip
-a2952564ead222592f3b281c914eb4871d751eab059b87911a9b56fa3f2cd7f4  schema-engine-v2.0.0-macos-arm64.zip
+d620293ea060db46dd7c048285713bdb2b68e8cac11281479bffcfb4000c5b8e  schema-engine-v2.1.0-windows-x64.zip
+4b9bb7ceceaef4a3c7fd8162dad6532789172877b4c25e5acb9c032ba288b040  schema-engine-v2.1.0-linux-x64.zip
+79ef98a21629446ab75238e60fbcda1cd8dacf931e473b9e73bdc47a51e34cd9  schema-engine-v2.1.0-macos-x64.zip
+515737b779775e61afb5a8b1b1c7b354757d20e535d4aaa24f884d642fd77ae1  schema-engine-v2.1.0-macos-arm64.zip
 ```
