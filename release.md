@@ -43,6 +43,21 @@ either relational or vectorial — it can be both, and the engine materializes i
 Everything is additive: a `.cube` without vector columns parses and behaves
 exactly as before.
 
+### Fixed
+
+- **Boolean `defaultValue` no longer breaks PostgreSQL.** A column declared
+  `{ type: "boolean"; defaultValue: "false" }` generated `DEFAULT 0`, which
+  PostgreSQL rejects outright ("column is of type boolean but default
+  expression is of type integer") because it has a real BOOLEAN type and no
+  implicit cast from integer. It now emits `DEFAULT TRUE` / `DEFAULT FALSE` on
+  PostgreSQL and keeps `1` / `0` on MySQL and SQLite, which have no boolean type
+  of their own.
+- **`description` is optional in `@meta` again.** `@meta({ name: "users"; });`
+  did not match the parser, so the table name came out empty and the engine
+  emitted `CREATE TABLE  (...)` — a syntax error that named no table. A missing
+  name is now a clear error at parse time instead of invalid SQL at execution
+  time, and the properties may appear in any order.
+
 ### Also included (from the unreleased v1.1.2 line)
 
 - **`config.db` is created whenever the engine runs.** Applying a trigger in a
@@ -101,8 +116,8 @@ dbcube run download schema-engine v2.0.0   # a specific version
 ## Checksums (SHA-256)
 
 ```
-37156b6825207f6185007b9a3a6a4a062f9bacac26b1e9a3d249dbb778ab4f8c  schema-engine-v2.0.0-windows-x64.zip
-bd62c7ed4576afb6e5ddaadae975eb4850bd48786c0e68400c10e2abf98bf88c  schema-engine-v2.0.0-linux-x64.zip
-45356c4aee5ff7ba54350b0825c27bfd9709b646aa44aee6c1f73dfb6f1eb11d  schema-engine-v2.0.0-macos-x64.zip
-06ada769c58821e3c03642f5e5945ca128d48eebed628e48a1138dc01aadec54  schema-engine-v2.0.0-macos-arm64.zip
+1d83fc5745124d9c5d54a192ce29cf79943aeca1a4817fc1d822e4de8c8c9e04  schema-engine-v2.0.0-windows-x64.zip
+db3a8f862ad1d0bde98c3cc9fb479eb4b954326124f72ecbb9a4122f1e735f2d  schema-engine-v2.0.0-linux-x64.zip
+70307c45034fb4acd2ce5eee6847e01c77b1e662d904763414a3cc3d02e5b461  schema-engine-v2.0.0-macos-x64.zip
+a2952564ead222592f3b281c914eb4871d751eab059b87911a9b56fa3f2cd7f4  schema-engine-v2.0.0-macos-arm64.zip
 ```

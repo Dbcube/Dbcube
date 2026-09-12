@@ -126,14 +126,36 @@ impl ColumnProcessor {
             database = captures[1].to_string();
         }
 
-        // Extraer nombre de la tabla y descripción
-        let table_regex = Regex::new(
-            r#"(?s)@meta\s*\(\s*\{\s*name:\s*"([^"]+)"\s*;\s*description:\s*"([^"]+)"\s*;\s*\}\s*\)\s*;"#,
-        )
-        .unwrap();
-        if let Some(captures) = table_regex.captures(content) {
-            table = captures[1].to_string();
-            table_description = captures[2].to_string();
+        // Extraer nombre de la tabla y descripcion.
+        //
+        // Se lee primero el bloque @meta entero y luego cada propiedad por
+        // separado. Antes un unico regex exigia name Y description seguidos y en
+        // ese orden: un `@meta({ name: "x"; });` legitimo (description es
+        // opcional) no casaba, el nombre se quedaba vacio y el motor acababa
+        // generando `CREATE TABLE  (...)` -> "syntax error at or near (".
+        let meta_regex = Regex::new(r#"(?s)@meta\s*\(\s*\{(.*?)\}\s*\)\s*;"#).unwrap();
+        if let Some(captures) = meta_regex.captures(content) {
+            let meta_body = captures[1].to_string();
+
+            let name_regex = Regex::new(r#"(?s)\bname\s*:\s*"([^"]*)""#).unwrap();
+            if let Some(name_captures) = name_regex.captures(&meta_body) {
+                table = name_captures[1].trim().to_string();
+            }
+
+            let description_regex = Regex::new(r#"(?s)\bdescription\s*:\s*"([^"]*)""#).unwrap();
+            if let Some(description_captures) = description_regex.captures(&meta_body) {
+                table_description = description_captures[1].to_string();
+            }
+        }
+
+        // Sin nombre no hay tabla que crear. Fallar aqui, con el fichero delante,
+        // en vez de emitir un CREATE TABLE sin nombre que solo revienta al llegar
+        // a la base con un error de sintaxis que no señala a nada.
+        if table.is_empty() {
+            return Err(
+                "Error: falta el nombre de la tabla. Declara @meta({ name: \"mi_tabla\"; }); en el .cube."
+                    .to_string(),
+            );
         }
 
         // Extraer columnas
@@ -1375,5 +1397,72 @@ struct ComputeManager;
 impl ComputeManager {
     fn new() -> Self {
         ComputeManager
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COLUMNS: &str = r#"
+@columns({
+  id: { type: "int"; options: ["primary", "autoincrement"]; };
+});
+"#;
+
+    fn parse(meta: &str) -> Result<ParsedSchema, String> {
+        let contenido = format!("@database(\"app\");\n{}\n{}", meta, COLUMNS);
+        ColumnProcessor::new().parse_column(&contenido)
+    }
+
+    /// `description` es opcional. Cuando el regex exigia name Y description
+    /// seguidos, un @meta con solo el nombre no casaba: el nombre se quedaba
+    /// vacio y se acababa generando `CREATE TABLE  (...)`, que PostgreSQL
+    /// rechaza con "syntax error at or near (" sin decir de que tabla habla.
+    #[test]
+    fn meta_sin_description_conserva_el_nombre() {
+        let esquema = parse(r#"@meta({ name: "solo_nombre"; });"#).expect("deberia parsear");
+        assert_eq!(esquema.table, "solo_nombre");
+        assert_eq!(esquema.table_description, "");
+    }
+
+    #[test]
+    fn meta_con_description_sigue_funcionando() {
+        let esquema = parse(r#"@meta({ name: "users"; description: "Cuentas"; });"#)
+            .expect("deberia parsear");
+        assert_eq!(esquema.table, "users");
+        assert_eq!(esquema.table_description, "Cuentas");
+    }
+
+    /// El orden de las propiedades no deberia importar.
+    #[test]
+    fn meta_admite_las_propiedades_en_cualquier_orden() {
+        let esquema = parse(r#"@meta({ description: "Cuentas"; name: "users"; });"#)
+            .expect("deberia parsear");
+        assert_eq!(esquema.table, "users");
+        assert_eq!(esquema.table_description, "Cuentas");
+    }
+
+    /// Multilinea, que es como se escribe en la practica.
+    #[test]
+    fn meta_multilinea() {
+        let esquema = parse("@meta({\n    name: \"products\";\n    description: \"Catalogo\";\n});")
+            .expect("deberia parsear");
+        assert_eq!(esquema.table, "products");
+        assert_eq!(esquema.table_description, "Catalogo");
+    }
+
+    /// Sin nombre no hay tabla: mejor fallar con el fichero delante que emitir
+    /// un CREATE TABLE sin nombre y que el error salte en la base de datos.
+    #[test]
+    fn sin_nombre_falla_con_mensaje_util() {
+        let error = parse(r#"@meta({ description: "sin nombre"; });"#)
+            .expect_err("deberia fallar");
+        assert!(error.contains("nombre"), "mensaje poco claro: {}", error);
+
+        let error = ColumnProcessor::new()
+            .parse_column(&format!("@database(\"app\");\n{}", COLUMNS))
+            .expect_err("sin @meta deberia fallar");
+        assert!(error.contains("nombre"), "mensaje poco claro: {}", error);
     }
 }

@@ -235,7 +235,7 @@ impl QueryGenerator {
                     },
                     if let Some(default) = &column.default {
                         if !default.is_null() {
-                            format!(" DEFAULT {}", self.format_default_value(default))
+                            format!(" DEFAULT {}", self.format_default_value(default, database_type))
                         } else {
                             String::new()
                         }
@@ -295,7 +295,7 @@ impl QueryGenerator {
                                 | "TINYBLOB" | "MEDIUMBLOB" | "LONGBLOB"
                         );
                         if !is_no_default_type {
-                            col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                            col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default, database_type)));
                         }
                     }
                 }
@@ -335,7 +335,7 @@ impl QueryGenerator {
                 if let Some(default) = &column.default {
                     if !default.is_null() {
                         col_def
-                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default, database_type)));
                     }
                 }
 
@@ -493,7 +493,7 @@ impl QueryGenerator {
 
                 if let Some(default) = &column.default {
                     if !default.is_null() {
-                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default, database_type)));
                     }
                 }
 
@@ -520,7 +520,7 @@ impl QueryGenerator {
 
                 if let Some(default) = &column.default {
                     if !default.is_null() {
-                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default, database_type)));
                     }
                 }
 
@@ -541,7 +541,7 @@ impl QueryGenerator {
 
                 if let Some(default) = &column.default {
                     if !default.is_null() {
-                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                        col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default, database_type)));
                     }
                 }
 
@@ -551,7 +551,7 @@ impl QueryGenerator {
         }
     }
 
-    fn format_default_value(&self, value: &serde_json::Value) -> String {
+    fn format_default_value(&self, value: &serde_json::Value, database_type: &str) -> String {
         match value {
             serde_json::Value::String(s) => {
                 // Funciones SQL especiales que no deben entrecomillarse
@@ -564,10 +564,16 @@ impl QueryGenerator {
             },
             serde_json::Value::Number(n) => n.to_string(),
             serde_json::Value::Bool(b) => {
-                // Convertir booleanos a formato SQL apropiado
-                // MySQL/SQLite: 0 o 1 para TINYINT/INTEGER
-                // PostgreSQL soporta TRUE/FALSE directamente
-                if *b { "1" } else { "0" }.to_string()
+                // PostgreSQL tiene un BOOLEAN de verdad y NO castea de integer a
+                // boolean: `DEFAULT 0` sobre una columna boolean revienta el
+                // CREATE TABLE con "is of type boolean but default expression is
+                // of type integer". MySQL y SQLite no tienen tipo booleano propio
+                // (TINYINT(1) / INTEGER) y esperan 1/0. Un unico literal no sirve
+                // para los dos mundos, asi que depende del motor.
+                match database_type {
+                    "postgresql" | "postgres" => if *b { "TRUE" } else { "FALSE" }.to_string(),
+                    _ => if *b { "1" } else { "0" }.to_string(),
+                }
             },
             serde_json::Value::Null => "NULL".to_string(),
             _ => format!("'{}'", value.to_string().replace("'", "''")),
@@ -755,7 +761,7 @@ impl QueryGenerator {
                 if let Some(default) = &column.default {
                     if !default.is_null() {
                         col_def
-                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                            .push_str(&format!(" DEFAULT {}", self.format_default_value(default, "sqlite")));
                     }
                 }
 
@@ -914,7 +920,7 @@ impl QueryGenerator {
                                 | "TINYBLOB" | "MEDIUMBLOB" | "LONGBLOB"
                         );
                         if !is_no_default_type {
-                            col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                            col_def.push_str(&format!(" DEFAULT {}", self.format_default_value(default, "mysql")));
                         }
                     }
                 }
@@ -1105,7 +1111,7 @@ impl QueryGenerator {
                     if let Some(default) = &column.default {
                         if !default.is_null() {
                             col_def
-                                .push_str(&format!(" DEFAULT {}", self.format_default_value(default)));
+                                .push_str(&format!(" DEFAULT {}", self.format_default_value(default, "postgresql")));
                         }
                     }
                 }
@@ -1785,5 +1791,91 @@ impl QueryGenerator {
         }
 
         Ok((config_operations, regular_operations))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DML de una tabla con una columna booleana que lleva `defaultValue`.
+    fn dml_con_boolean_default(valor: bool) -> String {
+        serde_json::json!([{
+            "operation": "create_table",
+            "target": "engines",
+            "data": {
+                "definition": {
+                    "columns": {
+                        "id": { "name": "id", "type": "INTEGER", "nullable": false,
+                                "primary": true, "auto_increment": true },
+                        "is_available": { "name": "is_available", "type": "BOOLEAN",
+                                          "nullable": false, "default": valor }
+                    },
+                    "constraints": { "primary_keys": ["id"], "foreign_keys": [],
+                                     "unique_constraints": [], "indexes": [] }
+                },
+                "database": "control"
+            },
+            "conditions": null
+        }]).to_string()
+    }
+
+    fn sql_para(motor: &str, valor: bool) -> String {
+        QueryGenerator::new()
+            .generate_queries(&dml_con_boolean_default(valor), motor)
+            .expect("la generacion no deberia fallar")
+            .join(" ")
+    }
+
+    /// PostgreSQL tiene un BOOLEAN real y NO castea integer -> boolean. Emitir
+    /// `DEFAULT 0` rompia el CREATE TABLE entero con
+    /// "column is of type boolean but default expression is of type integer",
+    /// y en `table:refresh` el fallo ademas pasaba desapercibido.
+    #[test]
+    fn postgresql_emite_true_false_en_defaults_booleanos() {
+        let sql = sql_para("postgresql", false);
+        assert!(sql.contains("DEFAULT FALSE"), "se esperaba DEFAULT FALSE en: {}", sql);
+        assert!(!sql.contains("DEFAULT 0"), "PostgreSQL no admite DEFAULT 0 en boolean: {}", sql);
+
+        let sql = sql_para("postgresql", true);
+        assert!(sql.contains("DEFAULT TRUE"), "se esperaba DEFAULT TRUE en: {}", sql);
+        assert!(!sql.contains("DEFAULT 1"), "PostgreSQL no admite DEFAULT 1 en boolean: {}", sql);
+    }
+
+    /// MySQL y SQLite no tienen tipo booleano propio (TINYINT(1) / INTEGER):
+    /// ahi 1/0 es lo correcto y no debe cambiar.
+    #[test]
+    fn mysql_y_sqlite_siguen_usando_uno_y_cero() {
+        for motor in ["mysql", "sqlite"] {
+            let sql = sql_para(motor, true);
+            assert!(sql.contains("DEFAULT 1"), "{}: se esperaba DEFAULT 1 en: {}", motor, sql);
+
+            let sql = sql_para(motor, false);
+            assert!(sql.contains("DEFAULT 0"), "{}: se esperaba DEFAULT 0 en: {}", motor, sql);
+        }
+    }
+
+    /// El alias corto `postgres` viaja en la config de algunos proyectos; debe
+    /// comportarse igual que `postgresql` o el arreglo se cae por un lado.
+    #[test]
+    fn el_alias_postgres_se_comporta_igual() {
+        let generador = QueryGenerator::new();
+        assert_eq!(generador.format_default_value(&serde_json::json!(true), "postgres"), "TRUE");
+        assert_eq!(generador.format_default_value(&serde_json::json!(false), "postgres"), "FALSE");
+        assert_eq!(generador.format_default_value(&serde_json::json!(true), "postgresql"), "TRUE");
+    }
+
+    /// Los defaults no booleanos no se tocan: mismo resultado en todos los motores.
+    #[test]
+    fn los_demas_defaults_no_cambian_por_motor() {
+        let g = QueryGenerator::new();
+        for motor in ["postgresql", "mysql", "sqlite"] {
+            assert_eq!(g.format_default_value(&serde_json::json!(42), motor), "42");
+            assert_eq!(g.format_default_value(&serde_json::json!("hola"), motor), "'hola'");
+            assert_eq!(g.format_default_value(&serde_json::json!("CURRENT_TIMESTAMP"), motor), "CURRENT_TIMESTAMP");
+            assert_eq!(g.format_default_value(&serde_json::json!(null), motor), "NULL");
+            // comillas simples escapadas (no romper el SQL ni abrir inyeccion)
+            assert_eq!(g.format_default_value(&serde_json::json!("O'Brien"), motor), "'O''Brien'");
+        }
     }
 }

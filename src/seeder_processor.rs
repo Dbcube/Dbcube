@@ -582,10 +582,19 @@ mod tests {
         let queries = seeder.execute_seeder(file_path.to_str().unwrap()).unwrap();
 
         assert_eq!(queries.len(), 1);
-        // Verificar que la query contiene UUID, name y age
-        assert!(queries[0].contains("INSERT INTO users (uuid, name, age) VALUES"));
-        assert!(queries[0].contains("'John', '25'"));
-        // El UUID será generado automáticamente, así que solo verificamos que existe
-        assert!(queries[0].starts_with("INSERT INTO users (uuid, name, age) VALUES ('"));
+        // En MySQL tabla y columnas van escapadas con backticks: `users`, `uuid`...
+        // (el test daba por buena la forma sin escapar y llevaba tiempo en rojo).
+        assert!(
+            queries[0].starts_with("INSERT INTO `users` (`uuid`, `name`, `age`) VALUES ('"),
+            "query inesperada: {}",
+            queries[0]
+        );
+        assert!(queries[0].contains("'John', '25'"), "query inesperada: {}", queries[0]);
+        // El UUID se genera solo; basta con comprobar que ocupa la primera columna.
+        assert!(
+            queries[0].contains("VALUES ('") && queries[0].ends_with("');"),
+            "query inesperada: {}",
+            queries[0]
+        );
     }
 }
