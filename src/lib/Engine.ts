@@ -220,11 +220,30 @@ class Engine {
             let stderrBuffer = '';
             let isResolved = false;
 
+            // Un binario puede emitir VARIAS respuestas en una misma ejecucion:
+            // 'execute --mode refresh' imprime primero el 200 de
+            // create_database_if_not_exists y solo despues el veredicto real. Si
+            // nos quedaramos con la primera, un fallo de DDL se reportaria como
+            // exito y el esquema quedaria a medias sin que nadie se enterase.
+            // Por eso se acumulan: gana el primer ERROR visto y, si no hubo
+            // ninguno, la ULTIMA respuesta, que es el veredicto final del proceso.
+            let lastResponse: ResponseEngine | null = null;
+            let firstErrorResponse: ResponseEngine | null = null;
+
+            const verdict = (): ResponseEngine | null => firstErrorResponse ?? lastResponse;
+
             const timeoutId = setTimeout(() => {
                 if (!isResolved) {
-                    isResolved = true;
                     child.kill();
-                    reject(new Error('Process timeout'));
+                    // Si ya hubo veredicto vale mas que el timeout: el proceso
+                    // hizo el trabajo aunque tardara en cerrar.
+                    const pending = verdict();
+                    if (pending) {
+                        resolveOnce(pending);
+                    } else {
+                        isResolved = true;
+                        reject(new Error('Process timeout'));
+                    }
                 }
             }, this.timeout);
 
@@ -245,19 +264,26 @@ class Engine {
                     buffer = buffer.slice(idx + 1);
                     const marker = line.indexOf('PROCESS_RESPONSE:');
                     if (marker === -1) continue;
+                    let parsed: ResponseEngine;
                     try {
                         const response: ProcessResponse = JSON.parse(line.slice(marker + 'PROCESS_RESPONSE:'.length));
-                        resolveOnce({
+                        parsed = {
                             status: response.status,
                             message: response.message,
                             data: response.data
-                        });
+                        };
                     } catch (error) {
-                        resolveOnce({
+                        parsed = {
                             status: 500,
                             message: 'Failed to parse response JSON',
                             data: null
-                        });
+                        };
+                    }
+                    // No se resuelve aqui: el proceso puede emitir mas respuestas
+                    // y la que manda es el veredicto (primer error, o la ultima).
+                    lastResponse = parsed;
+                    if (parsed.status >= 400 && !firstErrorResponse) {
+                        firstErrorResponse = parsed;
                     }
                 }
                 return buffer;
@@ -290,7 +316,10 @@ class Engine {
             child.on('close', (code) => {
                 clearTimeout(timeoutId);
                 if (!isResolved) {
-                    resolveOnce({
+                    // El veredicto del binario manda sobre el codigo de salida:
+                    // algunos terminan en 0 tras haber reportado un error.
+                    const decided = verdict();
+                    resolveOnce(decided ?? {
                         status: code === 0 ? 200 : 500,
                         message: code === 0 ? 'Process completed' : `Process exited with code ${code}`,
                         data: null

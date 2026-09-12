@@ -528,6 +528,17 @@ export class TableProcessor {
 
   static async saveQuery(table_ref: string, database_ref: string, struct: string): Promise<void> {
 
+    // Sin estructura no hay nada que registrar. Antes se seguia adelante: el
+    // DELETE se llevaba la fila buena y el INSERT con struct NULL fallaba contra
+    // el NOT NULL, en silencio. Resultado: el registro se vaciaba solo y el
+    // refresh perdia la capacidad de calcular diferencias.
+    if (!struct) {
+      if (process.env.DBCUBE_DEBUG === '1') {
+        console.error(`saveQuery: sin estructura para ${database_ref}.${table_ref}; se conserva la registrada`);
+      }
+      return;
+    }
+
     if (await DbConfig.ifExist()) {
       await DbConfig.connect()
       try {
@@ -535,7 +546,10 @@ export class TableProcessor {
 
         // Verificar si la tabla computes existe antes de intentar acceder a ella
         const tableExistsQuery = `INSERT INTO dbcube_schemas_config (table_ref, database_ref, struct) VALUES (?, ?, ?)`;
-        await DbConfig.queryWithParameters(tableExistsQuery, [table_ref, database_ref, struct]);
+        const inserted = await DbConfig.queryWithParameters(tableExistsQuery, [table_ref, database_ref, struct]);
+        if (inserted.status !== 'success' && process.env.DBCUBE_DEBUG === '1') {
+          console.error(`saveQuery: no se pudo registrar ${database_ref}.${table_ref}: ${inserted.message}`);
+        }
       } catch (error) {
         if (process.env.DBCUBE_DEBUG === '1') console.error('Error fetching computed fields:', error);
       }
