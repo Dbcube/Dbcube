@@ -14,6 +14,15 @@ This Visual Studio Code extension provides comprehensive support for [Dbcube](ht
 - Contextual operator suggestions (`=`, `!=`, `>`, `<`, `IS NULL`, `IS NOT NULL`, etc.)
 - Tab completion with parameter placeholders
 
+### 🤖 **Data + AI (vector search & RAG)**
+- Completion, hover and snippets for the AI methods: `search`, `vector`,
+  `similarTo`, `topK`, `minScore`, `metric`, `withScore`, `reEmbed`, `add`,
+  `import`, `importDirectory`, `answer`, `chat`, `clearEmbeddings`
+- Snippet prefixes: `dbcube-ai-configure`, `dbcube-search`,
+  `dbcube-search-hybrid`, `dbcube-similar`, `dbcube-add`, `dbcube-import`,
+  `dbcube-import-dir`, `dbcube-answer`, `dbcube-chat`
+- Learn more: [dbcube.dev/ai/overview](https://dbcube.dev/ai/overview)
+
 ### 📖 **Rich Documentation on Hover**
 - Detailed method descriptions with examples
 - Parameter information with types

@@ -23,6 +23,93 @@ interface MethodDocumentation {
 
 export class DbcubeHoverProvider implements vscode.HoverProvider {
     private methodDocs: { [key: string]: MethodDocumentation } = {
+        'search': {
+            name: 'search',
+            description: 'Data + AI: semantic search. Embeds the text and ranks rows by similarity on the table\'s vector column. Returns your full rows. Combine with .where() for hybrid search.',
+            parameters: [
+                { name: 'text', type: 'string', description: 'The query text to embed and search for' }
+            ],
+            returns: { type: 'Table', description: 'Chainable — call .topK()/.minScore()/.withScore() then .get()' },
+            examples: [
+                { title: 'Hybrid semantic search', code: `const results = await db.table('products')\n  .where('price', '<', 100)\n  .search('silent gaming mouse')\n  .topK(10).withScore()\n  .get();` }
+            ]
+        },
+        'answer': {
+            name: 'answer',
+            description: 'Data + AI (RAG): retrieves the most relevant document chunks, grounds the model on them, and returns the answer with cited sources.',
+            parameters: [
+                { name: 'question', type: 'string', description: 'The question to answer from the collection' }
+            ],
+            returns: { type: 'Promise<{ answer: string; sources: Source[] }>', description: 'The grounded answer and the sources used' },
+            examples: [
+                { title: 'Answer with sources', code: `const { answer, sources } = await db.table('docs')\n  .answer('How do migrations work?');` }
+            ]
+        },
+        'chat': {
+            name: 'chat',
+            description: 'Data + AI (RAG): starts a stateful conversation over the collection. Each ask() retrieves fresh context and keeps history.',
+            parameters: [],
+            returns: { type: 'ChatSession', description: 'Session with .ask(question), .messages and .reset()' },
+            examples: [
+                { title: 'Conversation with memory', code: `const chat = db.table('docs').chat();\nawait chat.ask('How do I create a relation?');\nawait chat.ask('And the pivot table?');` }
+            ]
+        },
+        'import': {
+            name: 'import',
+            description: 'Data + AI (RAG): imports a file (txt/md/html/csv/pdf/docx), extracts its text, chunks, embeds and stores it. PDF/DOCX need pdf-parse/mammoth.',
+            parameters: [
+                { name: 'filePath', type: 'string', description: 'Path to the file to import' },
+                { name: 'options', type: '{ metadata? }', description: 'Optional metadata attached to every chunk', optional: true }
+            ],
+            returns: { type: 'Promise<{ source: string; chunks: number }>', description: 'The source name and number of chunks stored' },
+            examples: [
+                { title: 'Import a PDF', code: `await db.table('docs').import('./manual.pdf');` }
+            ]
+        },
+        'importDirectory': {
+            name: 'importDirectory',
+            description: 'Data + AI (RAG): imports every supported file in a folder (recursive). Unsupported files are listed in `skipped`, not thrown.',
+            parameters: [
+                { name: 'dirPath', type: 'string', description: 'Folder to import' },
+                { name: 'options', type: '{ recursive?, metadata? }', description: 'Recurse (default true) and per-chunk metadata', optional: true }
+            ],
+            returns: { type: 'Promise<{ files, chunks, skipped, imported }>', description: 'Summary of the import' },
+            examples: [
+                { title: 'Import a whole folder', code: `const res = await db.table('docs').importDirectory('./docs');` }
+            ]
+        },
+        'add': {
+            name: 'add',
+            description: 'Data + AI (RAG): chunks, embeds and stores raw text in the collection.',
+            parameters: [
+                { name: 'text', type: 'string', description: 'The text to ingest' },
+                { name: 'options', type: '{ source?, metadata? }', description: 'Stable source id and filterable metadata', optional: true }
+            ],
+            returns: { type: 'Promise<number>', description: 'Number of chunks stored' },
+            examples: [
+                { title: 'Add text', code: `await db.table('docs').add(text, { source: 'manual.md' });` }
+            ]
+        },
+        'similarTo': {
+            name: 'similarTo',
+            description: 'Data + AI: finds rows similar to an existing one (excludes itself), using its vector.',
+            parameters: [
+                { name: 'id', type: 'string | number', description: 'The id of the reference row' }
+            ],
+            returns: { type: 'Table', description: 'Chainable — call .topK() then .get()' },
+            examples: [
+                { title: 'Related rows', code: `const related = await db.table('products').similarTo(id).topK(5).get();` }
+            ]
+        },
+        'reEmbed': {
+            name: 'reEmbed',
+            description: 'Data + AI: rebuilds the vector column\'s embeddings (backfill). Scope with .where().',
+            parameters: [],
+            returns: { type: 'Promise<number>', description: 'Number of rows re-embedded' },
+            examples: [
+                { title: 'Backfill after adding a column', code: `await db.table('products').reEmbed();` }
+            ]
+        },
         'select': {
             name: 'select',
             description: 'Specifies the columns to select in a SELECT query. If no columns are provided, selects all columns (*).',

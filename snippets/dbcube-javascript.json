@@ -1,4 +1,78 @@
 {
+  "Dbcube AI Configure": {
+    "prefix": "dbcube-ai-configure",
+    "body": [
+      "const { AI } = require('@dbcube/ai');",
+      "AI.configure({ provider: '${1|openai,anthropic,ollama,mock|}', apiKey: process.env.${2:OPENAI_API_KEY} });"
+    ],
+    "description": "Configure the Dbcube AI provider once"
+  },
+  "Dbcube Semantic Search": {
+    "prefix": "dbcube-search",
+    "body": [
+      "const ${1:results} = await db.table('${2:products}')",
+      "  .search('${3:query text}')",
+      "  .topK(${4:10})",
+      "  .withScore()",
+      "  .get();"
+    ],
+    "description": "Semantic search on a vector column (returns full rows)"
+  },
+  "Dbcube Hybrid Search": {
+    "prefix": "dbcube-search-hybrid",
+    "body": [
+      "const ${1:results} = await db.table('${2:products}')",
+      "  .where('${3:price}', '<', ${4:100})",
+      "  .search('${5:query text}')",
+      "  .topK(${6:10})",
+      "  .get();"
+    ],
+    "description": "Hybrid search: SQL where + semantic ranking"
+  },
+  "Dbcube Similar To": {
+    "prefix": "dbcube-similar",
+    "body": [
+      "const ${1:related} = await db.table('${2:products}').similarTo(${3:id}).topK(${4:5}).get();"
+    ],
+    "description": "Find rows similar to an existing one"
+  },
+  "Dbcube RAG Add": {
+    "prefix": "dbcube-add",
+    "body": [
+      "await db.table('${1:docs}').add(${2:text}, { source: '${3:doc.md}', metadata: { ${4:lang: 'en'} } });"
+    ],
+    "description": "RAG: chunk + embed + store text"
+  },
+  "Dbcube RAG Import": {
+    "prefix": "dbcube-import",
+    "body": [
+      "await db.table('${1:docs}').import('${2:./manual.pdf}');"
+    ],
+    "description": "RAG: import a file (txt/md/html/csv/pdf/docx)"
+  },
+  "Dbcube RAG Import Directory": {
+    "prefix": "dbcube-import-dir",
+    "body": [
+      "const ${1:res} = await db.table('${2:docs}').importDirectory('${3:./docs}');"
+    ],
+    "description": "RAG: import every supported file in a folder"
+  },
+  "Dbcube RAG Answer": {
+    "prefix": "dbcube-answer",
+    "body": [
+      "const { answer, sources } = await db.table('${1:docs}').answer('${2:question}');"
+    ],
+    "description": "RAG: answer a question with cited sources"
+  },
+  "Dbcube RAG Chat": {
+    "prefix": "dbcube-chat",
+    "body": [
+      "const chat = db.table('${1:docs}').chat();",
+      "const ${2:r1} = await chat.ask('${3:first question}');",
+      "const ${4:r2} = await chat.ask('${5:follow-up}');"
+    ],
+    "description": "RAG: stateful conversation over a collection"
+  },
   "Dbcube Database Connection": {
     "prefix": "dbcube-db",
     "body": [

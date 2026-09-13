@@ -7,7 +7,7 @@ interface DbcubeMethod {
     snippet: string;
     returnType: string;
     example: string;
-    category: 'query' | 'aggregation' | 'modification' | 'condition';
+    category: 'query' | 'aggregation' | 'modification' | 'condition' | 'ai';
 }
 
 export class DbcubeCompletionProvider implements vscode.CompletionItemProvider {
@@ -411,6 +411,134 @@ export class DbcubeCompletionProvider implements vscode.CompletionItemProvider {
             returnType: 'Promise<Database>',
             example: 'const db2 = await db.useTriggers();',
             category: 'query'
+        },
+        // ── Data + AI: vector search (on a table with a vector column) ──
+        {
+            name: 'search',
+            description: 'Semantic search: embed the text and rank rows by similarity. Combine with .where() for hybrid.',
+            parameters: ['text: string'],
+            snippet: 'search(${1:\'query text\'})',
+            returnType: 'Table',
+            example: '.where(\'price\', \'<\', 100).search(\'gaming mouse\').topK(10).get()',
+            category: 'ai'
+        },
+        {
+            name: 'vector',
+            description: 'Semantic search with a precomputed embedding.',
+            parameters: ['embedding: number[]'],
+            snippet: 'vector(${1:embedding})',
+            returnType: 'Table',
+            example: '.vector(embedding).topK(5).get()',
+            category: 'ai'
+        },
+        {
+            name: 'similarTo',
+            description: 'Find rows similar to an existing one (excludes itself).',
+            parameters: ['id: string | number'],
+            snippet: 'similarTo(${1:id})',
+            returnType: 'Table',
+            example: '.similarTo(productId).topK(5).get()',
+            category: 'ai'
+        },
+        {
+            name: 'topK',
+            description: 'Limit results by similarity (default 10).',
+            parameters: ['k: number'],
+            snippet: 'topK(${1:10})',
+            returnType: 'Table',
+            example: '.search(\'...\').topK(20).get()',
+            category: 'ai'
+        },
+        {
+            name: 'minScore',
+            description: 'Drop matches below this normalized score (higher = more similar).',
+            parameters: ['score: number'],
+            snippet: 'minScore(${1:0.75})',
+            returnType: 'Table',
+            example: '.search(\'...\').minScore(0.8).get()',
+            category: 'ai'
+        },
+        {
+            name: 'metric',
+            description: 'Override the similarity metric for this query (if the backend allows).',
+            parameters: ['metric: "cosine" | "euclidean" | "dotProduct"'],
+            snippet: 'metric(${1:\'cosine\'})',
+            returnType: 'Table',
+            example: '.search(\'...\').metric(\'euclidean\').get()',
+            category: 'ai'
+        },
+        {
+            name: 'withScore',
+            description: 'Include the similarity `score` field on each returned row.',
+            parameters: [],
+            snippet: 'withScore()',
+            returnType: 'Table',
+            example: '.search(\'...\').withScore().get()',
+            category: 'ai'
+        },
+        {
+            name: 'reEmbed',
+            description: 'Rebuild the vector column\'s embeddings (backfill). Scope with .where().',
+            parameters: [],
+            snippet: 'reEmbed()',
+            returnType: 'Promise<number>',
+            example: 'await db.table(\'products\').reEmbed();',
+            category: 'ai'
+        },
+        // ── Data + AI: RAG (documents) ──
+        {
+            name: 'add',
+            description: 'RAG: chunk, embed and store text in the collection. Returns chunk count.',
+            parameters: ['text: string', 'options?: { source?, metadata? }'],
+            snippet: 'add(${1:text}, { source: ${2:\'doc.md\'} })',
+            returnType: 'Promise<number>',
+            example: 'await db.table(\'docs\').add(text, { source: \'manual.md\' });',
+            category: 'ai'
+        },
+        {
+            name: 'import',
+            description: 'RAG: import a file (txt/md/html/csv/pdf/docx) into the collection.',
+            parameters: ['filePath: string', 'options?: { metadata? }'],
+            snippet: 'import(${1:\'./manual.pdf\'})',
+            returnType: 'Promise<{ source, chunks }>',
+            example: 'await db.table(\'docs\').import(\'./manual.pdf\');',
+            category: 'ai'
+        },
+        {
+            name: 'importDirectory',
+            description: 'RAG: import every supported file in a folder (recursive).',
+            parameters: ['dirPath: string', 'options?: { recursive?, metadata? }'],
+            snippet: 'importDirectory(${1:\'./docs\'})',
+            returnType: 'Promise<{ files, chunks, skipped, imported }>',
+            example: 'await db.table(\'docs\').importDirectory(\'./docs\');',
+            category: 'ai'
+        },
+        {
+            name: 'answer',
+            description: 'RAG: retrieve context and answer the question, with cited sources.',
+            parameters: ['question: string'],
+            snippet: 'answer(${1:\'question\'})',
+            returnType: 'Promise<{ answer, sources }>',
+            example: 'const { answer, sources } = await db.table(\'docs\').answer(\'How do migrations work?\');',
+            category: 'ai'
+        },
+        {
+            name: 'chat',
+            description: 'RAG: start a stateful conversation over the collection (.ask/.messages/.reset).',
+            parameters: [],
+            snippet: 'chat()',
+            returnType: 'ChatSession',
+            example: 'const chat = db.table(\'docs\').chat();\nawait chat.ask(\'...\');',
+            category: 'ai'
+        },
+        {
+            name: 'clearEmbeddings',
+            description: 'RAG: drop all vectors stored for this collection.',
+            parameters: [],
+            snippet: 'clearEmbeddings()',
+            returnType: 'Promise<void>',
+            example: 'await db.table(\'docs\').clearEmbeddings();',
+            category: 'ai'
         }
     ];
 

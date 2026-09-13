@@ -5,6 +5,17 @@ All notable changes to the Dbcube Query Builder Snippets extension will be docum
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-07-26
+
+### Added
+- **Data + AI methods** (vector search & RAG): completion, hover and snippets for
+  `search`, `vector`, `similarTo`, `topK`, `minScore`, `metric`, `withScore`,
+  `reEmbed`, `add`, `import`, `importDirectory`, `answer`, `chat`,
+  `clearEmbeddings`.
+- New snippets: `dbcube-ai-configure`, `dbcube-search`, `dbcube-search-hybrid`,
+  `dbcube-similar`, `dbcube-add`, `dbcube-import`, `dbcube-import-dir`,
+  `dbcube-answer`, `dbcube-chat` (JavaScript + TypeScript).
+
 ## [1.1.2] - 2026-07-03
 
 ### Changed
