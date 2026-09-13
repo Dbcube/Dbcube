@@ -1,6 +1,6 @@
 {
   "name": "dbcube",
-  "version": "2.1.0",
+  "version": "6.0.0",
   "description": "DBCube ORM: the fastest way to work with MySQL, PostgreSQL, SQLite and MongoDB in Node.js — daemon-powered query engine (sub-millisecond queries), fluent query builder, transactions, eager loading and .cube schema files.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -54,8 +54,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/core": "^2.1.0",
-    "@dbcube/query-builder": "^2.1.0"
+    "@dbcube/core": "^6.0.0",
+    "@dbcube/query-builder": "^6.0.0"
   },
   "files": [
     "dist/**/*"
