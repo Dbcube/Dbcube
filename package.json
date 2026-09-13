@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/vector",
-  "version": "2.1.0",
+  "version": "6.0.0",
   "description": "Portable vector-store abstraction for Dbcube: one VectorStore interface (with a capability map) over pgvector, Qdrant, Pinecone, Weaviate, Milvus — plus an in-memory reference store. The L1 storage/search layer of the Dbcube Data + AI ORM.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
