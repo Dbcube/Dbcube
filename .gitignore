@@ -1,0 +1,2 @@
+# Salida de cargo: nunca se versiona (pesa cientos de MB)
+/target/
