@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/core",
-  "version": "2.1.0",
+  "version": "6.0.0",
   "description": "DBCube core runtime: manages the Rust query/schema engines (daemon mode, binary download, config loading) shared by the query builder, schema builder and ORM.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
