@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/ai",
-  "version": "2.1.0",
+  "version": "6.0.0",
   "description": "Provider-agnostic AI layer for Dbcube: configure once (OpenAI, Anthropic, Google, Ollama) and get a common embed/complete/chat/rerank interface. Foundation of the Dbcube Data + AI ORM.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
