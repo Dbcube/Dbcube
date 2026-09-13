@@ -61,7 +61,7 @@ const commandMap = {
   'run:pull': '../src/commands/run/pull.js',
 
   'run:download': '../src/commands/run/download.js',
-  'run:update': '../src/commands/run/update.js',
+  'run:update': '../src/commands/update.js', // alias de `update` (apuntaba a un fichero inexistente)
 
   'init': '../src/commands/init.js',
   'generate': '../src/commands/generate.js',
@@ -140,7 +140,7 @@ const NO_ENGINE_COMMANDS = new Set([
 // se solape con la salida del comando. Si ya están presentes, retorna al
 // instante. Best-effort: si algo falla, el comando los descargará igual.
 async function ensureEnginesReady(command) {
-  if (NO_ENGINE_COMMANDS.has(command) || command === 'update' || command === 'run:download') {
+  if (NO_ENGINE_COMMANDS.has(command) || command === 'update' || command === 'run:update' || command === 'run:download') {
     return; // estos no usan engine, o gestionan su propia descarga
   }
 

@@ -104,6 +104,7 @@ module.exports = {
   'update.notInstalled': 'no instalado',
   'update.available': '{engine}: {local} -> {remote}',
   'update.current': '{engine}: {version} (al día)',
+  'update.incomplete': '{engine}: {version} (instalación incompleta, falta {missing}) -> reinstalando',
   'update.updating': 'Actualizando engines',
   'update.downloading': 'Descargando',
   'update.extracting': 'Extrayendo',

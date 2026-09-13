@@ -1,12 +1,14 @@
 {
   "name": "@dbcube/cli",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "main": "src/index.js",
   "scripts": {
-    "dbcube": "node src/index.js"
+    "dbcube": "node src/index.js",
+    "test": "node test/engines.cjs",
+    "test:integration": "node test/integration/update-real.cjs"
   },
   "bin": {
-    "dbcube": "./src/index.js"
+    "dbcube": "src/index.js"
   },
   "files": [
     "src"
