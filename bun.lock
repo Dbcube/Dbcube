@@ -9,9 +9,17 @@
         "tsup": "^8.5.1",
         "typescript": "^5.7.2",
       },
+      "peerDependencies": {
+        "@dbcube/ai": "^6.0.0",
+        "@dbcube/vector": "^6.0.0",
+      },
     },
   },
   "packages": {
+    "@dbcube/ai": ["@dbcube/ai@6.0.0", "", {}, "sha512-AGYMZ9/WmWYz8BVEuV49xqO8ZFtuLIyww8jqyMhIvbvyKhWx2E1TVTeVKyBmTxFI4s9jdJZbm/MGPOXX03V10Q=="],
+
+    "@dbcube/vector": ["@dbcube/vector@6.0.0", "", {}, "sha512-mw5m6Gm9enDaKx26t27aUVZGyRvvYhfqfZ6fpmIZc1kWB4rMu0TWHNh4RUWhbvw95iK9hfVOeMBLyLhHhhjc/Q=="],
+
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.27.7", "", { "os": "aix", "cpu": "ppc64" }, "sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg=="],
 
     "@esbuild/android-arm": ["@esbuild/android-arm@0.27.7", "", { "os": "android", "cpu": "arm" }, "sha512-jbPXvB4Yj2yBV7HUfE2KHe4GJX51QplCN1pGbYjvsyCZbQmies29EoJbkEc+vYuU5o45AfQn37vZlyXy4YJ8RQ=="],
