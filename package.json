@@ -2,7 +2,7 @@
   "name": "dbcube",
   "displayName": "Dbcube",
   "description": "Comprehensive language support for .cube files with intelligent validation, contextual auto-completion, and advanced syntax highlighting",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "Dbcube",
   "author": {
     "name": "Dbcube Team",

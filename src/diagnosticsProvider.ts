@@ -150,7 +150,7 @@ export class CubeDiagnosticsProvider {
      */
     private validateDataTypes(line: string, lineIndex: number, diagnostics: vscode.Diagnostic[], document?: vscode.TextDocument): void {
         // Check for invalid data types
-        const validTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double', 'enum', 'json'];
+        const validTypes = ['varchar', 'int', 'tinyint', 'bigint', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double', 'enum', 'json', 'vector', 'blob'];
         const typeRegex = /type:\s*["'](\w+)["']/g;
         
         let match;
@@ -281,7 +281,7 @@ export class CubeDiagnosticsProvider {
                 const propertyName = incompleteValueMatch[1];
                 
                 // Check if this is a valid property name
-                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description', 'dimension', 'metric', 'index', 'from', 'model', 'sync'];
                 if (!validProperties.includes(propertyName)) {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(lineIndex, 0, lineIndex, line.length),
@@ -312,7 +312,7 @@ export class CubeDiagnosticsProvider {
             // Validate property names and contexts
             if (propMatch && !isColumnDefinition && !isInsideForeignKey) {
                 const propertyName = propMatch[1];
-                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description', 'dimension', 'metric', 'index', 'from', 'model', 'sync'];
                 
                 // Check if property is valid
                 if (!validProperties.includes(propertyName)) {
@@ -611,7 +611,7 @@ export class CubeDiagnosticsProvider {
                 }
                 
                 // Check if this is a valid property that should have semicolon
-                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description'];
+                const validProperties = ['type', 'length', 'options', 'value', 'defaultValue', 'foreign', 'enumValues', 'description', 'dimension', 'metric', 'index', 'from', 'model', 'sync'];
                 if (validProperties.includes(propertyName)) {
                     const diagnostic = new vscode.Diagnostic(
                         new vscode.Range(lineIndex, 0, lineIndex, line.length),

@@ -99,6 +99,24 @@ Supported column data types:
 | `double` | Double precision float | `type: "double";` |
 | `enum` | Predefined value list | `type: "enum"; enumValues: ["value1", "value2"];` |
 | `json` | JSON data structure | `type: "json";` |
+| `vector` | Embedding vector for semantic search (pgvector) | `type: "vector"; dimension: 1536; from: ["name"];` |
+| `blob` | Binary data (images, files) | `type: "blob";` |
+
+### Vector columns (Data + AI)
+
+A `vector` column makes a table semantically searchable. Extra properties:
+
+| Property | Description | Example |
+|------|-------------|---------|
+| `dimension` | Embedding size (required, locked) | `dimension: 1536;` |
+| `metric` | `cosine` (default) · `euclidean` · `dotProduct` | `metric: "cosine";` |
+| `index` | `hnsw` (default) · `ivfflat` · `none` | `index: "hnsw";` |
+| `from` | Columns auto-embedded on insert/update | `from: ["name", "description"];` |
+| `model` | Embedding model (documents intent) | `model: "text-embedding-3-small";` |
+| `sync` | `auto` (default with `from`) · `manual` | `sync: "auto";` |
+
+Snippets: `vector-column`, `table-vector`, `blob-column`. See the
+[Data + AI docs](https://dbcube.dev/ai/vector-columns).
 
 ### Column Options
 

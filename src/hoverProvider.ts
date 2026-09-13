@@ -209,6 +209,16 @@ export class CubeHoverProvider implements vscode.HoverProvider {
 
     private getDataTypeInfo(dataType: string): any | null {
         const types: { [key: string]: any } = {
+            'vector': {
+                description: 'Embedding vector (pgvector) — enables semantic search on the table',
+                usage: 'Requires `dimension`. Add `from: [...]` to auto-embed those columns on insert/update. PostgreSQL + pgvector only.',
+                example: 'embedding: {\n    type: "vector";\n    dimension: 1536;\n    metric: "cosine";\n    from: ["name", "description"];\n};'
+            },
+            'blob': {
+                description: 'Binary data (images, files, audio)',
+                usage: 'Stored as BYTEA (Postgres) / BLOB. Pair with a vector column + `via` for multimodal (roadmap).',
+                example: 'type: "blob";'
+            },
             'varchar': {
                 description: 'Variable-length character string',
                 usage: 'Requires a length specification',
@@ -332,7 +342,7 @@ export class CubeHoverProvider implements vscode.HoverProvider {
     }
 
     private isDataType(word: string): boolean {
-        const dataTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double'];
+        const dataTypes = ['varchar', 'int', 'string', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'decimal', 'float', 'double', 'json', 'vector', 'blob'];
         return dataTypes.includes(word);
     }
 

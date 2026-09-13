@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0]
+
+### Added
+- **Vector & AI support for `.cube`** (Dbcube Data + AI ORM):
+  - New column types `vector` and `blob` (completion, validation, hover).
+  - New vector-column properties: `dimension`, `metric`, `index`, `from`, `model`,
+    `sync` — with value completion (`cosine`/`euclidean`/`dotProduct`,
+    `hnsw`/`ivfflat`/`none`, `auto`/`manual`, common dimensions 1536/3072/768).
+  - New snippets: `vector-column`, `table-vector`, `blob-column`.
+
 ## [0.0.1] - 2024-01-XX
 
 ### Added

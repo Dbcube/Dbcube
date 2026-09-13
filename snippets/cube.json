@@ -1,4 +1,60 @@
 {
+  "Vector Column": {
+    "prefix": "vector-column",
+    "body": [
+      "${1:embedding}: {",
+      "    type: \"vector\";",
+      "    dimension: ${2:1536};",
+      "    metric: \"${3|cosine,euclidean,dotProduct|}\";",
+      "    index: \"${4|hnsw,ivfflat,none|}\";",
+      "    from: [\"${5:name}\"];",
+      "    sync: \"${6|auto,manual|}\";",
+      "};"
+    ],
+    "description": "Auto-embedded vector column (pgvector) for semantic search"
+  },
+  "Table with Vector Search": {
+    "prefix": "table-vector",
+    "body": [
+      "@database(\"${1:app}\");",
+      "",
+      "@meta({",
+      "    name: \"${2:products}\";",
+      "    description: \"${3:Catalog with semantic search}\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    ${4:name}: {",
+      "        type: \"varchar\";",
+      "        length: \"255\";",
+      "        options: [\"not null\"];",
+      "    };",
+      "    ${5:description}: {",
+      "        type: \"text\";",
+      "    };",
+      "    embedding: {",
+      "        type: \"vector\";",
+      "        dimension: ${6:1536};",
+      "        metric: \"cosine\";",
+      "        from: [\"${4:name}\", \"${5:description}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "A relational table with an auto-embedded vector column"
+  },
+  "Blob Column": {
+    "prefix": "blob-column",
+    "body": [
+      "${1:photo}: {",
+      "    type: \"blob\";",
+      "};"
+    ],
+    "description": "Binary column (images, files)"
+  },
   "Alter Definition": {
     "prefix": "alter-template",
     "body": [

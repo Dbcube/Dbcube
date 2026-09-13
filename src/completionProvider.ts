@@ -221,7 +221,14 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
             this.createSuggestion('foreign', 'foreign', 'Foreign key reference', 'foreign: "${1:table.column}";'),
             this.createSuggestion('enumValues', 'enumValues', 'Enum values array', 'enumValues: ["${1:value1}", "${2:value2}"];'),
             this.createSuggestion('description', 'description', 'Column description', 'description: "${1:column description}";'),
-            this.createSuggestion('value', 'value', 'Computed value', 'value: @compute(()=>{\n    ${1:// computation logic}\n    return ${2:value};\n});')
+            this.createSuggestion('value', 'value', 'Computed value', 'value: @compute(()=>{\n    ${1:// computation logic}\n    return ${2:value};\n});'),
+            // ── Vector column properties (type: "vector") ──
+            this.createSuggestion('dimension', 'dimension', 'Embedding size (locked). e.g. 1536', 'dimension: ${1:1536};'),
+            this.createSuggestion('metric', 'metric', 'Similarity metric', 'metric: "${1:cosine}";'),
+            this.createSuggestion('index', 'index', 'Vector index method', 'index: "${1:hnsw}";'),
+            this.createSuggestion('from', 'from', 'Source columns to auto-embed', 'from: ["${1:name}"];'),
+            this.createSuggestion('model', 'model', 'Embedding model (documents intent)', 'model: "${1:text-embedding-3-small}";'),
+            this.createSuggestion('sync', 'sync', 'Auto-embed mode', 'sync: "${1:auto}";')
         ];
     }
 
@@ -242,7 +249,41 @@ export class CubeCompletionProvider implements vscode.CompletionItemProvider {
                     this.createSuggestion('timestamp', 'timestamp', 'Timestamp', 'timestamp'),
                     this.createSuggestion('decimal', 'decimal', 'Decimal number', 'decimal'),
                     this.createSuggestion('float', 'float', 'Floating point', 'float'),
-                    this.createSuggestion('double', 'double', 'Double precision', 'double')
+                    this.createSuggestion('double', 'double', 'Double precision', 'double'),
+                    this.createSuggestion('json', 'json', 'JSON document', 'json'),
+                    this.createSuggestion('vector', 'vector', 'Embedding vector (pgvector) — semantic search', 'vector'),
+                    this.createSuggestion('blob', 'blob', 'Binary data (images, files)', 'blob')
+                );
+                break;
+
+            case 'metric':
+                suggestions.push(
+                    this.createSuggestion('cosine', 'cosine', 'Cosine similarity (default)', 'cosine'),
+                    this.createSuggestion('euclidean', 'euclidean', 'Euclidean (L2) distance', 'euclidean'),
+                    this.createSuggestion('dotProduct', 'dotProduct', 'Inner product', 'dotProduct')
+                );
+                break;
+
+            case 'index':
+                suggestions.push(
+                    this.createSuggestion('hnsw', 'hnsw', 'HNSW index (default, fast ANN)', 'hnsw'),
+                    this.createSuggestion('ivfflat', 'ivfflat', 'IVFFlat index', 'ivfflat'),
+                    this.createSuggestion('none', 'none', 'No vector index', 'none')
+                );
+                break;
+
+            case 'sync':
+                suggestions.push(
+                    this.createSuggestion('auto', 'auto', 'Auto-embed on insert/update (default with `from`)', 'auto'),
+                    this.createSuggestion('manual', 'manual', 'Never auto-embed', 'manual')
+                );
+                break;
+
+            case 'dimension':
+                suggestions.push(
+                    this.createSuggestion('1536', '1536', 'OpenAI text-embedding-3-small', '1536'),
+                    this.createSuggestion('3072', '3072', 'OpenAI text-embedding-3-large', '3072'),
+                    this.createSuggestion('768', '768', 'Ollama nomic-embed-text', '768')
                 );
                 break;
 
