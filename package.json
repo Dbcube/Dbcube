@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/query-builder",
-  "version": "2.1.0",
+  "version": "6.0.0",
   "description": "The Dbcube Query Builder is a lightweight, flexible, and fluent library for building queries across multiple database engines, including MySQL, PostgreSQL, SQLite, and MongoDB, using JavaScript/Node.js. \nIts agnostic design allows you to generate data manipulation (DML) and data definition (DDL) operations with a clean, chainable syntax—without sacrificing power or expressiveness.\nIt’s designed to work seamlessly in both SQL and NoSQL environments, providing a consistent abstraction layer across different storage technologies while still leveraging the native capabilities of each engine.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -54,7 +54,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@dbcube/core": "^2.1.0"
+    "@dbcube/core": "^6.0.0"
   },
   "files": [
     "dist/**/*"
@@ -75,9 +75,9 @@
     "url": "https://github.com/Dbcube/Dbcube/issues"
   },
   "peerDependencies": {
-    "@dbcube/ai": "^2.1.0",
-    "@dbcube/vector": "^2.1.0",
-    "@dbcube/rag": "^2.1.0"
+    "@dbcube/ai": "^6.0.0",
+    "@dbcube/vector": "^6.0.0",
+    "@dbcube/rag": "^6.0.0"
   },
   "peerDependenciesMeta": {
     "@dbcube/ai": {
