@@ -91,6 +91,10 @@ pub(crate) fn args_from_config(cfg: &serde_json::Value) -> Result<engine::Args, 
             argv.push(token.to_string());
         }
     }
+    // Pooler en modo transacción: bandera sin valor.
+    if cfg["pooler"].as_bool() == Some(true) {
+        argv.push("--pooler".into());
+    }
     for (json_key, flag) in [
         ("maxConnections", "--max-connections"),
         ("minConnections", "--min-connections"),

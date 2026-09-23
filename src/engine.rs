@@ -342,7 +342,8 @@ impl SmartDatabasePools {
                 // --- Config para conexiones compartidas (autocommit) ---
                 let mut pg_config = if has_url {
                     use std::str::FromStr;
-                    let mut c = tokio_postgres::Config::from_str(args.url.as_deref().unwrap())
+                    let clean = strip_pooler_params(args.url.as_deref().unwrap());
+                    let mut c = tokio_postgres::Config::from_str(&clean)
                         .with_context(|| "Invalid PostgreSQL connection URL")?;
                     c.application_name("dbcube");
                     c
@@ -364,6 +365,15 @@ impl SmartDatabasePools {
                 };
                 let _ = &mut pg_config;
 
+                // Pooler en modo transacción: ni preparadas con nombre ni SET de
+                // sesión (el ajuste se quedaría pegado a una conexión compartida
+                // con otros clientes, y el ping no llegaría a esa misma conexión).
+                let pooler = args.pooler || url_says_pooler(args.url.as_deref());
+                POOLER_MODE.store(pooler, Ordering::Relaxed);
+                if pooler {
+                    println!("ℹ️  Pooler mode: sentencias sin nombre, sin idle_session_timeout");
+                }
+
                 let n_shared = (max_conns as usize).max(1);
                 let mut clients = Vec::with_capacity(n_shared);
                 for _ in 0..n_shared {
@@ -381,19 +391,19 @@ impl SmartDatabasePools {
                     // lugar de tumbar la conexión. Un ping periódico (ver abajo)
                     // mantiene vivas las conexiones compartidas EN USO, así que el
                     // timeout solo golpea a las huérfanas.
-                    if session_idle_timeout_ms > 0 {
+                    if session_idle_timeout_ms > 0 && !pooler {
                         let _ = client
                             .batch_execute(&format!("SET idle_session_timeout = {}", session_idle_timeout_ms))
                             .await;
                     }
-                    clients.push(Arc::new(PgConn::new(client)));
+                    clients.push(Arc::new(PgConn::new(client, pooler)));
                 }
 
                 // Keep-alive: cada conexión compartida se pinguea a intervalos <
                 // idle_session_timeout para que NUNCA la reape el servidor mientras
                 // el daemon viva. Si el daemon (o su contenedor) muere, el ping cesa
                 // y el servidor cierra la sesión huérfana pasado el timeout.
-                if session_idle_timeout_ms > 0 {
+                if session_idle_timeout_ms > 0 && !pooler {
                     let ping_interval = std::cmp::max(10_000, session_idle_timeout_ms / 3);
                     for conn in &clients {
                         let conn = conn.clone();
@@ -412,7 +422,7 @@ impl SmartDatabasePools {
                 // --- Pool de transacciones (deadpool, conexiones exclusivas) ---
                 let mut dp_cfg = deadpool_postgres::Config::new();
                 if has_url {
-                    dp_cfg.url = args.url.clone();
+                    dp_cfg.url = args.url.as_deref().map(strip_pooler_params);
                 } else {
                     dp_cfg.host = args.host.clone();
                     dp_cfg.port = args.port;
@@ -432,7 +442,7 @@ impl SmartDatabasePools {
                 // (RecyclingMethod::Fast) valida is_closed() al reutilizar, así que
                 // una conexión que el servidor cierre por inactividad se reemplaza
                 // de forma transparente en el siguiente uso.
-                let idle_ms = session_idle_timeout_ms;
+                let idle_ms = if pooler { 0 } else { session_idle_timeout_ms };
                 let tx_pool = dp_cfg
                     .builder(tls)
                     .with_context(|| "Failed to create PostgreSQL transaction pool")?
@@ -737,6 +747,14 @@ pub struct Args {
     /// Auth token para Turso/libSQL (motor sqlite + url libsql://...)
     #[arg(long)]
     auth_token: Option<String>,
+
+    /// La conexión va por un pooler en modo transacción (PgBouncer, Supavisor,
+    /// el endpoint agrupado de Supabase/Neon/dbtrix). Ahí no se pueden usar
+    /// sentencias preparadas con nombre ni fijar ajustes de sesión, porque la
+    /// conexión de servidor se comparte entre clientes. Se activa solo si la
+    /// URL trae `pgbouncer=true` (misma convención que Prisma) o `pooler=true`.
+    #[arg(long)]
+    pooler: bool,
 
     /// TCP server port for server mode (default: 9944)
     #[arg(long)]
@@ -3078,11 +3096,40 @@ async fn execute_mysql_query(dml: &mut DMLQuery, pool: &Pool<MySql>) -> Result<Q
 pub struct PgConn {
     client: tokio_postgres::Client,
     cache: tokio::sync::Mutex<HashMap<String, tokio_postgres::Statement>>,
+    /// Detrás de un pooler en modo transacción (PgBouncer, Supavisor…) las
+    /// sentencias preparadas con nombre chocan ("prepared statement s0 already
+    /// exists"): el pooler reparte la misma conexión de servidor entre varios
+    /// clientes, y cada uno numera las suyas desde s0. En ese modo se usa la
+    /// sentencia SIN nombre, que es propiedad de la transacción en curso.
+    pooler: bool,
 }
 
 impl PgConn {
-    fn new(client: tokio_postgres::Client) -> Self {
-        PgConn { client, cache: tokio::sync::Mutex::new(HashMap::new()) }
+    fn new(client: tokio_postgres::Client, pooler: bool) -> Self {
+        PgConn { client, cache: tokio::sync::Mutex::new(HashMap::new()), pooler }
+    }
+
+    /// Ejecuta con la sentencia sin nombre (Parse+Bind+Describe+Execute en un
+    /// solo viaje) y los parámetros en texto con tipo sin especificar. Es el
+    /// camino compatible con poolers; el servidor replanifica cada vez, que es
+    /// el único coste frente a la sentencia preparada cacheada.
+    async fn query_unnamed(
+        &self,
+        sql: &str,
+        params: &[serde_json::Value],
+    ) -> std::result::Result<(Vec<tokio_postgres::Row>, u64), tokio_postgres::Error> {
+        use futures::TryStreamExt;
+        let ty = pg_unspecified_type();
+        let typed: Vec<(PgTextParam<'_>, tokio_postgres::types::Type)> =
+            params.iter().map(|v| (PgTextParam(v), ty.clone())).collect();
+        let stream = self.client.query_typed_raw(sql, typed).await?;
+        futures::pin_mut!(stream);
+        let mut rows = Vec::new();
+        while let Some(row) = stream.try_next().await? {
+            rows.push(row);
+        }
+        let affected = stream.rows_affected().unwrap_or(rows.len() as u64);
+        Ok((rows, affected))
     }
 
     /// Devuelve el Statement cacheado para `sql`, preparándolo en el primer uso.
@@ -3205,6 +3252,94 @@ fn pg_bind<'a>(wrapped: &'a [PgParam<'a>]) -> Vec<&'a (dyn tokio_postgres::types
     wrapped.iter().map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync)).collect()
 }
 
+/// Parámetro para el modo pooler: se manda en formato TEXTO y con el tipo sin
+/// especificar (OID 0), así que es el servidor quien infiere el tipo desde el
+/// contexto (la columna, el operador) y parsea el texto — igual que hace psql.
+///
+/// Es lo que permite ejecutar SIN sentencias preparadas con nombre detrás de un
+/// PgBouncer en modo transacción, sin tener que adivinar aquí el tipo de cada
+/// columna: uuid, numeric, jsonb o timestamptz se parsean solos en el servidor.
+#[derive(Debug)]
+struct PgTextParam<'a>(&'a serde_json::Value);
+
+impl<'a> tokio_postgres::types::ToSql for PgTextParam<'a> {
+    fn to_sql(
+        &self,
+        _ty: &tokio_postgres::types::Type,
+        out: &mut bytes::BytesMut,
+    ) -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        use bytes::BufMut;
+        use serde_json::Value as J;
+        let text = match self.0 {
+            J::Null => return Ok(tokio_postgres::types::IsNull::Yes),
+            J::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
+            J::Number(n) => n.to_string(),
+            J::String(s) => s.clone(),
+            // json/jsonb y arrays: su representación JSON es válida como literal.
+            other => serde_json::to_string(other)?,
+        };
+        out.put_slice(text.as_bytes());
+        Ok(tokio_postgres::types::IsNull::No)
+    }
+
+    fn accepts(_ty: &tokio_postgres::types::Type) -> bool { true }
+
+    fn encode_format(&self, _ty: &tokio_postgres::types::Type) -> tokio_postgres::types::Format {
+        tokio_postgres::types::Format::Text
+    }
+
+    tokio_postgres::types::to_sql_checked!();
+}
+
+/// ¿La URL declara que se conecta a un pooler? `?pgbouncer=true` es la
+/// convención que ya usa Prisma, así que la misma cadena sirve para ambos.
+fn url_says_pooler(url: Option<&str>) -> bool {
+    url.map(|u| {
+        let u = u.to_ascii_lowercase();
+        u.contains("pgbouncer=true") || u.contains("pooler=true")
+    })
+    .unwrap_or(false)
+}
+
+/// Modo pooler del proceso. Las transacciones se ejecutan lejos del sitio donde
+/// se construyen las conexiones, y necesitan saberlo para no preparar con nombre.
+static POOLER_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Quita de la URL los parámetros que son para nosotros, no para el driver:
+/// `pgbouncer=true` (convención de Prisma) y `pooler=true`. tokio-postgres
+/// rechaza cualquier opción que no conozca ("unknown option `pgbouncer`"), así
+/// que la misma cadena que usa Prisma tiene que llegar limpia al conectar.
+fn strip_pooler_params(url: &str) -> String {
+    let (base, query) = match url.split_once('?') {
+        Some((b, q)) => (b, q),
+        None => return url.to_string(),
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|kv| {
+            let key = kv.split('=').next().unwrap_or("").to_ascii_lowercase();
+            key != "pgbouncer" && key != "pooler"
+        })
+        .filter(|kv| !kv.is_empty())
+        .collect();
+    if kept.is_empty() {
+        base.to_string()
+    } else {
+        format!("{}?{}", base, kept.join("&"))
+    }
+}
+
+/// Tipo "sin especificar" (OID 0): le dice al servidor que infiera el tipo del
+/// parámetro en lugar de imponérselo nosotros.
+fn pg_unspecified_type() -> tokio_postgres::types::Type {
+    tokio_postgres::types::Type::new(
+        "unspecified".to_string(),
+        0,
+        tokio_postgres::types::Kind::Simple,
+        "pg_catalog".to_string(),
+    )
+}
+
 /// Convierte una fila de tokio-postgres a un objeto JSON (espejo del decoder sqlx).
 fn pg_row_to_json(row: &tokio_postgres::Row) -> serde_json::Value {
     let mut record = serde_json::Map::new();
@@ -3229,9 +3364,13 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, conn: &PgConn) -> Result<Q
             // concurrentes en el mismo socket.
             let (query, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
-            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
-            let rows = conn.client.query(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+            let rows = if conn.pooler {
+                conn.query_unnamed(&query, &params).await.map_err(pg_err)?.0
+            } else {
+                let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
+                let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
+                conn.client.query(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?
+            };
             let data = rows.iter().map(pg_row_to_json).collect();
             Ok(QueryResult { success: true, data, message: "Query executed successfully".to_string() })
         }
@@ -3240,17 +3379,26 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, conn: &PgConn) -> Result<Q
             let (base, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             let query = format!("{} RETURNING *", base);
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
-            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
-            let rows = conn.client.query(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+            let rows = if conn.pooler {
+                conn.query_unnamed(&query, &params).await.map_err(pg_err)?.0
+            } else {
+                let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
+                let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
+                conn.client.query(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?
+            };
             let data = rows.iter().map(pg_row_to_json).collect();
             Ok(QueryResult { success: true, data, message: "Insert executed successfully".to_string() })
         }
         "columns" => {
             let query = "SELECT column_name FROM information_schema.columns WHERE table_name = $1 ORDER BY ordinal_position";
             vlog!("🔍 Getting columns for table: {}", dml.table);
-            let stmt = conn.prepare_cached(query).await.map_err(pg_err)?;
-            let rows = conn.client.query(&stmt, &[&dml.table]).await.map_err(pg_err)?;
+            let rows = if conn.pooler {
+                let p = vec![serde_json::Value::String(dml.table.clone())];
+                conn.query_unnamed(query, &p).await.map_err(pg_err)?.0
+            } else {
+                let stmt = conn.prepare_cached(query).await.map_err(pg_err)?;
+                conn.client.query(&stmt, &[&dml.table]).await.map_err(pg_err)?
+            };
             let mut data = Vec::new();
             for row in &rows {
                 let column_name: String = row.get(0);
@@ -3261,9 +3409,13 @@ async fn execute_postgresql_query(dml: &mut DMLQuery, conn: &PgConn) -> Result<Q
         _ => {
             let (query, params) = translate_dml_to_sql_params(dml, "postgresql")?;
             vlog!("🔍 Generated PostgreSQL query: {}", query);
-            let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
-            let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
-            let affected = conn.client.execute(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+            let affected = if conn.pooler {
+                conn.query_unnamed(&query, &params).await.map_err(pg_err)?.1
+            } else {
+                let stmt = conn.prepare_cached(&query).await.map_err(pg_err)?;
+                let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
+                conn.client.execute(&stmt, &pg_bind(&wrapped)).await.map_err(pg_err)?
+            };
             Ok(QueryResult {
                 success: true,
                 data: vec![serde_json::json!({"affected_rows": affected})],
@@ -4467,13 +4619,43 @@ pub async fn execute_sql_on_transaction(
             }
         }
         ActiveTransaction::Postgres(obj) => {
+            // Detrás de un pooler, una preparada con nombre creada dentro de la
+            // transacción sobrevive en la conexión de servidor y choca con el
+            // siguiente cliente que la reutilice: aquí también va sin nombre.
+            let pooler = POOLER_MODE.load(Ordering::Relaxed);
             let wrapped: Vec<PgParam> = params.iter().map(PgParam).collect();
             if is_fetch_query(sql) {
-                let rows = obj.query(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+                let rows = if pooler {
+                    let ty = pg_unspecified_type();
+                    let typed: Vec<(PgTextParam<'_>, tokio_postgres::types::Type)> =
+                        params.iter().map(|v| (PgTextParam(v), ty.clone())).collect();
+                    use futures::TryStreamExt;
+                    let stream = obj.query_typed_raw(sql, typed).await.map_err(pg_err)?;
+                    futures::pin_mut!(stream);
+                    let mut rows = Vec::new();
+                    while let Some(row) = stream.try_next().await.map_err(pg_err)? {
+                        rows.push(row);
+                    }
+                    rows
+                } else {
+                    obj.query(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?
+                };
                 let data = rows.iter().map(pg_row_to_json).collect();
                 Ok(QueryResult { success: true, data, message: "Query executed in transaction".to_string() })
             } else {
-                let affected = obj.execute(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?;
+                let affected = if pooler {
+                    let ty = pg_unspecified_type();
+                    let typed: Vec<(PgTextParam<'_>, tokio_postgres::types::Type)> =
+                        params.iter().map(|v| (PgTextParam(v), ty.clone())).collect();
+                    use futures::TryStreamExt;
+                    let stream = obj.query_typed_raw(sql, typed).await.map_err(pg_err)?;
+                    futures::pin_mut!(stream);
+                    let mut n = 0u64;
+                    while stream.try_next().await.map_err(pg_err)?.is_some() { n += 1; }
+                    stream.rows_affected().unwrap_or(n)
+                } else {
+                    obj.execute(sql, &pg_bind(&wrapped)).await.map_err(pg_err)?
+                };
                 Ok(QueryResult {
                     success: true,
                     data: vec![serde_json::json!({ "affectedRows": affected })],
