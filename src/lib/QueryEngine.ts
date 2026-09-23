@@ -133,6 +133,15 @@ class QueryEngine {
             }
         }
 
+        // Pooler en modo transacción (PgBouncer, Supavisor, el endpoint agrupado
+        // de Supabase/Neon/dbtrix). Se declara con `POOLER: true` en la config o
+        // con `?pgbouncer=true` en la URL (la misma convención que Prisma, que el
+        // motor detecta solo). Sin esto, el pooler rechaza las sentencias
+        // preparadas: "prepared statement s0 already exists".
+        if (this.config.config.POOLER === true || String(this.config.config.POOLER) === 'true') {
+            args.push('--pooler');
+        }
+
         // Tuning de pool desde la sección `pool` de dbcube.config.js
         const pool = this.config.pool ?? {};
         if (pool.maxConnections != null) args.push('--max-connections', String(pool.maxConnections));

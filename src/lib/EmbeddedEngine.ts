@@ -253,6 +253,10 @@ export class EmbeddedEngine {
                 url: config.config.URL,
                 // Auth token de Turso/libSQL.
                 authToken: config.config.AUTH_TOKEN,
+                // Pooler en modo transacción (PgBouncer, Supavisor…): ni
+                // sentencias preparadas con nombre ni ajustes de sesión.
+                pooler: config.config.POOLER === true || String(config.config.POOLER) === 'true'
+                    || /[?&]pgbouncer=true|[?&]pooler=true/i.test(String(config.config.URL ?? '')),
                 maxConnections: config.pool?.maxConnections,
                 minConnections: config.pool?.minConnections,
                 acquireTimeoutMs: config.pool?.acquireTimeoutMs,

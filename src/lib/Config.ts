@@ -24,6 +24,15 @@ export interface DatabaseConnectionConfig {
   URL?: string;
   /** Auth token for Turso/libSQL (type "sqlite" with a libsql:// URL). */
   AUTH_TOKEN?: string;
+  /**
+   * The connection goes through a transaction-mode pooler (PgBouncer,
+   * Supavisor — Supabase's, Neon's and dbtrix's pooled endpoints). There the
+   * server connection is shared between clients, so named prepared statements
+   * collide ("prepared statement s0 already exists") and session settings leak.
+   * Set this and the engine runs statements unnamed and touches no session state.
+   * A URL containing `?pgbouncer=true` (Prisma's convention) enables it too.
+   */
+  POOLER?: boolean;
 }
 
 /**
