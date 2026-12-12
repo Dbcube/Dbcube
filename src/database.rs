@@ -48,6 +48,22 @@ fn build_mongodb_uri(args: &Args) -> Result<String> {
     Ok(format!("mongodb://{}{}:{}/?directConnection=true", credentials, host, port))
 }
 
+/// Pool de Postgres del CLI: proceso de vida corta, así que 2 conexiones
+/// bastan, y cada una lleva nombre en pg_stat_activity ("dbcube-schema", o
+/// el `application_name` que traiga la URL) para que no salgan "sin identificar".
+async fn connect_pg(database_url: &str) -> Result<Pool<sqlx::Postgres>> {
+    let url = if database_url.contains("application_name=") {
+        database_url.to_string()
+    } else {
+        let sep = if database_url.contains('?') { '&' } else { '?' };
+        format!("{}{}application_name=dbcube-schema", database_url, sep)
+    };
+    Ok(sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await?)
+}
+
 impl DatabasePool {
     pub async fn connect_without_database(args: &Args) -> Result<Self> {
         // Connection string (cloud): la BD ya existe en el proveedor, así que
@@ -79,7 +95,7 @@ impl DatabasePool {
                         args.port.unwrap()
                     ),
                 };
-                let pool = sqlx::PgPool::connect(&database_url).await?;
+                let pool = connect_pg(&database_url).await?;
                 Ok(DatabasePool::Postgres(pool))
             }
             "sqlite" => {
@@ -136,7 +152,7 @@ impl DatabasePool {
                         args.database
                     ),
                 };
-                let pool = sqlx::PgPool::connect(&database_url).await?;
+                let pool = connect_pg(&database_url).await?;
                 Ok(DatabasePool::Postgres(pool))
             }
             "sqlite" => {
