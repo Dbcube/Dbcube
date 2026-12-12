@@ -1,0 +1,25 @@
+title: "[Idea]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share an idea for Dbcube. Ideas that get traction and a maintainer's OK
+        become issues on the roadmap.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What is hard or impossible today? Describe the use case, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Your idea
+      description: How could Dbcube solve it? An API sketch is very welcome.
+      render: ts
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and prior art
+      description: Workarounds you use today, or how other ORMs handle it.

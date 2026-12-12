@@ -14,7 +14,7 @@ jobs:
     name: TypeScript packages
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
@@ -24,7 +24,7 @@ jobs:
     name: Rust engines
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -46,7 +46,7 @@ jobs:
         run: |
           cargo build --release --manifest-path engines/schema-engine/Cargo.toml
           cp engines/schema-engine/target/release/schema-engine dist-engines/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: engines-linux-x64
           path: dist-engines/
@@ -61,12 +61,12 @@ jobs:
       matrix:
         db: [sqlite, postgres, mysql, mongodb]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: engines-linux-x64
           path: dist-engines

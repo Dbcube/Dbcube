@@ -240,16 +240,18 @@ engine and how release binaries are produced.
 
 ## Community & support
 
-- 💬 **Discussions / questions** → [GitHub Discussions](https://github.com/Dbcube/dbcube/discussions)
-- 🐛 **Bug reports** → [open an issue](https://github.com/Dbcube/dbcube/issues/new/choose)
-- 💡 **Feature requests** → [open an issue](https://github.com/Dbcube/dbcube/issues/new/choose)
+- 💬 **Discussions / questions** → [GitHub Discussions](https://github.com/Dbcube/Dbcube/discussions)
+- 🐛 **Bug reports** → [open an issue](https://github.com/Dbcube/Dbcube/issues/new/choose)
+- 💡 **Feature requests** → [open an issue](https://github.com/Dbcube/Dbcube/issues/new/choose)
 - 📖 **Docs** → [dbcube.dev](https://dbcube.dev)
 
 If Dbcube is useful to you, please **★ star the repo** — it genuinely helps.
 
 ## Contributing
 
-We welcome contributions! See [CONTRIBUTING.md](./CONTRIBUTING.md) and our
+We welcome contributions! See [CONTRIBUTING.md](./CONTRIBUTING.md) to get set up,
+[docs/WORKFLOW.md](./docs/WORKFLOW.md) for how we work together (branches, PRs,
+reviews, releases), [GOVERNANCE.md](./GOVERNANCE.md) for roles, and our
 [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ## Security

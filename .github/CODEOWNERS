@@ -1,0 +1,11 @@
+# Who reviews what. GitHub requests a review from these owners automatically.
+# See GOVERNANCE.md. Later rules override earlier ones.
+
+*                       @albrtaraya
+
+/engines/               @albrtaraya
+/packages/core/         @albrtaraya
+/packages/query-builder/ @albrtaraya
+/packages/schema-builder/ @albrtaraya
+/scripts/               @albrtaraya
+/.github/               @albrtaraya

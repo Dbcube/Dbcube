@@ -1,7 +1,7 @@
 name: 🐛 Bug report
 description: Report something that isn't working as expected
 title: "[bug]: "
-labels: ["bug"]
+labels: ["bug", "needs-triage"]
 body:
   - type: markdown
     attributes:
@@ -41,7 +41,7 @@ body:
     attributes:
       label: Dbcube version
       description: Output of `npx dbcube version`
-      placeholder: e.g. 5.2.8
+      placeholder: e.g. 6.0.0
     validations:
       required: true
   - type: input

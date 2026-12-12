@@ -9,7 +9,7 @@ open to contributions.
 ## Ways to contribute
 
 - **⭐ Star the repo** — it genuinely helps others discover Dbcube.
-- **🐛 Report bugs** — open a [bug report](https://github.com/Dbcube/dbcube/issues/new/choose)
+- **🐛 Report bugs** — open a [bug report](https://github.com/Dbcube/Dbcube/issues/new/choose)
   with a minimal reproduction (the smaller, the faster we can fix it).
 - **💡 Request features** — open a feature request describing the problem you're
   trying to solve, not just the solution.
@@ -19,7 +19,7 @@ open to contributions.
   [Dbcube/examples](https://github.com/Dbcube/examples).
 - **🛠️ Send a fix or a feature** — see [Development](#development) below.
 - **💬 Help others** — answer questions in
-  [Discussions](https://github.com/Dbcube/dbcube/discussions).
+  [Discussions](https://github.com/Dbcube/Dbcube/discussions).
 
 ## Filing a great bug report
 
@@ -59,11 +59,17 @@ engine into a project.
 
 ## Pull requests
 
-1. Fork and create a branch (`fix/pool-reconnect`, `docs/typo-in-readme`).
-2. Keep the change focused; add or update tests when you change behaviour.
-3. Make sure `bun run build` passes, and run the e2e suite for the engines you
-   touched.
-4. Open a PR describing **what** and **why**. CI runs the same checks.
+1. Comment on the issue you want to take, so work isn't duplicated.
+2. Branch from `main` (`fix/pool-reconnect`, `docs/typo-in-readme`).
+3. Keep the change focused; add or update tests when you change behaviour.
+4. Make sure `bun run build` and `bun run test` pass, and run the e2e suite for
+   the engines you touched.
+5. Open a PR with a [Conventional Commits](https://www.conventionalcommits.org)
+   title (`fix(query-engine): …`) and fill in the template. CI runs the same checks.
+
+The full team process (commit format, reviews, labels, triage, releases) is in
+[docs/WORKFLOW.md](./docs/WORKFLOW.md). Roles and decision-making are in
+[GOVERNANCE.md](./GOVERNANCE.md).
 
 By contributing, you agree that your contributions are licensed under the
 [Apache License 2.0](./LICENSE), the same license as the project (section 5 of

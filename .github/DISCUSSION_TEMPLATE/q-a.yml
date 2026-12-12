@@ -1,0 +1,30 @@
+title: "[Q&A]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask anything about using Dbcube. If you think you found a bug, please open
+        a [bug report](https://github.com/Dbcube/Dbcube/issues/new/choose) instead.
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What are you trying to do, and what have you tried?
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Relevant code or `.cube` file
+      render: ts
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Database
+      options: [PostgreSQL, MySQL, SQLite, MongoDB, Supabase, Turso, Other / N/A]
+  - type: input
+    id: version
+    attributes:
+      label: Dbcube version
+      description: Output of `npx dbcube version`

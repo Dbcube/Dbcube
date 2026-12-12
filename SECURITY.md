@@ -8,7 +8,7 @@ vulnerability, **please do not open a public issue.**
 Instead, report it privately:
 
 - Email **security@dbcube.dev**, or
-- Use GitHub's [private vulnerability reporting](https://github.com/Dbcube/dbcube/security/advisories/new).
+- Use GitHub's [private vulnerability reporting](https://github.com/Dbcube/Dbcube/security/advisories/new).
 
 Please include:
 

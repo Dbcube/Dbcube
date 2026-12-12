@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: 💬 Questions & discussions
-    url: https://github.com/Dbcube/dbcube/discussions
+    url: https://github.com/Dbcube/Dbcube/discussions
     about: Ask questions and discuss ideas with the community.
   - name: 📖 Documentation
     url: https://dbcube.dev
     about: Guides, API reference, examples and benchmarks.
   - name: 🔒 Report a security issue
-    url: https://github.com/Dbcube/dbcube/security/advisories/new
+    url: https://github.com/Dbcube/Dbcube/security/advisories/new
     about: Please report vulnerabilities privately, not as public issues.

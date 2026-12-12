@@ -1,7 +1,7 @@
 name: 💡 Feature request
 description: Suggest an idea or improvement for Dbcube
 title: "[feature]: "
-labels: ["enhancement"]
+labels: ["enhancement", "needs-triage"]
 body:
   - type: textarea
     id: problem

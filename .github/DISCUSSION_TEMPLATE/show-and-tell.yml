@@ -1,0 +1,13 @@
+title: "[Show and tell]: "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you build?
+      description: A short description, plus a link or screenshots if you have them.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How did Dbcube help, and what could be better?
