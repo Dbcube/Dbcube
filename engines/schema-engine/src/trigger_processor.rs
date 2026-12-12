@@ -1,7 +1,6 @@
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UseStatement {
@@ -211,76 +210,6 @@ impl TriggerProcessor {
         }))
     }
 
-    /// Genera consultas para el modo 'fresh' (eliminar y recrear).
-    /// La config de triggers SIEMPRE vive en config.db (SQLite local): los
-    /// triggers Dbcube se ejecutan en JS en el write-path del query-builder,
-    /// por lo que funcionan igual para MySQL, PostgreSQL, SQLite y MongoDB.
-    fn generate_fresh_queries(
-        &self,
-        parsed_trigger: &ParsedTrigger,
-        db_type: &str,
-    ) -> Result<String> {
-        let mut queries = String::new();
-
-        // 1. Crear la tabla triggers si no existe
-        queries.push_str(&self.generate_create_triggers_table_query(db_type)?);
-
-        // 2. Eliminar triggers existentes para esta tabla
-        queries.push_str(&self.generate_delete_triggers_query(
-            &parsed_trigger.database,
-            &parsed_trigger.table,
-            db_type,
-        )?);
-
-        // 3. Validar nombres únicos de triggers
-        let mut trigger_names = std::collections::HashSet::new();
-        for trigger in &parsed_trigger.triggers {
-            if !trigger_names.insert(&trigger.name) {
-                return Err(anyhow!("Duplicate trigger name: {}", trigger.name));
-            }
-        }
-
-        // 4. Insertar nuevos triggers
-        for trigger in &parsed_trigger.triggers {
-            queries.push_str(&self.generate_insert_trigger_query(
-                &parsed_trigger.database,
-                &parsed_trigger.table,
-                trigger,
-                db_type,
-            )?);
-        }
-
-        // 5. Generar archivos JavaScript
-        self.generate_trigger_files(parsed_trigger)?;
-
-        Ok(queries)
-    }
-
-    /// Genera consultas para el modo 'refresh'
-    fn generate_refresh_queries(
-        &self,
-        parsed_trigger: &ParsedTrigger,
-        db_type: &str,
-    ) -> Result<String> {
-        // Similar a fresh pero sin eliminar triggers existentes
-        let mut queries = String::new();
-
-        // 1. Crear la tabla triggers si no existe
-        queries.push_str(&self.generate_create_triggers_table_query(db_type)?);
-
-        // 2. Insertar triggers (podría requerir lógica adicional para updates)
-        for trigger in &parsed_trigger.triggers {
-            queries.push_str(&self.generate_insert_trigger_query(
-                &parsed_trigger.database,
-                &parsed_trigger.table,
-                trigger,
-                db_type,
-            )?);
-        }
-
-        Ok(queries)
-    }
-
     /// Genera la consulta para crear la tabla triggers
     fn generate_create_triggers_table_query(&self, db_type: &str) -> Result<String> {
         let query = match db_type {
@@ -378,55 +307,12 @@ impl TriggerProcessor {
         Ok(query)
     }
 
-    /// Genera archivos JavaScript para los triggers
-    fn generate_trigger_files(&self, parsed_trigger: &ParsedTrigger) -> Result<()> {
-        // Crear directorio si no existe
-        let triggers_dir = Path::new("dbcube/assets/triggers");
-        if !triggers_dir.exists() {
-            std::fs::create_dir_all(triggers_dir)?;
-        }
-
-        // Eliminar archivos existentes para esta tabla
-        if let Ok(entries) = std::fs::read_dir(triggers_dir) {
-            for entry in entries {
-                if let Ok(entry) = entry {
-                    let file_name = entry.file_name();
-                    let file_name_str = file_name.to_string_lossy();
-                    let prefix = format!("{}_{}_", parsed_trigger.database, parsed_trigger.table);
-
-                    if file_name_str.starts_with(&prefix) && file_name_str.ends_with(".js") {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
-        }
-
-        // Generar un archivo por cada trigger
-        for trigger in &parsed_trigger.triggers {
-            let file_name = format!(
-                "{}_{}_{}_{}.js",
-                parsed_trigger.database, parsed_trigger.table, trigger.name, trigger.trigger_type
-            );
-            let file_path = triggers_dir.join(file_name);
-
-            let file_content = self.generate_trigger_file_content(
-                &parsed_trigger.uses,
-                trigger,
-                &parsed_trigger.database,
-            )?;
-
-            std::fs::write(file_path, file_content)?;
-        }
-
-        Ok(())
-    }
-
     /// Genera el contenido de un archivo JavaScript de trigger
     fn generate_trigger_file_content(
         &self,
         uses: &[UseStatement],
         trigger: &TriggerDefinition,
-        database: &str,
+        _database: &str,
     ) -> Result<String> {
         let mut content = String::new();
 

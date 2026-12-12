@@ -20,29 +20,33 @@ pub enum DatabasePool {
 
 /// URI de MongoDB con credenciales opcionales (instancias locales sin auth)
 /// y directConnection=true (replica sets de un nodo detrás de port-mapping).
+/// Codifica un componente de URL (usuario, contraseña, base) para que caracteres
+/// como @ : / # % no rompan la cadena de conexión.
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
+            | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
 fn build_mongodb_uri(args: &Args) -> Result<String> {
     // Connection string explícita (Atlas mongodb+srv://, TLS nativo).
     if let Some(url) = args.url.as_deref().filter(|u| !u.is_empty()) {
         return Ok(url.to_string());
     }
-    fn pct(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        for b in s.bytes() {
-            match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
-                | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-                _ => out.push_str(&format!("%{:02X}", b)),
-            }
-        }
-        out
-    }
+
     let host = args.host.as_deref()
         .ok_or_else(|| anyhow::anyhow!("Missing --host for MongoDB connection"))?;
     let port = args.port
         .ok_or_else(|| anyhow::anyhow!("Missing --port for MongoDB connection"))?;
     let credentials = match (args.user.as_deref(), args.password.as_deref()) {
-        (Some(u), Some(p)) if !u.is_empty() => format!("{}:{}@", pct(u), pct(p)),
-        (Some(u), None) if !u.is_empty() => format!("{}@", pct(u)),
+        (Some(u), Some(p)) if !u.is_empty() => format!("{}:{}@", pct_encode(u), pct_encode(p)),
+        (Some(u), None) if !u.is_empty() => format!("{}@", pct_encode(u)),
         _ => String::new(),
     };
     Ok(format!("mongodb://{}{}:{}/?directConnection=true", credentials, host, port))
@@ -75,8 +79,8 @@ impl DatabasePool {
                     Some(u) => u.to_string(),
                     None => format!(
                         "mysql://{}:{}@{}:{}",
-                        args.user.as_ref().unwrap(),
-                        args.password.as_ref().unwrap(),
+                        pct_encode(args.user.as_ref().unwrap()),
+                        pct_encode(args.password.as_ref().unwrap()),
                         args.host.as_ref().unwrap(),
                         args.port.unwrap()
                     ),
@@ -89,8 +93,8 @@ impl DatabasePool {
                     Some(u) => u.to_string(),
                     None => format!(
                         "postgresql://{}:{}@{}:{}/postgres",
-                        args.user.as_ref().unwrap(),
-                        args.password.as_ref().unwrap(),
+                        pct_encode(args.user.as_ref().unwrap()),
+                        pct_encode(args.password.as_ref().unwrap()),
                         args.host.as_ref().unwrap(),
                         args.port.unwrap()
                     ),
@@ -130,8 +134,8 @@ impl DatabasePool {
                     Some(u) => u.to_string(),
                     None => format!(
                         "mysql://{}:{}@{}:{}/{}",
-                        args.user.as_ref().unwrap(),
-                        args.password.as_ref().unwrap(),
+                        pct_encode(args.user.as_ref().unwrap()),
+                        pct_encode(args.password.as_ref().unwrap()),
                         args.host.as_ref().unwrap(),
                         args.port.unwrap(),
                         args.database
@@ -145,8 +149,8 @@ impl DatabasePool {
                     Some(u) => u.to_string(),
                     None => format!(
                         "postgresql://{}:{}@{}:{}/{}",
-                        args.user.as_ref().unwrap(),
-                        args.password.as_ref().unwrap(),
+                        pct_encode(args.user.as_ref().unwrap()),
+                        pct_encode(args.password.as_ref().unwrap()),
                         args.host.as_ref().unwrap(),
                         args.port.unwrap(),
                         args.database
@@ -760,180 +764,6 @@ impl DatabaseManager {
         }
     }
 
-    pub async fn execute(&self, args: &Args, sql: &str) -> Result<serde_json::Value> {
-        match args.motor.as_str() {
-            "mysql" => {
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::MySql(pool) = pool {
-                    let result = sqlx::query(sql).execute(&pool).await?;
-                    Ok(serde_json::json!({
-                        "rows_affected": result.rows_affected(),
-                        "last_insert_id": result.last_insert_id(),
-                        "motor": "mysql"
-                    }))
-                } else {
-                    Err(anyhow::anyhow!("Failed to connect to MySQL"))
-                }
-            }
-            "postgresql" => {
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::Postgres(pool) = pool {
-                    let result = sqlx::query(sql).execute(&pool).await?;
-                    Ok(serde_json::json!({
-                        "rows_affected": result.rows_affected(),
-                        "motor": "postgresql"
-                    }))
-                } else {
-                    Err(anyhow::anyhow!("Failed to connect to PostgreSQL"))
-                }
-            }
-            "sqlite" => {
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::Sqlite(pool) = pool {
-                    let result = sqlx::query(sql).execute(&pool).await?;
-                    Ok(serde_json::json!({
-                        "rows_affected": result.rows_affected(),
-                        "last_insert_rowid": result.last_insert_rowid(),
-                        "motor": "sqlite"
-                    }))
-                } else {
-                    Err(anyhow::anyhow!("Failed to connect to SQLite"))
-                }
-            }
-            "mongodb" => {
-                // Para MongoDB, necesitarías parsear el SQL o usar una query específica de MongoDB
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::MongoDB(db) = pool {
-                    let command = mongodb::bson::doc! { "ping": 1 };
-                    let result = db.run_command(command).await?;
-                    Ok(serde_json::json!({
-                        "result": result,
-                        "motor": "mongodb",
-                        "note": "MongoDB commands are different from SQL. Consider using MongoDB-specific operations."
-                    }))
-                } else {
-                    Err(anyhow::anyhow!("Failed to connect to MongoDB"))
-                }
-            }
-            _ => Err(anyhow::anyhow!("Unsupported database type: {}", args.motor)),
-        }
-    }
-
-    /// Drop database completa - elimina la base de datos entera
-    pub async fn drop_database(&self, args: &Args) -> Result<()> {
-        match args.motor.as_str() {
-            "mysql" => {
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::MySql(pool) = pool {
-                    let query = format!("DROP DATABASE IF EXISTS `{}`", args.database);
-                    sqlx::query(&query).execute(&pool).await?;
-
-                    let response = ProcessResponse::new(
-                        200,
-                        &format!("MySQL database '{}' dropped successfully", args.database),
-                        Some(serde_json::json!({
-                            "database": args.database,
-                            "motor": args.motor,
-                            "action": "drop_database"
-                        }))
-                    );
-                    response.print();
-                }
-            }
-            "postgresql" => {
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::Postgres(pool) = pool {
-                    // PostgreSQL requiere terminar conexiones activas antes de eliminar la DB
-                    let terminate_query = format!(
-                        "SELECT pg_terminate_backend(pg_stat_activity.pid) FROM pg_stat_activity WHERE pg_stat_activity.datname = '{}' AND pid <> pg_backend_pid();",
-                        args.database
-                    );
-                    let _ = sqlx::query(&terminate_query).execute(&pool).await;
-
-                    let query = format!("DROP DATABASE IF EXISTS \"{}\"", args.database);
-                    sqlx::query(&query).execute(&pool).await?;
-
-                    let response = ProcessResponse::new(
-                        200,
-                        &format!("PostgreSQL database '{}' dropped successfully", args.database),
-                        Some(serde_json::json!({
-                            "database": args.database,
-                            "motor": args.motor,
-                            "action": "drop_database"
-                        }))
-                    );
-                    response.print();
-                }
-            }
-            "sqlite" => {
-                // Para SQLite, eliminar el archivo físico
-                let database_path = if let Some(path) = &args.path {
-                    let path_obj = Path::new(path);
-                    let full_path = path_obj.join(&args.database);
-
-                    if path_obj.is_absolute() {
-                        full_path
-                    } else {
-                        std::env::current_dir()?.join(full_path)
-                    }
-                } else {
-                    std::env::current_dir()?.join(&args.database)
-                };
-
-                if database_path.exists() {
-                    std::fs::remove_file(&database_path)
-                        .map_err(|e| anyhow::anyhow!("Failed to delete SQLite database file: {}", e))?;
-
-                    let response = ProcessResponse::new(
-                        200,
-                        &format!("SQLite database file '{}' deleted successfully", database_path.display()),
-                        Some(serde_json::json!({
-                            "database": args.database,
-                            "full_path": database_path.to_string_lossy(),
-                            "motor": args.motor,
-                            "action": "drop_database"
-                        }))
-                    );
-                    response.print();
-                } else {
-                    let response = ProcessResponse::new(
-                        200,
-                        &format!("SQLite database file '{}' does not exist, skipping deletion", database_path.display()),
-                        Some(serde_json::json!({
-                            "database": args.database,
-                            "full_path": database_path.to_string_lossy(),
-                            "motor": args.motor,
-                            "action": "drop_database",
-                            "skipped": true
-                        }))
-                    );
-                    response.print();
-                }
-            }
-            "mongodb" => {
-                let pool = DatabasePool::connect_without_database(args).await?;
-                if let DatabasePool::MongoDB(db) = pool {
-                    db.drop().await?;
-
-                    let response = ProcessResponse::new(
-                        200,
-                        &format!("MongoDB database '{}' dropped successfully", args.database),
-                        Some(serde_json::json!({
-                            "database": args.database,
-                            "motor": args.motor,
-                            "action": "drop_database"
-                        }))
-                    );
-                    response.print();
-                }
-            }
-            _ => {
-                return Err(anyhow::anyhow!("Unsupported database type: {}", args.motor));
-            }
-        }
-
-        Ok(())
-    }
 }
 
 fn create_sqlite_database_robust(args: &Args) -> Result<String> {

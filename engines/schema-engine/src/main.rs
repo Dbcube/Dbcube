@@ -228,9 +228,15 @@ async fn main() -> Result<()> {
     match args.action.as_str() {
         "create_database" => {
             if args.motor != "sqlite" {
-                println!("🌐 Host: {}", args.host.as_ref().unwrap());
-                println!("🔌 Port: {}", args.port.unwrap());
-                println!("👤 User: {}", args.user.as_ref().unwrap());
+                // Con --url no hay host/port/user sueltos (no imprimir la URL:
+                // lleva la contraseña).
+                if args.url.as_deref().map_or(false, |u| !u.is_empty()) {
+                    println!("🌐 Connection: URL");
+                } else {
+                    println!("🌐 Host: {}", args.host.as_deref().unwrap_or("-"));
+                    println!("🔌 Port: {}", args.port.map(|p| p.to_string()).unwrap_or_else(|| "-".into()));
+                    println!("👤 User: {}", args.user.as_deref().unwrap_or("-"));
+                }
             } else {
                 let database_path = if let Some(path) = &args.path {
                     let path_obj = Path::new(path);

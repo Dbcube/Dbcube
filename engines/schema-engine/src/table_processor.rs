@@ -5,14 +5,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 
-// Estructura para representar cambios en el esquema
-#[derive(Debug)]
-struct SchemaChanges {
-    columns_to_add: Vec<(String, FieldProperties)>,
-    columns_to_remove: Vec<String>,
-    columns_to_modify: Vec<(String, FieldProperties)>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DMLAction {
     pub operation: String,
@@ -69,14 +61,12 @@ pub struct ParsedSchema {
 
 pub struct ColumnProcessor {
     type_mapper: TypeMapper,
-    compute_manager: ComputeManager,
 }
 
 impl ColumnProcessor {
     pub fn new() -> Self {
         ColumnProcessor {
             type_mapper: TypeMapper::new(),
-            compute_manager: ComputeManager::new(),
         }
     }
 
@@ -444,15 +434,23 @@ impl ColumnProcessor {
                 // ── Propiedades de columna vectorial (Data + AI ORM) ──
                 "dimension" => props.dimension = Some(self.clean_string_value(&prop_value)),
                 "metric" => props.metric = Some(self.clean_string_value(&prop_value)),
-                // `index` en una columna vector es HNSW/IVFFlat; se guarda aparte
-                // para no chocar con el `index` booleano de columnas normales.
-                "index" if props.field_type.as_deref() == Some("vector") => {
-                    props.vector_index = Some(self.clean_string_value(&prop_value))
-                }
                 "from" => props.embed_from = Some(self.parse_array_value(&prop_value)),
                 "model" => props.model = Some(self.clean_string_value(&prop_value)),
                 "sync" => props.sync = Some(self.clean_string_value(&prop_value)),
                 _ => {}
+            }
+        }
+
+        // `index` en una columna vector es el método ANN (hnsw | ivfflat | none),
+        // no el índice booleano de las columnas normales. Se resuelve aquí, con
+        // todas las propiedades leídas: `type` puede venir después de `index`.
+        if props.field_type.as_deref() == Some("vector") {
+            if let Some(ix) = props.index.take() {
+                if ix.eq_ignore_ascii_case("true") || ix.eq_ignore_ascii_case("false") {
+                    props.index = Some(ix);
+                } else {
+                    props.vector_index = Some(ix);
+                }
             }
         }
 
@@ -602,79 +600,6 @@ impl ColumnProcessor {
         }
 
         result
-    }
-
-    // Función para detectar si una columna puede ser eliminada de forma segura
-    fn can_remove_column_safely(&self, column_name: &str, field_props: &FieldProperties) -> Result<bool, String> {
-        // No se puede eliminar si es clave primaria
-        if field_props.primary == Some("true".to_string()) {
-            return Ok(false);
-        }
-
-        // No se puede eliminar si tiene foreign key (otras tablas la referencian)
-        // Esta validación se debería hacer consultando la base de datos real
-        // Por ahora, asumimos que si tiene foreign key no se puede eliminar
-        if field_props.foreign.is_some() {
-            return Ok(false);
-        }
-
-        // No se puede eliminar la columna uuid (es requerida por el sistema)
-        if column_name == "uuid" {
-            return Ok(false);
-        }
-
-        Ok(true)
-    }
-
-    // Función para detectar si una columna puede ser agregada de forma segura
-    fn can_add_column_safely(&self, field_props: &FieldProperties) -> Result<bool, String> {
-        // Solo se puede agregar si tiene un valor por defecto o es nullable
-        let has_default = field_props.default_value.is_some();
-        let is_nullable = match &field_props.nullable {
-            Some(nullable) => nullable == "true",
-            None => {
-                // Verificar en opciones si no está explícitamente definido
-                if let Some(options) = &field_props.options {
-                    !options.iter().any(|opt| opt.to_lowercase() == "not null")
-                } else {
-                    true // Por defecto es nullable
-                }
-            }
-        };
-
-        Ok(has_default || is_nullable)
-    }
-
-    // Función para comparar esquemas y detectar cambios
-    fn detect_schema_changes(
-        &self,
-        current_columns: &HashMap<String, FieldProperties>,
-        new_columns: &HashMap<String, FieldProperties>
-    ) -> SchemaChanges {
-        let mut changes = SchemaChanges {
-            columns_to_add: Vec::new(),
-            columns_to_remove: Vec::new(),
-            columns_to_modify: Vec::new(),
-        };
-
-        // Detectar columnas a agregar
-        for (name, props) in new_columns {
-            if !current_columns.contains_key(name) {
-                changes.columns_to_add.push((name.clone(), props.clone()));
-            }
-        }
-
-        // Detectar columnas a eliminar
-        for (name, _props) in current_columns {
-            if !new_columns.contains_key(name) {
-                changes.columns_to_remove.push(name.clone());
-            }
-        }
-
-        // Detectar columnas a modificar (por ahora, solo detectamos pero no implementamos)
-        // Esta funcionalidad se puede agregar en el futuro
-
-        changes
     }
 
     fn generate_refresh_queries_dml(
@@ -1392,14 +1317,6 @@ impl TypeMapper {
     }
 }
 
-struct ComputeManager;
-
-impl ComputeManager {
-    fn new() -> Self {
-        ComputeManager
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1413,6 +1330,26 @@ mod tests {
     fn parse(meta: &str) -> Result<ParsedSchema, String> {
         let contenido = format!("@database(\"app\");\n{}\n{}", meta, COLUMNS);
         ColumnProcessor::new().parse_column(&contenido)
+    }
+
+    /// En una columna `vector`, `index` es el método ANN. Antes la rama del
+    /// `index` booleano iba primero y se tragaba el valor: `ivfflat` y `none`
+    /// se ignoraban y siempre se creaba HNSW.
+    #[test]
+    fn index_de_columna_vector_es_el_metodo_ann() {
+        let cp = ColumnProcessor::new();
+        let p = cp.extract_field_properties(r#"type: "vector"; dimension: 3; index: "ivfflat";"#).unwrap();
+        assert_eq!(p.vector_index.as_deref(), Some("ivfflat"));
+        assert_eq!(p.index, None);
+
+        // `type` despues de `index`: el orden no importa.
+        let p = cp.extract_field_properties(r#"index: "none"; type: "vector"; dimension: 3;"#).unwrap();
+        assert_eq!(p.vector_index.as_deref(), Some("none"));
+
+        // En una columna normal sigue siendo el indice booleano.
+        let p = cp.extract_field_properties(r#"type: "varchar"; index: "true";"#).unwrap();
+        assert_eq!(p.index.as_deref(), Some("true"));
+        assert_eq!(p.vector_index, None);
     }
 
     /// `description` es opcional. Cuando el regex exigia name Y description

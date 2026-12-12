@@ -9,16 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
 use std::sync::atomic::{AtomicU32, AtomicBool, AtomicU64, Ordering};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use tokio::sync::Mutex;
 use std::sync::Mutex as StdMutex;
-use std::cell::RefCell;
-use sqlx::pool::PoolConnection;
-use std::time::{Instant, Duration as StdDuration};
+use std::time::Instant;
 #[cfg(unix)]
 use tokio::signal;
 
-use sqlx::{Pool, MySql, Postgres, Sqlite, Row, Column};
+use sqlx::{Pool, MySql, Sqlite, Row, Column};
 use mongodb::{Client, Database};
 use lazy_static::lazy_static;
 use tokio::net::{TcpListener, TcpStream};
@@ -61,7 +59,7 @@ async fn get_persistent_connection(connection_id: &str) -> Option<SmartDatabaseP
 async fn remove_persistent_connection(connection_id: &str) -> Option<SmartDatabasePools> {
     let mut connections = PERSISTENT_CONNECTIONS.lock().await;
     if let Some(pools) = connections.remove(connection_id) {
-        println!("🔒 Cerrando conexión persistente");
+        vlog!("🔒 Cerrando conexión persistente");
         drop(connections); // Release the lock before awaiting
         pools.close().await;
         Some(pools)
@@ -386,7 +384,7 @@ impl SmartDatabasePools {
                 let pooler = args.pooler || url_says_pooler(args.url.as_deref());
                 POOLER_MODE.store(pooler, Ordering::Relaxed);
                 if pooler {
-                    println!("ℹ️  Pooler mode: sentencias sin nombre, sin idle_session_timeout");
+                    vlog!("ℹ️  Pooler mode: sentencias sin nombre, sin idle_session_timeout");
                 }
 
                 // Conexiones compartidas: bajo demanda (nada se abre aquí).
@@ -608,7 +606,7 @@ impl SmartDatabasePools {
 
     // Lazy Health Check - solo después de errores
     pub async fn lazy_health_check(&self) -> Result<bool> {
-        println!("🏥 Performing lazy health check after error...");
+        vlog!("🏥 Performing lazy health check after error...");
 
         let check_result = timeout(Duration::from_secs(3), async {
             match self {
@@ -644,7 +642,7 @@ impl SmartDatabasePools {
 
         match check_result {
             Ok(Ok(_)) => {
-                println!("✅ Health check passed");
+                vlog!("✅ Health check passed");
                 Ok(true)
             }
             Ok(Err(e)) => {
@@ -687,7 +685,7 @@ impl SmartDatabasePools {
             SmartDatabasePools::MongoDB { .. } => {} // MongoDB client cierra automáticamente
             SmartDatabasePools::Turso { .. } => {} // cliente HTTP, sin pool que cerrar
         }
-        println!("🔒 Database connection pool closed");
+        vlog!("🔒 Database connection pool closed");
     }
 }
 
@@ -1159,99 +1157,8 @@ fn get_process_registry_path() -> Result<std::path::PathBuf> {
     Ok(dbcube_dir.join("processes.json"))
 }
 
-fn save_process_info(args: &Args) -> Result<()> {
-    let process_info = ProcessInfo {
-        id: args.id.clone(),
-        pid: process::id(),
-        database: args.database.clone(),
-        motor: args.motor.clone(),
-        host: args.host.clone(),
-        port: args.port,
-        user: args.user.clone(),
-    };
-    
-    let registry_path = get_process_registry_path()?;
-    let mut processes: Vec<ProcessInfo> = if registry_path.exists() {
-        let registry_data = fs::read_to_string(&registry_path)
-            .with_context(|| "Failed to read process registry")?;
-        serde_json::from_str(&registry_data).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    
-    // Remover cualquier proceso existente con el mismo ID
-    processes.retain(|p| p.id != args.id);
-    
-    // Agregar el nuevo proceso
-    processes.push(process_info);
-    
-    let registry_json = serde_json::to_string_pretty(&processes)?;
-    fs::write(&registry_path, registry_json)
-        .with_context(|| format!("Failed to save process registry: {}", registry_path.display()))?;
-    
-    Ok(())
-}
 
-fn find_process_by_id(id: &str) -> Result<Option<ProcessInfo>> {
-    let registry_path = get_process_registry_path()?;
-    
-    if !registry_path.exists() {
-        return Ok(None);
-    }
-    
-    let registry_data = fs::read_to_string(&registry_path)
-        .with_context(|| "Failed to read process registry")?;
-    
-    let processes: Vec<ProcessInfo> = serde_json::from_str(&registry_data)
-        .with_context(|| "Failed to parse process registry")?;
-    
-    Ok(processes.into_iter().find(|p| p.id == id))
-}
 
-fn remove_process_from_registry(id: &str) -> Result<()> {
-    let registry_path = get_process_registry_path()?;
-    
-    if !registry_path.exists() {
-        return Ok(());
-    }
-    
-    let registry_data = match fs::read_to_string(&registry_path) {
-        Ok(data) => data,
-        Err(e) => {
-            ProcessResponse::new(500, "[error] Failed to read process registry.\n[help] Check file permissions, disk space, or recreate registry file.", Some(serde_json::Value::String(e.to_string()))).print();
-            return Err(e.into());
-        }
-    };
-
-    let mut processes: Vec<ProcessInfo> = match serde_json::from_str(&registry_data) {
-        Ok(p) => p,
-        Err(e) => {
-            ProcessResponse::new(500, "[error] Failed to parse process registry.\n[help] Registry file is corrupted. Delete it to recreate automatically.", Some(serde_json::Value::String(e.to_string()))).print();
-            return Err(e.into());
-        }
-    };
-    
-    processes.retain(|p| p.id != id);
-
-    let registry_json = match serde_json::to_string_pretty(&processes) {
-        Ok(json) => json,
-        Err(e) => {
-            ProcessResponse::new(500, "[error] Failed to serialize updated registry.\n[help] Check disk space, permissions, or restart application.", Some(serde_json::Value::String(e.to_string()))).print();
-            return Err(e.into());
-        }
-    };
-
-    if let Err(e) = fs::write(&registry_path, registry_json) {
-        ProcessResponse::new(
-            500,
-            &format!("[error] Failed to save process registry: {}.\n[help] Check disk space, permissions, or run with elevated privileges.", registry_path.display()),
-            Some(serde_json::Value::String(e.to_string())),
-        ).print();
-        return Err(e.into());
-    }
-
-    Ok(())
-}
 
 fn format_value_for_sql(value: &serde_json::Value, motor: &str) -> String {
     match value {
@@ -1863,365 +1770,9 @@ fn build_limit_clause(limit: Option<u32>, offset: Option<u32>, motor: &str) -> S
 // filas por ola sin acercarse a límites de tamaño de query.
 const BATCH_SIZE: usize = 500;
 const MAX_PARALLEL_BATCHES: usize = 4; // Parallel execution limit
-const ENABLE_PREPARED_CACHE: bool = true; // Prepared statements cache
-const ENABLE_QUERY_BATCHING: bool = true; // Advanced query batching
-const QUERY_BATCH_WINDOW_MS: u64 = 10; // Window para agrupar queries
-const MAX_BATCH_QUERIES: usize = 50; // Máximo queries por batch
-// SEGURO: LRU Cache con TTL para prepared statements
-const MAX_PREPARED_CACHE_SIZE: usize = 1000;
-const PREPARED_CACHE_TTL_SECONDS: u64 = 3600; // 1 hora
-const MEMORY_CHECK_INTERVAL: usize = 100; // Cada 100 operaciones
 
-#[derive(Clone)]
-struct CacheEntry {
-    query: String,
-    created_at: Instant,
-    last_accessed: Instant,
-    access_count: u64,
-}
 
-struct SecurePreparedCache {
-    cache: HashMap<String, CacheEntry>,
-    access_order: VecDeque<String>,
-    max_size: usize,
-    ttl: StdDuration,
-    operations_count: usize,
-    total_hits: u64,
-    total_misses: u64,
-}
 
-impl SecurePreparedCache {
-    fn new(max_size: usize, ttl_seconds: u64) -> Self {
-        Self {
-            cache: HashMap::with_capacity(max_size),
-            access_order: VecDeque::with_capacity(max_size),
-            max_size,
-            ttl: StdDuration::from_secs(ttl_seconds),
-            operations_count: 0,
-            total_hits: 0,
-            total_misses: 0,
-        }
-    }
-
-    fn get(&mut self, key: &str) -> Option<String> {
-        self.operations_count += 1;
-
-        // Cleanup periódico
-        if self.operations_count % MEMORY_CHECK_INTERVAL == 0 {
-            self.cleanup_expired();
-            self.log_stats();
-        }
-
-        if let Some(entry) = self.cache.get_mut(key) {
-            let now = Instant::now();
-
-            // Verificar TTL
-            if now.duration_since(entry.created_at) > self.ttl {
-                self.remove_key(key);
-                self.total_misses += 1;
-                return None;
-            }
-
-            // Actualizar acceso (LRU)
-            entry.last_accessed = now;
-            entry.access_count += 1;
-
-            // Mover al final de la cola LRU
-            if let Some(pos) = self.access_order.iter().position(|x| x == key) {
-                self.access_order.remove(pos);
-            }
-            self.access_order.push_back(key.to_string());
-
-            self.total_hits += 1;
-            Some(entry.query.clone())
-        } else {
-            self.total_misses += 1;
-            None
-        }
-    }
-
-    fn insert(&mut self, key: String, query: String) {
-        let now = Instant::now();
-
-        // Si llegamos al límite, remover el menos usado (LRU)
-        if self.cache.len() >= self.max_size {
-            if let Some(oldest_key) = self.access_order.pop_front() {
-                self.cache.remove(&oldest_key);
-            }
-        }
-
-        let entry = CacheEntry {
-            query,
-            created_at: now,
-            last_accessed: now,
-            access_count: 1,
-        };
-
-        self.cache.insert(key.clone(), entry);
-        self.access_order.push_back(key);
-    }
-
-    fn remove_key(&mut self, key: &str) {
-        self.cache.remove(key);
-        if let Some(pos) = self.access_order.iter().position(|x| x == key) {
-            self.access_order.remove(pos);
-        }
-    }
-
-    fn cleanup_expired(&mut self) {
-        let now = Instant::now();
-        let mut expired_keys = Vec::new();
-
-        for (key, entry) in &self.cache {
-            if now.duration_since(entry.created_at) > self.ttl {
-                expired_keys.push(key.clone());
-            }
-        }
-
-        for key in expired_keys {
-            self.remove_key(&key);
-        }
-    }
-
-    fn log_stats(&self) {
-        let hit_rate = if self.total_hits + self.total_misses > 0 {
-            (self.total_hits as f64 / (self.total_hits + self.total_misses) as f64) * 100.0
-        } else {
-            0.0
-        };
-
-        println!("📊 CACHE STATS: Size: {}/{} | Hit Rate: {:.1}% | Ops: {}",
-                self.cache.len(), self.max_size, hit_rate, self.operations_count);
-    }
-
-    fn memory_usage_estimate(&self) -> usize {
-        // Estimación aproximada: 200 bytes por entrada promedio
-        self.cache.len() * 200
-    }
-}
-
-// Cache global seguro
-static SECURE_PREPARED_CACHE: std::sync::LazyLock<Arc<StdMutex<SecurePreparedCache>>> =
-    std::sync::LazyLock::new(|| Arc::new(StdMutex::new(
-        SecurePreparedCache::new(MAX_PREPARED_CACHE_SIZE, PREPARED_CACHE_TTL_SECONDS)
-    )));
-
-// SEGURO: Connection Reuse con cleanup automático
-const CONNECTION_MAX_AGE_SECONDS: u64 = 300; // 5 minutos
-const CONNECTION_MAX_USES: u32 = 1000; // Máximo usos por conexión
-
-#[derive(Debug)]
-struct SafeConnection<T> {
-    connection: T,
-    created_at: Instant,
-    last_used: Instant,
-    use_count: u32,
-    max_age: StdDuration,
-    max_uses: u32,
-}
-
-impl<T> SafeConnection<T> {
-    fn new(connection: T, max_age_secs: u64, max_uses: u32) -> Self {
-        let now = Instant::now();
-        Self {
-            connection,
-            created_at: now,
-            last_used: now,
-            use_count: 0,
-            max_age: StdDuration::from_secs(max_age_secs),
-            max_uses,
-        }
-    }
-
-    fn is_valid(&self) -> bool {
-        let now = Instant::now();
-        now.duration_since(self.created_at) < self.max_age &&
-        self.use_count < self.max_uses
-    }
-
-    fn use_connection(&mut self) -> &mut T {
-        self.last_used = Instant::now();
-        self.use_count += 1;
-        &mut self.connection
-    }
-
-    fn age(&self) -> StdDuration {
-        Instant::now().duration_since(self.created_at)
-    }
-}
-
-thread_local! {
-    static MYSQL_CONN_CACHE: RefCell<Option<SafeConnection<PoolConnection<MySql>>>> = RefCell::new(None);
-    static POSTGRES_CONN_CACHE: RefCell<Option<SafeConnection<PoolConnection<Postgres>>>> = RefCell::new(None);
-    static SQLITE_CONN_CACHE: RefCell<Option<SafeConnection<PoolConnection<Sqlite>>>> = RefCell::new(None);
-}
-
-// Cache de conexiones reutilizables para máximo rendimiento
-struct ConnectionReuse;
-
-impl ConnectionReuse {
-    // SEGURO: Obtener conexión MySQL con validación
-    async fn get_mysql_connection(pool: &Pool<MySql>) -> Result<PoolConnection<MySql>> {
-        // Intentar reutilizar conexión existente
-        let reused = MYSQL_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            if let Some(mut safe_conn) = cache_ref.take() {
-                if safe_conn.is_valid() {
-                    println!("♾️ CONN REUSE: MySQL (age: {:.1}s, uses: {})",
-                            safe_conn.age().as_secs_f32(), safe_conn.use_count);
-                    return Some(safe_conn.connection);
-                } else {
-                    println!("🗑️ CONN EXPIRED: MySQL (age: {:.1}s, uses: {})",
-                            safe_conn.age().as_secs_f32(), safe_conn.use_count);
-                }
-            }
-            None
-        });
-
-        if let Some(conn) = reused {
-            return Ok(conn);
-        }
-
-        // Obtener nueva conexión del pool
-        println!("🆕 NEW CONN: MySQL from pool");
-        let conn = pool.acquire().await?;
-        Ok(conn)
-    }
-
-    // SEGURO: Devolver conexión con validación
-    fn return_mysql_connection(conn: PoolConnection<MySql>) {
-        // Connection is always valid when returned from pool
-        let safe_conn = SafeConnection::new(
-            conn,
-            CONNECTION_MAX_AGE_SECONDS,
-            CONNECTION_MAX_USES
-        );
-
-        MYSQL_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            *cache_ref = Some(safe_conn);
-        });
-    }
-
-    // SEGURO: PostgreSQL con mismo patrón
-    async fn get_postgres_connection(pool: &Pool<Postgres>) -> Result<PoolConnection<Postgres>> {
-        let reused = POSTGRES_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            if let Some(safe_conn) = cache_ref.take() {
-                if safe_conn.is_valid() {
-                    return Some(safe_conn.connection);
-                }
-            }
-            None
-        });
-
-        if let Some(conn) = reused {
-            return Ok(conn);
-        }
-
-        let conn = pool.acquire().await?;
-        Ok(conn)
-    }
-
-    fn return_postgres_connection(conn: PoolConnection<Postgres>) {
-        // Connection is always valid when returned from pool
-        let safe_conn = SafeConnection::new(conn, CONNECTION_MAX_AGE_SECONDS, CONNECTION_MAX_USES);
-        POSTGRES_CONN_CACHE.with(|cache| {
-            *cache.borrow_mut() = Some(safe_conn);
-        });
-    }
-
-    // SEGURO: SQLite con mismo patrón
-    async fn get_sqlite_connection(pool: &Pool<Sqlite>) -> Result<PoolConnection<Sqlite>> {
-        let reused = SQLITE_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            if let Some(safe_conn) = cache_ref.take() {
-                if safe_conn.is_valid() {
-                    return Some(safe_conn.connection);
-                }
-            }
-            None
-        });
-
-        if let Some(conn) = reused {
-            return Ok(conn);
-        }
-
-        let conn = pool.acquire().await?;
-        Ok(conn)
-    }
-
-    fn return_sqlite_connection(conn: PoolConnection<Sqlite>) {
-        // Connection is always valid when returned from pool
-        let safe_conn = SafeConnection::new(conn, CONNECTION_MAX_AGE_SECONDS, CONNECTION_MAX_USES);
-        SQLITE_CONN_CACHE.with(|cache| {
-            *cache.borrow_mut() = Some(safe_conn);
-        });
-    }
-
-    // Cleanup global de conexiones expiradas
-    fn cleanup_expired_connections() {
-        MYSQL_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            if let Some(ref safe_conn) = *cache_ref {
-                if !safe_conn.is_valid() {
-                    *cache_ref = None;
-                }
-            }
-        });
-
-        POSTGRES_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            if let Some(ref safe_conn) = *cache_ref {
-                if !safe_conn.is_valid() {
-                    *cache_ref = None;
-                }
-            }
-        });
-
-        SQLITE_CONN_CACHE.with(|cache| {
-            let mut cache_ref = cache.borrow_mut();
-            if let Some(ref safe_conn) = *cache_ref {
-                if !safe_conn.is_valid() {
-                    *cache_ref = None;
-                }
-            }
-        });
-    }
-}
-
-// Generar cache key para prepared statements
-fn generate_cache_key(table: &str, columns: &[String], motor: &str) -> String {
-    format!("{}:{}:{}:{}", motor, table, columns.len(), columns.join(","))
-}
-
-// SEGURO: Optimización de prepared statement con cache LRU + TTL
-fn get_or_create_prepared_insert(table: &str, columns: &[String], motor: &str) -> String {
-    if !ENABLE_PREPARED_CACHE {
-        return build_insert_query(table, columns, motor);
-    }
-
-    let cache_key = generate_cache_key(table, columns, motor);
-
-    // Intentar obtener del cache seguro. Si el mutex quedó envenenado por un
-    // panic en otro hilo, recuperar el lock: el cache de strings no puede
-    // quedar en estado inconsistente y el daemon no debe caer por esto.
-    {
-        let mut cache = SECURE_PREPARED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(cached_query) = cache.get(&cache_key) {
-            return cached_query;
-        }
-    }
-
-    // Si no está en cache, crear y almacenar con límites
-    let query = build_insert_query(table, columns, motor);
-    {
-        let mut cache = SECURE_PREPARED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-        cache.insert(cache_key, query.clone());
-    }
-
-    query
-}
 
 fn quote_identifier(name: &str, motor: &str) -> String {
     // Duplicar el carácter de quoting impide escapar del identificador
@@ -2247,92 +1798,7 @@ fn quote_col_ref(name: &str, motor: &str) -> String {
     quote_identifier(name, motor)
 }
 
-// Builder optimizado para queries INSERT
-fn build_insert_query(table: &str, columns: &[String], motor: &str) -> String {
-    let quoted_cols: Vec<String> = columns.iter().map(|c| quote_identifier(c, motor)).collect();
-    match motor {
-        "mysql" | "postgresql" | "sqlite" => {
-            let placeholders: Vec<String> = (0..columns.len()).map(|_| "?".to_string()).collect();
-            format!("INSERT INTO {} ({}) VALUES ({})",
-                table,
-                quoted_cols.join(", "),
-                placeholders.join(", ")
-            )
-        }
-        _ => format!("INSERT INTO {} ({}) VALUES", table, quoted_cols.join(", "))
-    }
-}
 
-// ULTRA-OPTIMIZACIÓN: Query Batching Avanzado
-struct QueryBatcher {
-    pending_queries: Vec<(DMLQuery, tokio::sync::oneshot::Sender<Result<QueryResult>>)>,
-    last_batch_time: std::time::Instant,
-}
-
-impl QueryBatcher {
-    fn new() -> Self {
-        Self {
-            pending_queries: Vec::new(),
-            last_batch_time: std::time::Instant::now(),
-        }
-    }
-
-    // Agregar query al batch
-    async fn add_query(
-        &mut self,
-        query: DMLQuery,
-        sender: tokio::sync::oneshot::Sender<Result<QueryResult>>
-    ) {
-        self.pending_queries.push((query, sender));
-
-        // Ejecutar batch si se cumplen condiciones
-        let should_execute = self.pending_queries.len() >= MAX_BATCH_QUERIES ||
-                           self.last_batch_time.elapsed().as_millis() > QUERY_BATCH_WINDOW_MS as u128;
-
-        if should_execute {
-            self.execute_batch().await;
-        }
-    }
-
-    // Ejecutar todas las queries del batch en paralelo
-    async fn execute_batch(&mut self) {
-        if self.pending_queries.is_empty() {
-            return;
-        }
-
-        println!("🚀 QUERY BATCHING: Executing {} queries in parallel", self.pending_queries.len());
-
-        let queries = std::mem::take(&mut self.pending_queries);
-        let start_time = std::time::Instant::now();
-
-        // Ejecutar todas en paralelo
-        let tasks: Vec<_> = queries.into_iter().map(|(_query, sender)| {
-            tokio::spawn(async move {
-                // Simular ejecución - en implementación real usar pools
-                let result = Ok(QueryResult {
-                    success: true,
-                    data: vec![serde_json::json!({"batched": true})],
-                    message: "Batch executed".to_string(),
-                });
-                let _ = sender.send(result);
-            })
-        }).collect();
-
-        // Esperar que terminen todas
-        let task_count = tasks.len();
-        futures::future::join_all(tasks).await;
-
-        let elapsed = start_time.elapsed();
-        println!("✅ BATCH COMPLETED: {:.2}ms for {} queries ({:.1} queries/ms)",
-                elapsed.as_millis(), task_count, task_count as f64 / elapsed.as_millis() as f64);
-
-        self.last_batch_time = std::time::Instant::now();
-    }
-}
-
-// Instance global del batcher
-static QUERY_BATCHER: std::sync::LazyLock<Arc<Mutex<QueryBatcher>>> =
-    std::sync::LazyLock::new(|| Arc::new(Mutex::new(QueryBatcher::new())));
 
 // Función optimizada para batch processing de INSERTs grandes
 async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Result<QueryResult> {
@@ -2344,16 +1810,8 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
             return execute_single_insert(dml, pools).await;
         }
 
-        // Memory check y cleanup preventivo
-        ConnectionReuse::cleanup_expired_connections();
-
-        let cache_memory = {
-            let cache = SECURE_PREPARED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-            cache.memory_usage_estimate()
-        };
-
-        vlog!("🚀 TURBO INSERT: {} records | Batch: {} | Parallel: {}x | Cache: {} | Memory: {}KB",
-                total_records, BATCH_SIZE, MAX_PARALLEL_BATCHES, ENABLE_PREPARED_CACHE, cache_memory / 1024);
+        vlog!("🚀 TURBO INSERT: {} records | Batch: {} | Parallel: {}x",
+                total_records, BATCH_SIZE, MAX_PARALLEL_BATCHES);
 
         // Dividir en chunks para procesamiento paralelo
         let chunks: Vec<Vec<&serde_json::Value>> = data_array
@@ -2416,12 +1874,8 @@ async fn execute_batch_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Res
         let records_per_sec = total_records as f64 / elapsed.as_secs_f64();
         let ms_per_record = elapsed.as_millis() as f64 / total_records as f64;
 
-        println!("✅ 🚀 TURBO INSERT COMPLETED");
-        println!("   📈 Records: {} | Time: {:.2}ms | Speed: {:.0} rec/sec", total_records, elapsed.as_millis(), records_per_sec);
-        println!("   ⚡ Performance: {:.3}ms per record | Batches: {} | Parallelism: {}x",
-                ms_per_record, chunks.len(), MAX_PARALLEL_BATCHES);
-        println!("   🏆 Prepared cache hits: {}% | Total inserted: {}",
-                if ENABLE_PREPARED_CACHE { "~95" } else { "0" }, all_records.len());
+        vlog!("✅ TURBO INSERT: {} records in {:.2}ms ({:.0} rec/s, {:.3}ms/record, {} batches)",
+                total_records, elapsed.as_millis(), records_per_sec, ms_per_record, chunks.len());
 
         Ok(QueryResult {
             success: true,
@@ -4288,119 +3742,7 @@ fn convert_pg_tokio_value(row: &tokio_postgres::Row, index: usize) -> serde_json
     }
 }
 
-async fn run_daemon(args: Args) -> Result<()> {
-    println!("🔄 Running as daemon process...");
-    println!("📋 Process ID: {}", process::id());
-    println!("🏷️  Process Name: {}", args.id);
-    
-    // Conectar a la base de datos con Smart Pools
-    let _pools = match SmartDatabasePools::connect(&args).await {
-        Ok(pools) => {
-            let response = ProcessResponse::new(
-                200,
-                "Smart database connection pools established",
-                None
-            );
-            response.print();
-            pools
-        }
-        Err(e) => {
-            let response = ProcessResponse::new(
-                500,
-                "[error] Failed to connect to database.\n[help] Check configuration, service status, network, or credentials.",
-                Some(serde_json::Value::String(e.to_string()))
-            );
-            response.print();
-            return Err(e);
-        }
-    };
-    
-    // Guardar información del proceso
-    save_process_info(&args)?;
-    
-    // Esperar señales de terminación (solo en Unix)
-    #[cfg(unix)]
-    {
-        let mut sigterm = signal::unix::signal(signal::unix::SignalKind::terminate())?;
-        let mut sigint = signal::unix::signal(signal::unix::SignalKind::interrupt())?;
-        
-        tokio::select! {
-            _ = sigterm.recv() => {
-                println!("📡 Received SIGTERM, shutting down gracefully...");
-            }
-            _ = sigint.recv() => {
-                println!("📡 Received SIGINT, shutting down gracefully...");
-            }
-        }
-    }
-    
-    // En Windows, simplemente esperar Ctrl+C
-    #[cfg(windows)]
-    {
-        tokio::signal::ctrl_c().await?;
-        println!("📡 Received Ctrl+C, shutting down gracefully...");
-    }
-    
-    // Remover del registro
-    remove_process_from_registry(&args.id)?;
-    println!("🧹 Process removed from registry");
-    
-    Ok(())
-}
 
-fn kill_process_by_id(id: &str) -> Result<()> {
-    if let Some(process_info) = find_process_by_id(id)? {
-        println!("🔍 Found process {} with PID: {}", id, process_info.pid);
-        
-        #[cfg(unix)]
-        {
-            use nix::sys::signal::{self, Signal};
-            use nix::unistd::Pid;
-            
-            let pid = Pid::from_raw(process_info.pid as i32);
-            
-            if let Err(e) = signal::kill(pid, Signal::SIGTERM) {
-                let msg = format!("[warning] Failed to send SIGTERM to process {}. Trying SIGKILL...", process_info.pid);
-                ProcessResponse::new(600, &msg, Some(serde_json::Value::String(e.to_string()))).print();
-                
-                // Si SIGTERM falla, intentar SIGKILL
-                if let Err(e) = signal::kill(pid, Signal::SIGKILL) {
-                    let msg = format!("[warning] Failed to kill process {} with SIGKILL. Process may already be terminated.", process_info.pid);
-                    ProcessResponse::new(600, &msg, Some(serde_json::Value::String(e.to_string()))).print();
-                    // No retornamos error aquí, continuamos con la limpieza del registro
-                }
-            }
-        }
-        
-        #[cfg(windows)]
-        {
-            use std::process::Command;
-            
-            let output = Command::new("taskkill")
-                .args(["/PID", &process_info.pid.to_string(), "/F"])
-                .output()
-                .with_context(|| format!("Failed to kill process {}", process_info.pid))?;
-            
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let msg = format!("[warning] Failed to kill process {} using taskkill. Process may already be terminated.", process_info.pid);
-                ProcessResponse::new(600, &msg, Some(serde_json::Value::String(stderr.to_string()))).print();
-                // No retornamos error aquí, continuamos con la limpieza del registro
-            }
-        }
-        
-        // Remover del registro
-        remove_process_from_registry(id)?;       
-        let msg = format!("Process {} (PID: {}) terminated", id, process_info.pid);
-        ProcessResponse::new(200, &msg, None).print();
-        println!("🧹 Process removed from registry");
-    } else {
-        let msg = format!("[warning] Process with ID '{}' not found", id);
-        ProcessResponse::new(600, &msg, None).print();
-    }
-    
-    Ok(())
-}
 
 async fn find_available_port(start_port: u16) -> Result<u16> {
     for port in (9900..=start_port).rev() {

@@ -3,7 +3,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 
-use crate::table_processor::{ColumnProcessor, DMLAction, FieldProperties};
+use crate::table_processor::{ColumnProcessor, DMLAction};
 
 pub struct AlterProcessor {
     column_processor: ColumnProcessor,
