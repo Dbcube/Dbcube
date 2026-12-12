@@ -387,6 +387,22 @@ async function main() {
         }
     });
 
+    if (!IS_MONGO) {
+        await test('raw() acepta placeholders ? y $n en cualquier motor', async () => {
+            const q = await db.raw('SELECT name FROM users WHERE age > ? AND age < ? ORDER BY age DESC', [50, 200]);
+            assert.strictEqual(q.length, 2);
+            assert.strictEqual(q[0].name, 'Grace');
+            const d = await db.raw('SELECT name FROM users WHERE age > $1 AND age < $2 ORDER BY age DESC', [50, 200]);
+            assert.deepStrictEqual(d, q);
+            // $n fuera de orden y repetido
+            const r = await db.raw('SELECT name FROM users WHERE age < $2 AND age > $1 AND age <> $1 ORDER BY age DESC', [50, 200]);
+            assert.deepStrictEqual(r, q);
+            // LIMIT parametrizado
+            const l = await db.raw('SELECT name FROM users ORDER BY age DESC LIMIT ?', [1]);
+            assert.strictEqual(l.length, 1);
+        });
+    }
+
     await test('valores con comillas y backslashes se guardan intactos', async () => {
         const tricky = `O'Brien \\ "quoted" 'x`;
         await db.table('users').insert([{ name: tricky, email: 'q@test.com', age: 1 }]);
