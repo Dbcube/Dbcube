@@ -1,0 +1,55 @@
+{
+  "name": "@dbcube/rag",
+  "version": "6.0.0",
+  "description": "RAG orchestration for Dbcube: composes @dbcube/ai (providers) and @dbcube/vector (stores) into the killer methods — add/import, search(text), answer(question) with sources, and chat(). The L3 layer of the Dbcube Data + AI ORM.",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    "import": "./dist/index.js",
+    "require": "./dist/index.cjs"
+  },
+  "scripts": {
+    "build": "tsup && dts-bundle-generator --no-banner -o dist/index.d.ts src/index.ts && node -e \"const fs=require('fs');fs.copyFileSync('dist/index.d.ts','dist/index.d.mts')\"",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/smoke.cjs"
+  },
+  "keywords": [
+    "dbcube",
+    "rag",
+    "retrieval augmented generation",
+    "ai",
+    "embeddings",
+    "vector",
+    "semantic search",
+    "chat",
+    "typescript",
+    "@dbcube"
+  ],
+  "author": "Albert Araya",
+  "license": "MIT",
+  "peerDependencies": {
+    "@dbcube/ai": "^6.0.0",
+    "@dbcube/vector": "^6.0.0"
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dbcube/Dbcube.git"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "dts-bundle-generator": "^9.5.1",
+    "tsup": "^8.5.1",
+    "typescript": "^5.7.2"
+  },
+  "homepage": "https://dbcube.dev",
+  "bugs": {
+    "url": "https://github.com/Dbcube/Dbcube/issues"
+  }
+}
