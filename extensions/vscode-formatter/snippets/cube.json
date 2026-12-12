@@ -1,0 +1,655 @@
+{
+  "Vector Column": {
+    "prefix": "vector-column",
+    "body": [
+      "${1:embedding}: {",
+      "    type: \"vector\";",
+      "    dimension: ${2:1536};",
+      "    metric: \"${3|cosine,euclidean,dotProduct|}\";",
+      "    index: \"${4|hnsw,ivfflat,none|}\";",
+      "    from: [\"${5:name}\"];",
+      "    sync: \"${6|auto,manual|}\";",
+      "};"
+    ],
+    "description": "Auto-embedded vector column (pgvector) for semantic search"
+  },
+  "Table with Vector Search": {
+    "prefix": "table-vector",
+    "body": [
+      "@database(\"${1:app}\");",
+      "",
+      "@meta({",
+      "    name: \"${2:products}\";",
+      "    description: \"${3:Catalog with semantic search}\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    ${4:name}: {",
+      "        type: \"varchar\";",
+      "        length: \"255\";",
+      "        options: [\"not null\"];",
+      "    };",
+      "    ${5:description}: {",
+      "        type: \"text\";",
+      "    };",
+      "    embedding: {",
+      "        type: \"vector\";",
+      "        dimension: ${6:1536};",
+      "        metric: \"cosine\";",
+      "        from: [\"${4:name}\", \"${5:description}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "A relational table with an auto-embedded vector column"
+  },
+  "Blob Column": {
+    "prefix": "blob-column",
+    "body": [
+      "${1:photo}: {",
+      "    type: \"blob\";",
+      "};"
+    ],
+    "description": "Binary column (images, files)"
+  },
+  "Alter Definition": {
+    "prefix": "alter-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@table(\"${2:table_name}\");",
+      "",
+      "// Renombrar tabla",
+      "// @changeName({last: \"${3:oldName}\"; new: \"${4:newName}\"});",
+      "",
+      "// Agregar columna",
+      "// @addColumn({",
+      "//     ${5:column_name}: {",
+      "//         type: \"${6|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "//         ${7:length: \"255\";}",
+      "//         options: [\"${8:not null}\"];",
+      "//     };",
+      "// });",
+      "",
+      "// Eliminar columna",
+      "// @deleteColumn(\"${9:column_name}\");",
+      "",
+      "// Renombrar columna",
+      "// @renameColumn({last: \"${10:oldColumnName}\"; new: \"${11:newColumnName}\"});",
+      "",
+      "// Cambiar tipo de columna",
+      "// @changeType({${12:column_name}: {last: \"${13:varchar}\"; new: \"${14:text}\"}});",
+      "",
+      "// Cambiar longitud",
+      "// @changeLength({${15:column_name}: {last: \"${16:255}\"; new: \"${17:500}\"}});",
+      "",
+      "// Cambiar valor por defecto",
+      "// @changeDefault({${18:column_name}: {last: \"${19:oldDefault}\"; new: \"${20:newDefault}\"}});",
+      "",
+      "// Cambiar opciones (agregar/quitar)",
+      "// @changeOptions({${21:column_name}: {add: [\"${22:unique}\"]; remove: [\"${23:not null}\"]}});",
+      "",
+      "// Cambiar valores de enum",
+      "// @changeEnumValues({${24:column_name}: {values: [\"${25:val1}\", \"${26:val2}\", \"${27:val3}\"]}});"
+    ],
+    "description": "Create a complete alter table definition (.alter.cube)"
+  },
+  "Alter Add Column": {
+    "prefix": "alter-add-column",
+    "body": [
+      "@addColumn({",
+      "    ${1:column_name}: {",
+      "        type: \"${2|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "        ${3:length: \"255\";}",
+      "        options: [\"${4:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Add a new column to a table"
+  },
+  "Alter Delete Column": {
+    "prefix": "alter-delete-column",
+    "body": [
+      "@deleteColumn(\"${1:column_name}\");"
+    ],
+    "description": "Delete a column from a table"
+  },
+  "Alter Rename Column": {
+    "prefix": "alter-rename-column",
+    "body": [
+      "@renameColumn({last: \"${1:oldColumnName}\"; new: \"${2:newColumnName}\"});"
+    ],
+    "description": "Rename a column"
+  },
+  "Alter Rename Table": {
+    "prefix": "alter-rename-table",
+    "body": [
+      "@changeName({last: \"${1:oldTableName}\"; new: \"${2:newTableName}\"});"
+    ],
+    "description": "Rename the table"
+  },
+  "Alter Change Type": {
+    "prefix": "alter-change-type",
+    "body": [
+      "@changeType({${1:column_name}: {last: \"${2:varchar}\"; new: \"${3:text}\"}});"
+    ],
+    "description": "Change the data type of a column"
+  },
+  "Alter Change Length": {
+    "prefix": "alter-change-length",
+    "body": [
+      "@changeLength({${1:column_name}: {last: \"${2:255}\"; new: \"${3:500}\"}});"
+    ],
+    "description": "Change the length of a column"
+  },
+  "Alter Change Default": {
+    "prefix": "alter-change-default",
+    "body": [
+      "@changeDefault({${1:column_name}: {last: \"${2:oldDefault}\"; new: \"${3:newDefault}\"}});"
+    ],
+    "description": "Change the default value of a column"
+  },
+  "Alter Change Options": {
+    "prefix": "alter-change-options",
+    "body": [
+      "@changeOptions({${1:column_name}: {add: [\"${2:unique}\"]; remove: [\"${3:not null}\"]}});"
+    ],
+    "description": "Add or remove options (unique, index, etc.) from a column"
+  },
+  "Alter Change Enum Values": {
+    "prefix": "alter-change-enum",
+    "body": [
+      "@changeEnumValues({${1:column_name}: {values: [\"${2:val1}\", \"${3:val2}\", \"${4:val3}\"]}});"
+    ],
+    "description": "Change the enum values of a column"
+  },
+  "Table Definition": {
+    "prefix": "table-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@meta({",
+      "    name: \"${2:table_name}\";",
+      "    description: \"${3:table_description}\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    ${4:column_name}: {",
+      "        type: \"${5|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "        ${6:length: \"255\";}",
+      "        options: [\"${7:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Create a complete table definition"
+  },
+  "Seeder Definition": {
+    "prefix": "seeder-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"${2:table_name}\");",
+      "",
+      "@fields(${3:\"field1\", \"field2\"});",
+      "",
+      "@dataset(",
+      "    (${4:\"value1\", \"value2\"}),",
+      "    (${5:\"value3\", \"value4\"}),",
+      ");"
+    ],
+    "description": "Create a complete seeder definition"
+  },
+  "User Seeder": {
+    "prefix": "user-seeder",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"users\");",
+      "",
+      "@fields(\"username\", \"email\", \"password\", \"first_name\", \"last_name\", \"status\");",
+      "",
+      "@dataset(",
+      "    (\"admin\", \"admin@example.com\", \"password123\", \"Admin\", \"User\", \"active\"),",
+      "    (\"john_doe\", \"john@example.com\", \"password123\", \"John\", \"Doe\", \"active\"),",
+      "    (\"jane_smith\", \"jane@example.com\", \"password123\", \"Jane\", \"Smith\", \"active\"),",
+      "    (\"bob_wilson\", \"bob@example.com\", \"password123\", \"Bob\", \"Wilson\", \"inactive\"),",
+      ");"
+    ],
+    "description": "Create a user seeder with sample data"
+  },
+  "Trigger Definition": {
+    "prefix": "trigger-template",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "@table(\"${2:table_name}\");",
+      "",
+      "@${3|beforeAdd,afterAdd,beforeUpdate,afterUpdate,beforeDelete,afterDelete|}({",
+      "    name: \"${4:trigger_name}\";",
+      "    description: \"${5:trigger_description}\";",
+      "    function: ({db, oldData, newData, gdb})=>{",
+      "        ${6:// Trigger logic here}",
+      "        console.log(${7:newData});",
+      "    };",
+      "});"
+    ],
+    "description": "Create a complete trigger definition"
+  },
+  "Before Add Trigger": {
+    "prefix": "before-add",
+    "body": [
+      "@beforeAdd({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Validate data before insert",
+      "        if (!newData.name || newData.name.trim() === '') {",
+      "            throw new Error('Name is required');",
+      "        }",
+      "        ",
+      "        // Set default values",
+      "        newData.created_at = new Date();",
+      "        newData.updated_at = new Date();",
+      "        ",
+      "        console.log('Before add trigger executed:', newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create a before add trigger with validation"
+  },
+  "After Add Trigger": {
+    "prefix": "after-add",
+    "body": [
+      "@afterAdd({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Log the new record",
+      "        console.log('New record created:', newData);",
+      "        ",
+      "        // Send notification or perform other actions",
+      "        // await sendNotification(newData);",
+      "        ",
+      "        // Update related records if needed",
+      "        // await updateRelatedRecords(newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create an after add trigger with logging"
+  },
+  "Before Update Trigger": {
+    "prefix": "before-update",
+    "body": [
+      "@beforeUpdate({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Validate changes",
+      "        if (newData.email && newData.email !== oldData.email) {",
+      "            // Check if email is already taken",
+      "            const existing = await db.query('SELECT id FROM users WHERE email = ? AND id != ?', [newData.email, newData.id]);",
+      "            if (existing.length > 0) {",
+      "                throw new Error('Email already exists');",
+      "            }",
+      "        }",
+      "        ",
+      "        // Set updated timestamp",
+      "        newData.updated_at = new Date();",
+      "        ",
+      "        console.log('Before update trigger executed:', { oldData, newData });",
+      "    };",
+      "});"
+    ],
+    "description": "Create a before update trigger with validation"
+  },
+  "After Update Trigger": {
+    "prefix": "after-update",
+    "body": [
+      "@afterUpdate({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Log the changes",
+      "        console.log('Record updated:', { oldData, newData });",
+      "        ",
+      "        // Send notifications about changes",
+      "        // await notifyChanges(oldData, newData);",
+      "        ",
+      "        // Update audit log",
+      "        // await logAuditTrail('update', oldData, newData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create an after update trigger with logging"
+  },
+  "Before Delete Trigger": {
+    "prefix": "before-delete",
+    "body": [
+      "@beforeDelete({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Check if record can be deleted",
+      "        if (oldData.status === 'active') {",
+      "            throw new Error('Cannot delete active record');",
+      "        }",
+      "        ",
+      "        // Check for related records",
+      "        const relatedRecords = await db.query('SELECT COUNT(*) as count FROM related_table WHERE user_id = ?', [oldData.id]);",
+      "        if (relatedRecords[0].count > 0) {",
+      "            throw new Error('Cannot delete record with related data');",
+      "        }",
+      "        ",
+      "        console.log('Before delete trigger executed:', oldData);",
+      "    };",
+      "});"
+    ],
+    "description": "Create a before delete trigger with validation"
+  },
+  "After Delete Trigger": {
+    "prefix": "after-delete",
+    "body": [
+      "@afterDelete({",
+      "    name: \"${1:trigger_name}\";",
+      "    description: \"${2:Trigger description}\";",
+      "    function: ({db, oldData, newData, gdb}) => {",
+      "        // Log the deletion",
+      "        console.log('Record deleted:', oldData);",
+      "        ",
+      "        // Clean up related data",
+      "        // await cleanupRelatedData(oldData.id);",
+      "        ",
+      "        // Send notifications",
+      "        // await notifyDeletion(oldData);",
+      "        ",
+      "        // Update audit log",
+      "        // await logAuditTrail('delete', oldData, null);",
+      "    };",
+      "});"
+    ],
+    "description": "Create an after delete trigger with cleanup"
+  },
+  "Computed Field": {
+    "prefix": "compute",
+    "body": [
+      "@compute(() => {",
+      "    ${1:// Computation logic here}",
+      "    const ${2:result} = ${3:@column(field1)} + ' ' + ${4:@column(field2)};",
+      "    return ${2:result};",
+      "});"
+    ],
+    "description": "Create a computed field"
+  },
+  "Database Connection": {
+    "prefix": "database",
+    "body": [
+      "@database(\"${1:database_name}\");"
+    ],
+    "description": "Define database connection"
+  },
+  "Table Reference": {
+    "prefix": "table",
+    "body": [
+      "@table(\"${1:table_name}\");"
+    ],
+    "description": "Reference a table"
+  },
+  "Meta Information": {
+    "prefix": "meta",
+    "body": [
+      "@meta({",
+      "    name: \"${1:table_name}\";",
+      "    description: \"${2:Table description}\";",
+      "});"
+    ],
+    "description": "Define table metadata"
+  },
+  "Columns Definition": {
+    "prefix": "columns",
+    "body": [
+      "@columns({",
+      "    ${1:column_name}: {",
+      "        type: \"${2|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "        ${3:length: \"255\";}",
+      "        options: [\"${4:not null}\"];",
+      "    };",
+      "});"
+    ],
+    "description": "Define table columns"
+  },
+  "Single Column": {
+    "prefix": "column",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"${2|varchar,int,text,boolean,date,datetime,timestamp,decimal,float,enum|}\";",
+      "    ${3:length: \"255\";}",
+      "    options: [\"${4:not null}\"];",
+      "};"
+    ],
+    "description": "Define a single column"
+  },
+  "Primary Key Column": {
+    "prefix": "primary-key",
+    "body": [
+      "id: {",
+      "    type: \"int\";",
+      "    options: [\"primary\", \"autoincrement\"];",
+      "};"
+    ],
+    "description": "Define a primary key column"
+  },
+  "Timestamp Columns": {
+    "prefix": "timestamps",
+    "body": [
+      "created_at: {",
+      "    type: \"timestamp\";",
+      "    options: [\"not null\"];",
+      "};",
+      "updated_at: {",
+      "    type: \"timestamp\";",
+      "    options: [\"not null\"];",
+      "};"
+    ],
+    "description": "Define timestamp columns"
+  },
+  "Fields Definition": {
+    "prefix": "fields",
+    "body": [
+      "@fields(\"${1:field1}\", \"${2:field2}\", \"${3:field3}\");"
+    ],
+    "description": "Define seeder fields"
+  },
+  "Dataset Definition": {
+    "prefix": "dataset",
+    "body": [
+      "@dataset(",
+      "    (\"${1:value1}\", \"${2:value2}\"),",
+      "    (\"${3:value3}\", \"${4:value4}\"),",
+      ");"
+    ],
+    "description": "Define seeder dataset"
+  },
+  "Column Reference": {
+    "prefix": "column-ref",
+    "body": [
+      "@column(${1:column_name})"
+    ],
+    "description": "Reference a column in computed fields"
+  },
+
+  "Foreign Key": {
+    "prefix": "foreign",
+    "body": [
+      "foreign: {",
+      "    table: \"${1:referenced_table}\";",
+      "    column: \"${2:referenced_column}\";",
+      "};"
+    ],
+    "description": "Define a foreign key reference"
+  },
+
+  "Foreign Key Column": {
+    "prefix": "fk-column",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"int\";",
+      "    options: [\"${2|not null,null,index|}\"];",
+      "    foreign: {",
+      "        table: \"${3:referenced_table}\";",
+      "        column: \"${4:referenced_column}\";",
+      "    };",
+      "};"
+    ],
+    "description": "Define a column with foreign key"
+  },
+
+  "User ID Foreign Key": {
+    "prefix": "user-fk",
+    "body": [
+      "user_id: {",
+      "    type: \"int\";",
+      "    options: [\"not null\", \"index\"];",
+      "    foreign: {",
+      "        table: \"users\";",
+      "        column: \"id\";",
+      "    };",
+      "};"
+    ],
+    "description": "Standard user_id foreign key column"
+  },
+
+  "Enum Column": {
+    "prefix": "enum",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"enum\";",
+      "    enumValues: [\"${2:option1}\", \"${3:option2}\", \"${4:option3}\"];",
+      "    defaultValue: \"${5:option1}\";",
+      "    options: [\"${6|not null,null|}\"];",
+      "};"
+    ],
+    "description": "Enum column with predefined values"
+  },
+
+  "Status Enum": {
+    "prefix": "status-enum",
+    "body": [
+      "status: {",
+      "    type: \"enum\";",
+      "    enumValues: [\"pending\", \"processing\", \"completed\", \"cancelled\"];",
+      "    defaultValue: \"pending\";",
+      "    options: [\"not null\"];",
+      "};"
+    ],
+    "description": "Common status enum column"
+  },
+
+  "Enum Values Array": {
+    "prefix": "enumValues",
+    "body": [
+      "enumValues: [\"${1:value1}\", \"${2:value2}\", \"${3:value3}\"];"
+    ],
+    "description": "Array of enum values"
+  },
+
+  "JSON Column": {
+    "prefix": "json",
+    "body": [
+      "${1:column_name}: {",
+      "    type: \"json\";",
+      "    defaultValue: {${2:}};",
+      "    options: [\"${3|not null,null|}\"];",
+      "};"
+    ],
+    "description": "JSON column with object default value"
+  },
+
+  "JSON Default Object": {
+    "prefix": "jsonDefault",
+    "body": [
+      "defaultValue: {",
+      "    ${1:key}: \"${2:value}\"$0",
+      "};"
+    ],
+    "description": "JSON object as default value"
+  },
+
+  "JSON Default Array": {
+    "prefix": "jsonArray",
+    "body": [
+      "defaultValue: [${1:}];"
+    ],
+    "description": "JSON array as default value"
+  },
+
+  "Indexes Definition": {
+    "prefix": "indexes",
+    "body": [
+      "@indexes({",
+      "    ${1:index_name}: {",
+      "        columns: [\"${2:column1}\", \"${3:column2}\"];",
+      "        unique: ${4|true,false|};",
+      "    };",
+      "});"
+    ],
+    "description": "Define table indexes with @indexes"
+  },
+
+  "Unique Index": {
+    "prefix": "unique-index",
+    "body": [
+      "${1:index_name}: {",
+      "    columns: [\"${2:column1}\", \"${3:column2}\"];",
+      "    unique: true;",
+      "};"
+    ],
+    "description": "Define a unique composite index"
+  },
+
+  "Simple Index": {
+    "prefix": "simple-index",
+    "body": [
+      "${1:index_name}: {",
+      "    columns: [\"${2:column_name}\"];",
+      "    unique: false;",
+      "};"
+    ],
+    "description": "Define a simple index"
+  },
+
+  "Table with Indexes Template": {
+    "prefix": "table-with-indexes",
+    "body": [
+      "@database(\"${1:database_name}\");",
+      "",
+      "@meta({",
+      "    name: \"${2:table_name}\";",
+      "    description: \"${3:table_description}\";",
+      "});",
+      "",
+      "@columns({",
+      "    id: {",
+      "        type: \"int\";",
+      "        options: [\"primary\", \"autoincrement\"];",
+      "    };",
+      "    ${4:column_name}: {",
+      "        type: \"${5|varchar,int,text,boolean,date,enum,json|}\";",
+      "        ${6:length: \"255\";}",
+      "        options: [\"${7:not null}\"];",
+      "    };",
+      "});",
+      "",
+      "@indexes({",
+      "    ${8:index_name}: {",
+      "        columns: [\"${9:column1}\", \"${10:column2}\"];",
+      "        unique: ${11|true,false|};",
+      "    };",
+      "});"
+    ],
+    "description": "Complete table definition with @indexes block"
+  }
+}

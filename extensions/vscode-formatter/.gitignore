@@ -1,0 +1,6 @@
+cubes
+node_modules
+out
+*.vsix
+.lh
+.claude

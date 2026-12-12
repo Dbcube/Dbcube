@@ -1,0 +1,94 @@
+{
+  "comments": {
+    "lineComment": "//",
+    "blockComment": ["/*", "*/"]
+  },
+  "brackets": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"]
+  ],
+  "autoClosingPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["\"", "\""],
+    ["'", "'"]
+  ],
+  "surroundingPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["\"", "\""],
+    ["'", "'"]
+  ],
+  "wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\-\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
+  "indentationRules": {
+    "increaseIndentPattern": "^.*[({\\[]\\s*$",
+    "decreaseIndentPattern": "^\\s*[}\\])](?!\\s*;\\s*})"
+  },
+  "folding": {
+    "markers": {
+      "start": "^\\s*@(columns|meta|dataset|beforeAdd|afterAdd|beforeUpdate|afterUpdate|beforeDelete|afterDelete)\\s*\\(",
+      "end": "\\);"
+    }
+  },
+  "onEnterRules": [
+    {
+      "beforeText": ".*[({\\[]\\s*$",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "beforeText": ".*(type|length|options|value|defaultValue|foreign|enumValues|description|name)\\s*:\\s*[^;]*$",
+      "action": {
+        "appendText": ";"
+      }
+    },
+    {
+      "beforeText": "@dataset\\s*\\(\\s*$",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "beforeText": "@compute\\(\\(\\)\\s*=>\\s*\\{\\s*$",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "beforeText": "^\\s*[})](?!\\s*;\\s*})",
+      "action": {
+        "indent": "outdent"
+      }
+    },
+    {
+      "beforeText": ".*:\\s*$",
+      "afterText": "^\\s*[})]",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "beforeText": ".*return\\s+.*$",
+      "afterText": "^\\s*}\\s*;\\s*}",
+      "action": {
+        "indent": "none"
+      }
+    },
+    {
+      "beforeText": ".*(type|length|options|value|defaultValue|foreign|enumValues|description|name)\\s*:\\s*\"[^\"]*\"\\s*$",
+      "action": {
+        "appendText": ";"
+      }
+    },
+    {
+      "beforeText": ".*(type|length|options|value|defaultValue|foreign|enumValues|description|name)\\s*:\\s*\\[[^\\]]*\\]\\s*$",
+      "action": {
+        "appendText": ";"
+      }
+    }
+  ]
+}
