@@ -289,7 +289,7 @@ npm run package  # Creates .vsix file
 
 ## 📄 **License**
 
-This extension is licensed under the [MIT License](LICENSE).
+This extension is licensed under the [Apache License 2.0](LICENSE).
 
 ## 🙏 **Acknowledgments**
 

@@ -44,4 +44,4 @@ https://dbcube.dev
 
 ## License
 
-MIT
+[Apache-2.0](https://github.com/Dbcube/Dbcube/blob/main/LICENSE)

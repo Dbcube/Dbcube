@@ -10,13 +10,14 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/dbcube/vscode-dbcube-snippets.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "extensions/vscode-snippets"
   },
   "bugs": {
     "url": "https://github.com/dbcube/vscode-dbcube-snippets/issues"
   },
   "homepage": "https://github.com/dbcube/vscode-dbcube-snippets#readme",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "icon": "icons/logo-dbcube-extension.png",
   "galleryBanner": {
     "color": "#0066cc",

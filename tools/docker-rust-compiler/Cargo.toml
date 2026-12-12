@@ -1,6 +1,8 @@
 [package]
 name = "dummy-cache"
 version = "0.1.0"
+repository = "https://github.com/Dbcube/Dbcube"
+license = "Apache-2.0"
 edition = "2021"
 
 # Este es un proyecto dummy para pre-cachear todas las dependencias

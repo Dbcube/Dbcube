@@ -4,7 +4,7 @@
 
   <a href="https://www.npmjs.com/package/dbcube"><img src="https://img.shields.io/npm/v/dbcube.svg?style=flat" alt="npm version" /></a>
   <a href="https://www.npmjs.com/package/dbcube"><img src="https://img.shields.io/npm/dm/dbcube.svg?style=flat" alt="npm downloads" /></a>
-  <a href="https://github.com/Dbcube/Dbcube/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license" /></a>
+  <a href="https://github.com/Dbcube/Dbcube/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="license" /></a>
   <a href="https://github.com/Dbcube/Dbcube/blob/main/CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome" /></a>
   <br /><br />
 
@@ -226,26 +226,14 @@ Found a vulnerability? Please report it privately — see [SECURITY.md](https://
 
 ## License
 
-The `dbcube` packages and the contents of this repository are [MIT](https://github.com/Dbcube/Dbcube/blob/main/LICENSE)
-licensed © Dbcube.
+Dbcube is open source under the [Apache License 2.0](https://github.com/Dbcube/Dbcube/blob/main/LICENSE) — the
+TypeScript packages, the CLI **and the Rust engines** alike. You can use it in
+personal and commercial projects, modify it and redistribute it under the terms
+of the license.
 
-### ⚖️ The native engine binary is proprietary — no reverse engineering
+The prebuilt engine binaries downloaded on install are compiled from
+[`engines/`](https://github.com/Dbcube/Dbcube/tree/main/engines) in this repository; each release publishes its SHA-256
+checksums so you can verify them.
 
-The high-performance **native engine binary** (the Rust core, downloaded
-automatically on install) is **NOT** covered by the MIT license. It is
-**proprietary software** distributed under a separate, restrictive license, and
-it is the protected intellectual property of Dbcube.
-
-You are **strictly prohibited** from:
-
-- Decompiling, disassembling, decompressing, unpacking, deobfuscating or
-  reverse-engineering the binary, in whole or in part;
-- Attempting to derive, extract or reconstruct its source code, internal
-  structure, algorithms, data formats or any other information from it;
-- Modifying, repackaging or redistributing the binary outside the official
-  `dbcube` packages.
-
-These actions are **illegal**, infringe Dbcube's intellectual property rights
-(including copyright and trade-secret protections) and may result in legal
-action. The binary may be used **only** as distributed, through the public
-`dbcube` API.
+"Dbcube" and the Dbcube logo are trademarks of the Dbcube project; see
+[NOTICE](https://github.com/Dbcube/Dbcube/blob/main/NOTICE).

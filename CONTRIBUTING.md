@@ -38,7 +38,8 @@ For docs/README/example fixes in this repo:
 3. Open a PR describing **what** and **why**.
 
 By contributing, you agree that your contributions are licensed under the
-[MIT License](./LICENSE).
+[Apache License 2.0](./LICENSE), the same license as the project (section 5 of
+the license).
 
 ## Code of Conduct
 

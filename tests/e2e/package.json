@@ -10,5 +10,14 @@
     "@dbcube/core": "workspace:*",
     "@dbcube/query-builder": "workspace:*",
     "koffi": "^3.0.2"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "tests/e2e"
+  },
+  "bugs": {
+    "url": "https://github.com/Dbcube/Dbcube/issues"
   }
 }

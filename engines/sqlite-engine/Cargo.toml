@@ -1,6 +1,8 @@
 [package]
 name = "sqlite-engine"
 version = "0.1.0"
+repository = "https://github.com/Dbcube/Dbcube"
+license = "Apache-2.0"
 edition = "2021"
 
 [[bin]]

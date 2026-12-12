@@ -24,7 +24,7 @@
     "orm"
   ],
   "author": "Albert Araya",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "description": "Command-line interface for DBCube: schema management (.cube files), migrations with rollback, seeders, triggers, TypeScript type generation and database introspection.",
   "publishConfig": {
     "access": "public"
@@ -45,7 +45,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dbcube/Dbcube.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "packages/cli"
   },
   "homepage": "https://dbcube.dev",
   "bugs": {

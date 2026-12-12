@@ -61,4 +61,4 @@ await chat.ask("And now explain the pivots?");   // follow-up keeps history + re
 
 ## License
 
-MIT
+[Apache-2.0](https://github.com/Dbcube/Dbcube/blob/main/LICENSE)

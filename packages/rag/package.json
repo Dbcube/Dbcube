@@ -27,7 +27,7 @@
     "@dbcube"
   ],
   "author": "Albert Araya",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "peerDependencies": {
     "@dbcube/ai": "^6.0.0",
     "@dbcube/vector": "^6.0.0"
@@ -40,7 +40,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dbcube/Dbcube.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "packages/rag"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",

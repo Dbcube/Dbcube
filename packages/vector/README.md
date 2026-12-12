@@ -81,4 +81,4 @@ Every real backend must behave observably like `InMemoryVectorStore`.
 
 ## License
 
-MIT
+[Apache-2.0](https://github.com/Dbcube/Dbcube/blob/main/LICENSE)

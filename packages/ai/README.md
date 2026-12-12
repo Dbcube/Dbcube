@@ -57,4 +57,4 @@ with an embedding provider (OpenAI or Ollama).
 
 ## License
 
-MIT
+[Apache-2.0](https://github.com/Dbcube/Dbcube/blob/main/LICENSE)

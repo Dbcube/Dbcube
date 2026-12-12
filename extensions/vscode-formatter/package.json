@@ -10,13 +10,14 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/dbcube/vscode-cube-extension.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "extensions/vscode-formatter"
   },
   "bugs": {
     "url": "https://github.com/dbcube/vscode-cube-extension/issues"
   },
   "homepage": "https://github.com/dbcube/vscode-cube-extension#readme",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "icon": "icons/logo-dbcube-extension.png",
   "galleryBanner": {
     "color": "#1e1e1e",

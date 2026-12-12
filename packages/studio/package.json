@@ -28,7 +28,7 @@
     "mongodb"
   ],
   "author": "Dbcube",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "publishConfig": {
     "access": "public"
   },
@@ -43,7 +43,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dbcube/Dbcube.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "packages/studio"
   },
   "homepage": "https://dbcube.dev",
   "bugs": {

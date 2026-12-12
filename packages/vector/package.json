@@ -30,7 +30,7 @@
     "@dbcube"
   ],
   "author": "Albert Araya",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "files": [
     "dist/**/*"
   ],
@@ -39,7 +39,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dbcube/Dbcube.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "packages/vector"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",

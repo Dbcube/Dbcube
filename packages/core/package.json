@@ -53,7 +53,7 @@
     "@albrtaraya"
   ],
   "author": "Albert Araya",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "files": [
     "dist/**/*"
   ],
@@ -62,7 +62,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dbcube/Dbcube.git"
+    "url": "git+https://github.com/Dbcube/Dbcube.git",
+    "directory": "packages/core"
   },
   "devDependencies": {
     "@types/follow-redirects": "^1.14.4",

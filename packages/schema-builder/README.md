@@ -129,7 +129,7 @@ All methods throw descriptive errors for invalid usage, such as missing WHERE co
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under the [Apache License 2.0](https://github.com/Dbcube/Dbcube/blob/main/LICENSE).
 
 ## Contributing
 

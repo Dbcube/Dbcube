@@ -27,7 +27,7 @@ import { createRequire } from 'module';
  * 
  * @class
  * @author Albert Araya
- * @license MIT
+ * @license Apache-2.0
  */
 export class Dbcube {
     private static instance: Dbcube;
