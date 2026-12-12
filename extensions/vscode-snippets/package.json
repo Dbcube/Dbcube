@@ -1,0 +1,145 @@
+{
+  "name": "dbcube-snippets",
+  "displayName": "Dbcube Snippets",
+  "description": "Intelligent snippets, autocompletion, and documentation for Dbcube Query Builder with contextual suggestions and tab completion",
+  "version": "1.2.0",
+  "publisher": "Dbcube",
+  "author": {
+    "name": "Dbcube Team",
+    "email": "support@dbcube.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dbcube/vscode-dbcube-snippets.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dbcube/vscode-dbcube-snippets/issues"
+  },
+  "homepage": "https://github.com/dbcube/vscode-dbcube-snippets#readme",
+  "license": "MIT",
+  "icon": "icons/logo-dbcube-extension.png",
+  "galleryBanner": {
+    "color": "#0066cc",
+    "theme": "dark"
+  },
+  "keywords": [
+    "dbcube",
+    "query-builder",
+    "database",
+    "orm",
+    "snippets",
+    "autocompletion",
+    "typescript",
+    "javascript",
+    "sql",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "mongodb"
+  ],
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Snippets",
+    "Other",
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onLanguage:typescript",
+    "onLanguage:javascript"
+  ],
+  "contributes": {
+    "snippets": [
+      {
+        "language": "typescript",
+        "path": "./snippets/dbcube-typescript.json"
+      },
+      {
+        "language": "javascript",
+        "path": "./snippets/dbcube-javascript.json"
+      }
+    ],
+    "configuration": {
+      "title": "Dbcube Snippets",
+      "properties": {
+        "dbcubeSnippets.enableAutoCompletion": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable intelligent auto-completion for Dbcube methods"
+        },
+        "dbcubeSnippets.enableHoverDocumentation": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show method documentation on hover"
+        },
+        "dbcubeSnippets.enableParameterHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show parameter hints and suggestions"
+        },
+        "dbcubeSnippets.suggestionLevel": {
+          "type": "string",
+          "enum": [
+            "basic",
+            "intermediate",
+            "advanced"
+          ],
+          "default": "intermediate",
+          "description": "Level of suggestions to show (basic, intermediate, advanced)"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "dbcubeSnippets.insertQueryTemplate",
+        "title": "Insert Query Template",
+        "category": "Dbcube"
+      },
+      {
+        "command": "dbcubeSnippets.showDocumentation",
+        "title": "Show Dbcube Documentation",
+        "category": "Dbcube"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "dbcubeSnippets.insertQueryTemplate",
+          "when": "editorLangId == typescript || editorLangId == javascript"
+        },
+        {
+          "command": "dbcubeSnippets.showDocumentation",
+          "when": "editorLangId == typescript || editorLangId == javascript"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "dbcubeSnippets.insertQueryTemplate",
+          "when": "editorLangId == typescript || editorLangId == javascript",
+          "group": "dbcube"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src --ext ts",
+    "test": "node ./out/test/runTest.js",
+    "package": "vsce package",
+    "publish": "vsce publish"
+  },
+  "devDependencies": {
+    "@types/node": "16.x",
+    "@types/vscode": "^1.74.0",
+    "@typescript-eslint/eslint-plugin": "^5.45.0",
+    "@typescript-eslint/parser": "^5.45.0",
+    "@vscode/vsce": "^3.6.0",
+    "eslint": "^8.28.0",
+    "typescript": "^4.9.4"
+  }
+}

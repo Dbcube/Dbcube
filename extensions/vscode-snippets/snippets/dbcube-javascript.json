@@ -1,0 +1,482 @@
+{
+  "Dbcube AI Configure": {
+    "prefix": "dbcube-ai-configure",
+    "body": [
+      "const { AI } = require('@dbcube/ai');",
+      "AI.configure({ provider: '${1|openai,anthropic,ollama,mock|}', apiKey: process.env.${2:OPENAI_API_KEY} });"
+    ],
+    "description": "Configure the Dbcube AI provider once"
+  },
+  "Dbcube Semantic Search": {
+    "prefix": "dbcube-search",
+    "body": [
+      "const ${1:results} = await db.table('${2:products}')",
+      "  .search('${3:query text}')",
+      "  .topK(${4:10})",
+      "  .withScore()",
+      "  .get();"
+    ],
+    "description": "Semantic search on a vector column (returns full rows)"
+  },
+  "Dbcube Hybrid Search": {
+    "prefix": "dbcube-search-hybrid",
+    "body": [
+      "const ${1:results} = await db.table('${2:products}')",
+      "  .where('${3:price}', '<', ${4:100})",
+      "  .search('${5:query text}')",
+      "  .topK(${6:10})",
+      "  .get();"
+    ],
+    "description": "Hybrid search: SQL where + semantic ranking"
+  },
+  "Dbcube Similar To": {
+    "prefix": "dbcube-similar",
+    "body": [
+      "const ${1:related} = await db.table('${2:products}').similarTo(${3:id}).topK(${4:5}).get();"
+    ],
+    "description": "Find rows similar to an existing one"
+  },
+  "Dbcube RAG Add": {
+    "prefix": "dbcube-add",
+    "body": [
+      "await db.table('${1:docs}').add(${2:text}, { source: '${3:doc.md}', metadata: { ${4:lang: 'en'} } });"
+    ],
+    "description": "RAG: chunk + embed + store text"
+  },
+  "Dbcube RAG Import": {
+    "prefix": "dbcube-import",
+    "body": [
+      "await db.table('${1:docs}').import('${2:./manual.pdf}');"
+    ],
+    "description": "RAG: import a file (txt/md/html/csv/pdf/docx)"
+  },
+  "Dbcube RAG Import Directory": {
+    "prefix": "dbcube-import-dir",
+    "body": [
+      "const ${1:res} = await db.table('${2:docs}').importDirectory('${3:./docs}');"
+    ],
+    "description": "RAG: import every supported file in a folder"
+  },
+  "Dbcube RAG Answer": {
+    "prefix": "dbcube-answer",
+    "body": [
+      "const { answer, sources } = await db.table('${1:docs}').answer('${2:question}');"
+    ],
+    "description": "RAG: answer a question with cited sources"
+  },
+  "Dbcube RAG Chat": {
+    "prefix": "dbcube-chat",
+    "body": [
+      "const chat = db.table('${1:docs}').chat();",
+      "const ${2:r1} = await chat.ask('${3:first question}');",
+      "const ${4:r2} = await chat.ask('${5:follow-up}');"
+    ],
+    "description": "RAG: stateful conversation over a collection"
+  },
+  "Dbcube Database Connection": {
+    "prefix": "dbcube-db",
+    "body": [
+      "const dbcube = new Dbcube();",
+      "await dbcube.init();",
+      "const db = dbcube.database('${1:database_name}');"
+    ],
+    "description": "Create Dbcube database connection"
+  },
+  "Dbcube Basic Select": {
+    "prefix": "dbcube-select",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .select([${3:'column1', 'column2'}])",
+      "  .get();"
+    ],
+    "description": "Basic select query with Dbcube"
+  },
+  "Dbcube Select with Where": {
+    "prefix": "dbcube-select-where",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .select([${3:'column1', 'column2'}])",
+      "  .where('${4:column}', '${5:=}', ${6:'value'})",
+      "  .get();"
+    ],
+    "description": "Select query with WHERE condition"
+  },
+  "Dbcube Select First": {
+    "prefix": "dbcube-first",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '${4:=}', ${5:'value'})",
+      "  .first();"
+    ],
+    "description": "Select first record matching condition"
+  },
+  "Dbcube Insert": {
+    "prefix": "dbcube-insert",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .insert([{",
+      "    ${3:column1}: ${4:'value1'},",
+      "    ${5:column2}: ${6:'value2'}",
+      "  }]);"
+    ],
+    "description": "Insert new record(s)"
+  },
+  "Dbcube Update": {
+    "prefix": "dbcube-update",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '${4:=}', ${5:'value'})",
+      "  .update({",
+      "    ${6:column1}: ${7:'new_value1'},",
+      "    ${8:column2}: ${9:'new_value2'}",
+      "  });"
+    ],
+    "description": "Update records with WHERE condition"
+  },
+  "Dbcube Delete": {
+    "prefix": "dbcube-delete",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '${4:=}', ${5:'value'})",
+      "  .delete();"
+    ],
+    "description": "Delete records with WHERE condition"
+  },
+  "Dbcube Upsert": {
+    "prefix": "dbcube-upsert",
+    "body": [
+      "await db.table('${1:table_name}').upsert(",
+      "  [{ ${2:key}: ${3:'value'}, ${4:column}: ${5:'value'} }],",
+      "  ['${2:key}']$0",
+      ");"
+    ],
+    "description": "Insert or update on conflict (requires UNIQUE/PK on conflict keys)"
+  },
+  "Dbcube Increment": {
+    "prefix": "dbcube-increment",
+    "body": [
+      "await db.table('${1:table_name}')",
+      "  .where('${2:id}', '=', ${3:value})",
+      "  .increment('${4:column}', ${5:1});"
+    ],
+    "description": "Atomic increment: SET col = col + n (race-condition free)"
+  },
+  "Dbcube Decrement": {
+    "prefix": "dbcube-decrement",
+    "body": [
+      "await db.table('${1:table_name}')",
+      "  .where('${2:id}', '=', ${3:value})",
+      "  .decrement('${4:column}', ${5:1});"
+    ],
+    "description": "Atomic decrement: SET col = col - n (race-condition free)"
+  },
+  "Dbcube Truncate": {
+    "prefix": "dbcube-truncate",
+    "body": [
+      "await db.table('${1:table_name}').truncate(); // ⚠ deletes ALL rows"
+    ],
+    "description": "Delete ALL rows from a table (explicit destructive intent)"
+  },
+  "Dbcube Exists": {
+    "prefix": "dbcube-exists",
+    "body": [
+      "const ${1:exists} = await db.table('${2:table_name}')",
+      "  .where('${3:column}', '=', ${4:'value'})",
+      "  .exists();"
+    ],
+    "description": "Cheap existence check (SELECT 1 ... LIMIT 1 → boolean)"
+  },
+  "Dbcube Where IS NULL": {
+    "prefix": "dbcube-where-null",
+    "body": [
+      ".where('${1:column}', 'IS NULL')"
+    ],
+    "description": "Add WHERE IS NULL condition"
+  },
+  "Dbcube Where IS NOT NULL": {
+    "prefix": "dbcube-where-not-null",
+    "body": [
+      ".where('${1:column}', 'IS NOT NULL')"
+    ],
+    "description": "Add WHERE IS NOT NULL condition"
+  },
+  "Dbcube OR Where": {
+    "prefix": "dbcube-or-where",
+    "body": [
+      ".orWhere('${1:column}', '${2:=}', ${3:'value'})"
+    ],
+    "description": "Add OR WHERE condition"
+  },
+  "Dbcube Where Between": {
+    "prefix": "dbcube-where-between",
+    "body": [
+      ".whereBetween('${1:column}', [${2:min}, ${3:max}])"
+    ],
+    "description": "Add WHERE BETWEEN condition"
+  },
+  "Dbcube Where In": {
+    "prefix": "dbcube-where-in",
+    "body": [
+      ".whereIn('${1:column}', [${2:'value1', 'value2', 'value3'}])"
+    ],
+    "description": "Add WHERE IN condition"
+  },
+  "Dbcube Where Not In": {
+    "prefix": "dbcube-where-not-in",
+    "body": [
+      ".whereNotIn('${1:column}', [${2:'value1', 'value2'}])"
+    ],
+    "description": "Add WHERE NOT IN condition"
+  },
+  "Dbcube Join": {
+    "prefix": "dbcube-join",
+    "body": [
+      ".join('${1:table}', '${2:table1.id}', '=', '${3:table2.id}')"
+    ],
+    "description": "Add INNER JOIN"
+  },
+  "Dbcube Left Join": {
+    "prefix": "dbcube-left-join",
+    "body": [
+      ".leftJoin('${1:table}', '${2:table1.id}', '=', '${3:table2.id}')"
+    ],
+    "description": "Add LEFT JOIN"
+  },
+  "Dbcube Eager Loading": {
+    "prefix": "dbcube-with",
+    "body": [
+      "const ${1:result} = await db.table('${2:users}')",
+      "  .with('${3:orders}')",
+      "  .get();",
+      "// ${1:result}[0].${3:orders} → related records, loaded with ONE batched query (no N+1)"
+    ],
+    "description": "Eager-load a relation resolved from .cube foreign keys"
+  },
+  "Dbcube Eager Loading belongsTo": {
+    "prefix": "dbcube-with-one",
+    "body": [
+      "const ${1:result} = await db.table('${2:posts}')",
+      "  .with('${3:author}', { table: '${4:users}', foreignKey: '${5:author_id}', type: 'one' })",
+      "  .get();"
+    ],
+    "description": "Eager-load a single parent record (belongsTo)"
+  },
+  "Dbcube Order By": {
+    "prefix": "dbcube-order-by",
+    "body": [
+      ".orderBy('${1:column}', '${2:ASC}')"
+    ],
+    "description": "Add ORDER BY clause"
+  },
+  "Dbcube Group By": {
+    "prefix": "dbcube-group-by",
+    "body": [
+      ".groupBy('${1:column}')"
+    ],
+    "description": "Add GROUP BY clause"
+  },
+  "Dbcube Having": {
+    "prefix": "dbcube-having",
+    "body": [
+      ".having('${1:aggregate_alias}', '${2:>}', ${3:value})"
+    ],
+    "description": "Add HAVING clause (filter grouped results)"
+  },
+  "Dbcube Group Aggregation": {
+    "prefix": "dbcube-group-agg",
+    "body": [
+      "const ${1:stats} = await db.table('${2:orders}')",
+      "  .select(['${3:user_id}'])",
+      "  .selectRaw(['COUNT(*) AS ${4:order_count}', 'SUM(${5:amount}) AS ${6:total}'])",
+      "  .groupBy('${3:user_id}')",
+      "  .having('${4:order_count}', '>', ${7:5})",
+      "  .get();"
+    ],
+    "description": "Per-group aggregation with selectRaw + groupBy + having"
+  },
+  "Dbcube Limit": {
+    "prefix": "dbcube-limit",
+    "body": [
+      ".limit(${1:10})"
+    ],
+    "description": "Add LIMIT clause"
+  },
+  "Dbcube Offset": {
+    "prefix": "dbcube-offset",
+    "body": [
+      ".offset(${1:0})"
+    ],
+    "description": "Add OFFSET clause"
+  },
+  "Dbcube Page": {
+    "prefix": "dbcube-page",
+    "body": [
+      ".page(${1:1})"
+    ],
+    "description": "Add pagination (requires limit())"
+  },
+  "Dbcube Count": {
+    "prefix": "dbcube-count",
+    "body": [
+      "const ${1:count} = await db.table('${2:table_name}').count();"
+    ],
+    "description": "Count records (executes immediately, returns a number)"
+  },
+  "Dbcube Sum": {
+    "prefix": "dbcube-sum",
+    "body": [
+      "const ${1:sum} = await db.table('${2:table_name}').sum('${3:column}');"
+    ],
+    "description": "Sum column values (executes immediately, returns a number)"
+  },
+  "Dbcube Average": {
+    "prefix": "dbcube-avg",
+    "body": [
+      "const ${1:average} = await db.table('${2:table_name}').avg('${3:column}');"
+    ],
+    "description": "Calculate average (executes immediately, returns a number)"
+  },
+  "Dbcube Max": {
+    "prefix": "dbcube-max",
+    "body": [
+      "const ${1:max} = await db.table('${2:table_name}').max('${3:column}');"
+    ],
+    "description": "Find maximum value (executes immediately, returns a number)"
+  },
+  "Dbcube Min": {
+    "prefix": "dbcube-min",
+    "body": [
+      "const ${1:min} = await db.table('${2:table_name}').min('${3:column}');"
+    ],
+    "description": "Find minimum value (executes immediately, returns a number)"
+  },
+  "Dbcube Raw Query": {
+    "prefix": "dbcube-raw",
+    "body": [
+      "const ${1:rows} = await db.raw('${2:SELECT * FROM users WHERE age > ?}', [${3:25}]);"
+    ],
+    "description": "Raw SQL with bound parameters (SQL-injection safe)"
+  },
+  "Dbcube Transaction": {
+    "prefix": "dbcube-transaction",
+    "body": [
+      "await db.transaction(async (trx) => {",
+      "  await trx.table('${1:table1}')",
+      "    .where('${2:id}', '=', ${3:1})",
+      "    .update({ ${4:column}: ${5:value} });",
+      "",
+      "  await trx.table('${6:table2}').insert([{",
+      "    ${7:column}: ${8:value}",
+      "  }]);",
+      "  // throw → automatic ROLLBACK of everything",
+      "});"
+    ],
+    "description": "Atomic transaction with automatic rollback on error"
+  },
+  "Dbcube User Authentication Query": {
+    "prefix": "dbcube-auth-user",
+    "body": [
+      "const user = await db.table('users')",
+      "  .where('email', '=', '${1:email}')",
+      "  .first();",
+      "",
+      "if (user && await verifyPassword(${2:password}, user.password)) {",
+      "  ${3:// Handle successful login}",
+      "} else {",
+      "  ${4:// Handle failed login}",
+      "}"
+    ],
+    "description": "User authentication query pattern"
+  },
+  "Dbcube Paginated Results": {
+    "prefix": "dbcube-paginate",
+    "body": [
+      "const { items, total, totalPages, hasNext, hasPrev } = await db.table('${1:table_name}')",
+      "  .where('${2:column}', '=', ${3:'value'})",
+      "  .orderBy('${4:id}', 'ASC')",
+      "  .paginate(${5:1}, ${6:20});"
+    ],
+    "description": "One-call pagination: items + total + totalPages + hasNext/hasPrev"
+  },
+  "Dbcube Chunk Processing": {
+    "prefix": "dbcube-chunk",
+    "body": [
+      "await db.table('${1:table_name}')",
+      "  .orderBy('${2:id}', 'ASC')",
+      "  .chunk(${3:500}, async (rows, page) => {",
+      "    ${4:// process rows (return false to stop early)}",
+      "  });"
+    ],
+    "description": "Process large datasets in batches with flat memory"
+  },
+  "Dbcube Search Query": {
+    "prefix": "dbcube-search",
+    "body": [
+      "const searchTerm = '${1:search_term}';",
+      "const ${2:results} = await db.table('${3:table_name}')",
+      "  .where('${4:column1}', 'LIKE', `%\\${searchTerm}%`)",
+      "  .orWhere('${5:column2}', 'LIKE', `%\\${searchTerm}%`)",
+      "  .orderBy('${6:created_at}', 'DESC')",
+      "  .limit(${7:50})",
+      "  .get();"
+    ],
+    "description": "Search query with LIKE conditions"
+  },
+  "Dbcube Execute Alters": {
+    "prefix": "dbcube-execute-alters",
+    "body": [
+      "const schema = new Schema('${1:database_name}');",
+      "await schema.executeAlters();"
+    ],
+    "description": "Execute all .alter.cube files to apply table alterations"
+  },
+  "Dbcube Schema Full Setup with Alters": {
+    "prefix": "dbcube-schema-alters",
+    "body": [
+      "const schema = new Schema('${1:database_name}');",
+      "await schema.createDatabase();",
+      "await schema.freshTables();",
+      "await schema.executeAlters();",
+      "await schema.executeSeeders();",
+      "await schema.executeTriggers();"
+    ],
+    "description": "Full database setup including alter table migrations"
+  },
+  "Dbcube Where Group": {
+    "prefix": "dbcube-where-group",
+    "body": [
+      "const ${1:result} = await db.table('${2:table_name}')",
+      "  .whereGroup((query) => {",
+      "    query.where('${3:age}', '${4:<}', ${5:40}).orWhere('${6:age}', '${7:>}', ${8:80});",
+      "  })",
+      "  .get();"
+    ],
+    "description": "Grouped WHERE conditions: ( ... OR ... )"
+  },
+  "Dbcube Batch Transaction": {
+    "prefix": "dbcube-batch",
+    "body": [
+      "await db.batch((b) => {",
+      "  b.table('${1:users}').where('id', '=', ${2:1}).decrement('${3:balance}', ${4:200});",
+      "  b.table('${5:users}').where('id', '=', ${6:2}).increment('${7:balance}', ${8:200});",
+      "});"
+    ],
+    "description": "Atomic batch of writes in one round-trip (no reads inside)"
+  },
+  "Dbcube Use Computes": {
+    "prefix": "dbcube-use-computes",
+    "body": [
+      "const ${1:db2} = await db.useComputes();",
+      "const ${2:result} = await ${1:db2}.table('${3:table_name}').get();"
+    ],
+    "description": "Enable computed columns for subsequent queries"
+  },
+  "Dbcube Use Triggers": {
+    "prefix": "dbcube-use-triggers",
+    "body": [
+      "const ${1:db2} = await db.useTriggers();",
+      "await ${1:db2}.table('${2:table_name}').insert([{ ${3:name}: ${4:'value'} }]);"
+    ],
+    "description": "Enable triggers for subsequent queries"
+  }
+}
