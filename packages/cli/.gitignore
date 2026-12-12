@@ -1,0 +1,6 @@
+dbcube
+node_modules
+.env
+dbcube.config.js
+*.db
+.dbcube

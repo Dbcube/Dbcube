@@ -1,0 +1,26 @@
+{
+    "sourceFile": "package.json",
+    "activeCommit": 0,
+    "commits": [
+        {
+            "activePatchIndex": 2,
+            "patches": [
+                {
+                    "date": 1756705588331,
+                    "content": "Index: \n===================================================================\n--- \n+++ \n"
+                },
+                {
+                    "date": 1756705654448,
+                    "content": "Index: \n===================================================================\n--- \n+++ \n@@ -13,9 +13,8 @@\n   \"author\": \"\",\n   \"license\": \"ISC\",\n   \"description\": \"\",\n   \"dependencies\": {\n-    \"@dbcube/schema-builder\": \"^1.0.0\",\n     \"@inquirer/prompts\": \"^7.4.1\",\n     \"alwait\": \"^1.0.0\",\n     \"chalk\": \"^5.4.1\",\n     \"dotenv\": \"^17.0.1\",\n"
+                },
+                {
+                    "date": 1756706224795,
+                    "content": "Index: \n===================================================================\n--- \n+++ \n@@ -2,9 +2,8 @@\n   \"name\": \"dbcube\",\n   \"version\": \"1.0.1\",\n   \"main\": \"index.js\",\n   \"scripts\": {\n-    \"start\": \"node example.js\",\n     \"dbcube\": \"node src/index.js\"\n   },\n   \"bin\": {\n     \"dbcube\": \"./src/index.js\"\n"
+                }
+            ],
+            "date": 1756705588331,
+            "name": "Commit-0",
+            "content": "{\n  \"name\": \"dbcube\",\n  \"version\": \"1.0.0\",\n  \"main\": \"index.js\",\n  \"scripts\": {\n    \"start\": \"node example.js\",\n    \"dbcube\": \"node src/index.js\"\n  },\n  \"bin\": {\n    \"dbcube\": \"./src/index.js\"\n  },\n  \"keywords\": [],\n  \"author\": \"\",\n  \"license\": \"ISC\",\n  \"description\": \"\",\n  \"dependencies\": {\n    \"@inquirer/prompts\": \"^7.4.1\",\n    \"alwait\": \"^1.0.0\",\n    \"chalk\": \"^5.4.1\",\n    \"dotenv\": \"^17.0.1\",\n    \"fs-extra\": \"^11.3.0\",\n    \"glob\": \"^11.0.1\",\n    \"ora\": \"^8.2.0\"\n  }\n}\n"
+        }
+    ]
+}

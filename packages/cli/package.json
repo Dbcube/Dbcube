@@ -1,0 +1,54 @@
+{
+  "name": "@dbcube/cli",
+  "version": "6.0.0",
+  "main": "src/index.js",
+  "scripts": {
+    "dbcube": "node src/index.js",
+    "test": "node test/engines.cjs",
+    "test:integration": "node test/integration/update-real.cjs"
+  },
+  "bin": {
+    "dbcube": "src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "keywords": [
+    "dbcube",
+    "cli",
+    "database",
+    "migrations",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "orm"
+  ],
+  "author": "Albert Araya",
+  "license": "MIT",
+  "description": "Command-line interface for DBCube: schema management (.cube files), migrations with rollback, seeders, triggers, TypeScript type generation and database introspection.",
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@dbcube/schema-builder": "^6.0.0",
+    "@inquirer/prompts": "^8.5.2",
+    "chalk": "4.1.2",
+    "dbcube": "^6.0.0",
+    "dotenv": "^17.4.2",
+    "fs-extra": "^11.3.6",
+    "glob": "^13.0.6",
+    "unzipper": "^0.12.5"
+  },
+  "overrides": {
+    "chalk": "4.1.2",
+    "ora": "5.4.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dbcube/Dbcube.git"
+  },
+  "homepage": "https://dbcube.dev",
+  "bugs": {
+    "url": "https://github.com/Dbcube/Dbcube/issues"
+  }
+}
