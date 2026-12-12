@@ -1,0 +1,52 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# query-engine — guía de compilación cruzada (Docker)
+#
+# De UN solo crate salen TRES artefactos por plataforma:
+#   1. Binario        query-engine(.exe)                  → CLI + daemon TCP
+#   2. cdylib (FFI)   libquery_engine.{so,dll,dylib}      → motor embebido (koffi/C-ABI)
+#   3. addon napi     libquery_engine.{so,dll,dylib}→.node→ backend in-process de Node
+#
+# CONVENCIÓN al copiar a binaries/ (NO versionar aquí; lo hace package-binaries.sh):
+#   query-engine-<plat>(.exe)            (binario)
+#   query-engine-embedded-<plat>.<ext>   (cdylib FFI, SIN feature node)
+#   query-engine-node-<plat>.node        (cdylib CON --features node)
+#
+# ⚠️ BUG CLAVE: el build del addon napi DEBE llevar `--lib`. Sin él, cargo compila
+#    también el binario con la feature `node` y el linker falla con
+#    "some `extern` functions couldn't be found" (símbolos de Node ausentes en un
+#    ejecutable standalone). Con `--lib` solo se compila la cdylib (.node).
+#
+# ⚠️ napi-build NO soporta windows-gnu (busca libnode.dll). El addon napi de
+#    Windows se compila con la imagen cargo-xwin (target windows-msvc).
+#
+# 💡 Lo más cómodo: usar el script  ../package-binaries.sh v1.1.1 --build
+#    que ejecuta exactamente estos comandos y luego empaqueta los ZIPs.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# =============================================================================
+# Linux (x86_64) — nativo, imagen rust:latest
+# =============================================================================
+docker run --rm -v "H:/Git/dbcube/query-engine:/app" -v cargo-target:/app/target -v cargo-registry:/usr/local/cargo/registry -v cargo-git:/usr/local/cargo/git -w /app rust:latest bash -c "cargo build --release && cp target/release/query-engine /app/binaries/query-engine-linux-x64 && cp target/release/libquery_engine.so /app/binaries/query-engine-embedded-linux-x64.so && cargo build --release --features node --lib && cp target/release/libquery_engine.so /app/binaries/query-engine-node-linux-x64.node"
+
+# =============================================================================
+# macOS (x64 + arm64) — imagen joseluisq/rust-linux-darwin-builder, volumen de target SEPARADO
+# IMPORTANTE: las env CC/CXX/LINKER son obligatorias (sin ellas `ring` falla con
+# "unrecognized command-line option '-arch'"). El sufijo del clang (darwin22.4)
+# depende de la imagen; verificar con:
+#   docker run --rm joseluisq/rust-linux-darwin-builder:latest bash -c "ls /usr/local/osxcross/target/bin | grep clang$"
+# =============================================================================
+docker run --rm -v "H:/Git/dbcube/query-engine:/app" -v cargo-target-darwin:/app/target -v cargo-registry:/usr/local/cargo/registry -v cargo-git:/usr/local/cargo/git -w /app -e CC_x86_64_apple_darwin=x86_64-apple-darwin22.4-clang -e CXX_x86_64_apple_darwin=x86_64-apple-darwin22.4-clang++ -e CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=x86_64-apple-darwin22.4-clang -e CC_aarch64_apple_darwin=aarch64-apple-darwin22.4-clang -e CXX_aarch64_apple_darwin=aarch64-apple-darwin22.4-clang++ -e CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=aarch64-apple-darwin22.4-clang joseluisq/rust-linux-darwin-builder:latest bash -c "rustup target add x86_64-apple-darwin aarch64-apple-darwin 2>/dev/null; cargo build --release --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/query-engine /app/binaries/query-engine-macos-x64 && cp target/x86_64-apple-darwin/release/libquery_engine.dylib /app/binaries/query-engine-embedded-macos-x64.dylib && cargo build --release --features node --lib --target x86_64-apple-darwin && cp target/x86_64-apple-darwin/release/libquery_engine.dylib /app/binaries/query-engine-node-macos-x64.node && cargo build --release --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/query-engine /app/binaries/query-engine-macos-arm64 && cp target/aarch64-apple-darwin/release/libquery_engine.dylib /app/binaries/query-engine-embedded-macos-arm64.dylib && cargo build --release --features node --lib --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/libquery_engine.dylib /app/binaries/query-engine-node-macos-arm64.node"
+
+# =============================================================================
+# Windows (x86_64) — DOS toolchains
+# -----------------------------------------------------------------------------
+# (a) binario + cdylib embebida → mingw (windows-gnu), imagen rust:latest
+# =============================================================================
+docker run --rm -v "H:/Git/dbcube/query-engine:/app" -v cargo-target:/app/target -v cargo-registry:/usr/local/cargo/registry -v cargo-git:/usr/local/cargo/git -w /app rust:latest bash -c "rustup target add x86_64-pc-windows-gnu && apt-get update && apt-get install -y gcc-mingw-w64-x86-64 && cargo build --release --target x86_64-pc-windows-gnu && cp target/x86_64-pc-windows-gnu/release/query-engine.exe /app/binaries/query-engine-windows-x64.exe && cp target/x86_64-pc-windows-gnu/release/query_engine.dll /app/binaries/query-engine-embedded-windows-x64.dll"
+
+# -----------------------------------------------------------------------------
+# (b) addon napi → cargo-xwin (windows-msvc), volumen de target SEPARADO
+#     (napi-build NO soporta windows-gnu; cargo install cargo-xwin falla en rust
+#      1.88 — usar la imagen oficial ghcr.io/rust-cross/cargo-xwin)
+# -----------------------------------------------------------------------------
+docker run --rm -v "H:/Git/dbcube/query-engine:/app" -v cargo-target-xwin:/app/target -v cargo-registry:/usr/local/cargo/registry -v cargo-git:/usr/local/cargo/git -w /app ghcr.io/rust-cross/cargo-xwin bash -c "cargo xwin build --release --features node --lib --target x86_64-pc-windows-msvc && cp target/x86_64-pc-windows-msvc/release/query_engine.dll /app/binaries/query-engine-node-windows-x64.node"

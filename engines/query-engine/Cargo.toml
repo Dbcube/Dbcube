@@ -1,0 +1,75 @@
+[package]
+name = "query-engine"
+version = "2.1.2"
+edition = "2021"
+
+# Un core, dos artefactos por compilación:
+#   - bin query-engine: CLI one-shot + daemon TCP
+#   - cdylib query_engine.{dll,so,dylib}: motor embebido vía FFI (ver src/ffi.rs)
+[lib]
+name = "query_engine"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "query-engine"
+path = "src/main.rs"
+
+[features]
+default = []
+# Addon Node.js (napi): activa la segunda ventanilla de la cdylib.
+# Off por defecto para que el binario/daemon no dependa de headers de Node.
+node = ["dep:napi", "dep:napi-derive"]
+
+[dependencies]
+napi = { version = "2", default-features = false, features = ["napi8", "async", "serde-json"], optional = true }
+napi-derive = { version = "2", optional = true }
+anyhow = "1.0"
+clap = { version = "4.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+sqlx = { version = "0.7", features = [
+    "runtime-tokio-rustls",
+    "mysql",
+    "postgres",
+    "sqlite",
+    "chrono",
+    "uuid",
+    "bigdecimal",
+] }
+mongodb = "3.1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.0", features = ["v4"] }
+futures = "0.3"
+lazy_static = "1.4"
+
+# Postgres: driver nativo con pipelining del protocolo (ciclo 7). A diferencia
+# de sqlx, tokio-postgres permite múltiples queries en vuelo por conexión, lo
+# que cierra la brecha de concurrencia. MySQL/SQLite siguen con sqlx.
+tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
+deadpool-postgres = "0.14"
+# Necesario para el hook post_create del tx_pool (fija idle_session_timeout en
+# cada conexión de transacción). Versión alineada con la que ya usa deadpool-postgres.
+deadpool = "0.12"
+rust_decimal = { version = "1", features = ["db-tokio-postgres"] }
+bytes = "1"
+
+# TLS para Postgres cloud (Supabase/Neon/RDS): conector rustls para
+# tokio-postgres + raíces de CA de Mozilla. MySQL usa el TLS de sqlx
+# (runtime-tokio-rustls); MongoDB el de su driver.
+tokio-postgres-rustls = "0.12"
+# ring (no aws-lc-rs): mucho más portable para la compilación cruzada por Docker
+# (windows-gnu / macOS vía osxcross), que aws-lc-rs rompe por cmake/C toolchain.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+
+# Turso (libSQL): SOLO el cliente remoto HTTP (protocolo hrana) — sin `core`
+# evitamos compilar libsql-sys/rusqlite en C, lo que mantiene portable el
+# cross-compile. Activa cuando type=sqlite y config.URL es libsql://...
+libsql = { version = "0.6", default-features = false, features = ["remote"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.27", features = ["process", "signal"] }
+
+[build-dependencies]
+napi-build = "2"
