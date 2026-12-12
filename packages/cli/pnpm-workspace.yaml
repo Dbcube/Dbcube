@@ -1,3 +1,0 @@
-onlyBuiltDependencies:
-  - '@dbcube/core'
-  - better-sqlite3

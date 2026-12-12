@@ -7,8 +7,8 @@
     "test": "node e2e.js"
   },
   "dependencies": {
-    "@dbcube/core": "file:../core",
-    "@dbcube/query-builder": "file:../query-builder",
+    "@dbcube/core": "workspace:*",
+    "@dbcube/query-builder": "workspace:*",
     "koffi": "^3.0.2"
   }
 }

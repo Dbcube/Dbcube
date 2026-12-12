@@ -1,0 +1,24 @@
+{
+  "name": "dbcube-monorepo",
+  "private": true,
+  "description": "Dbcube — the type-safe, Rust-powered ORM for Node.js. Monorepo: TypeScript packages, Rust engines, editor extensions and the e2e suite.",
+  "license": "Apache-2.0",
+  "packageManager": "bun@1.2.21",
+  "workspaces": [
+    "packages/*",
+    "tests/e2e"
+  ],
+  "scripts": {
+    "build": "bun run --filter './packages/core' build && bun run --filter './packages/ai' --filter './packages/vector' build && bun run --filter './packages/rag' build && bun run --filter './packages/query-builder' --filter './packages/schema-builder' build && bun run --filter './packages/dbcube' build",
+    "typecheck": "bun run --filter './packages/*' typecheck",
+    "test": "bun run --filter './packages/*' test",
+    "test:e2e": "bun run --filter './tests/e2e' test",
+    "engines:build": "cargo build --release --manifest-path engines/query-engine/Cargo.toml && cargo build --release --manifest-path engines/schema-engine/Cargo.toml"
+  },
+  "trustedDependencies": [
+    "deasync",
+    "koffi",
+    "esbuild",
+    "better-sqlite3"
+  ]
+}

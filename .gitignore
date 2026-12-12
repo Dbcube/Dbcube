@@ -18,3 +18,9 @@ dbcube/types.ts
 .DS_Store
 Thumbs.db
 *.log
+
+# build output
+dist/
+target/
+*.tsbuildinfo
+engines/*/binaries/

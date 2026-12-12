@@ -6,6 +6,9 @@
       "declarationDir": "./dist",
       "outDir": "./dist", // Directorio de salida
       "moduleResolution": "bundler",
+      // En el monorepo @dbcube/* son enlaces a packages/: sin esto el generador
+      // de .d.ts copia sus tipos en vez de importarlos.
+      "preserveSymlinks": true,
       "esModuleInterop": true,
       "skipLibCheck": true,
       "strict": true,
