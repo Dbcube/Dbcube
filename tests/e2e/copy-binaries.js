@@ -15,10 +15,10 @@ const binDir = path.join(__dirname, '.dbcube', 'bin');
 fs.mkdirSync(binDir, { recursive: true });
 
 for (const engine of ['query', 'schema']) {
-    const src = path.join(__dirname, '..', `${engine}-engine`, 'binaries', `${engine}-engine-${plat}-${arch}${ext}`);
+    const src = path.join(__dirname, '..', '..', 'engines', `${engine}-engine`, 'binaries', `${engine}-engine-${plat}-${arch}${ext}`);
     const dst = path.join(binDir, `${engine}-engine-${version}-${plat}-${arch}${ext}`);
     if (!fs.existsSync(src)) {
-        console.error(`❌ No existe ${src} — compila el engine primero (Docker, ver guide.txt)`);
+        console.error(`❌ No existe ${src} — compila el engine primero (ver engines/README.md)`);
         process.exit(1);
     }
     fs.copyFileSync(src, dst);

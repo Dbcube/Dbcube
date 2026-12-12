@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    name: TypeScript packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+
+  engines:
+    name: Rust engines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engines/query-engine
+            engines/schema-engine
+      - name: Build query-engine (executable + FFI library)
+        run: cargo build --release --manifest-path engines/query-engine/Cargo.toml
+      - name: Stage executable and FFI library
+        run: |
+          mkdir -p dist-engines
+          cp engines/query-engine/target/release/query-engine dist-engines/
+          cp engines/query-engine/target/release/libquery_engine.so dist-engines/query-engine-embedded-linux-x64.so
+      - name: Build query-engine napi addon
+        run: |
+          cargo build --release --features node --lib --manifest-path engines/query-engine/Cargo.toml
+          cp engines/query-engine/target/release/libquery_engine.so dist-engines/query-engine-node-linux-x64.node
+      - name: Build schema-engine
+        run: |
+          cargo build --release --manifest-path engines/schema-engine/Cargo.toml
+          cp engines/schema-engine/target/release/schema-engine dist-engines/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engines-linux-x64
+          path: dist-engines/
+          retention-days: 3
+
+  e2e:
+    name: e2e (${{ matrix.db }})
+    needs: engines
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres, mysql, mongodb]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: engines-linux-x64
+          path: dist-engines
+      - name: Install engines into tests/e2e/.dbcube/bin
+        run: |
+          QV=$(grep -m1 '^version' engines/query-engine/Cargo.toml | cut -d'"' -f2)
+          SV=$(grep -m1 '^version' engines/schema-engine/Cargo.toml | cut -d'"' -f2)
+          BIN=tests/e2e/.dbcube/bin
+          mkdir -p $BIN
+          cp dist-engines/query-engine-node-linux-x64.node dist-engines/query-engine-embedded-linux-x64.so $BIN/
+          cp dist-engines/query-engine  $BIN/query-engine-v$QV-linux-x64
+          cp dist-engines/schema-engine $BIN/schema-engine-v$SV-linux-x64
+          chmod +x $BIN/*-linux-x64
+
+      - name: Start ${{ matrix.db }}
+        if: matrix.db != 'sqlite'
+        run: |
+          case "${{ matrix.db }}" in
+            postgres) svc=postgres ;;
+            mysql)    svc=mysql ;;
+            mongodb)  svc=mongo ;;
+          esac
+          docker compose -f tests/e2e/docker-compose.yml up -d --wait "$svc"
+
+      - name: Run e2e
+        working-directory: tests/e2e
+        run: node e2e.js ${{ matrix.db }}

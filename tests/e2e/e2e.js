@@ -3,14 +3,15 @@
  *
  * Uso:
  *   node e2e.js            → SQLite (default, sin servicios externos)
- *   node e2e.js mysql      → MySQL   (docker: ver docker-compose de abajo)
+ *   node e2e.js mysql      → MySQL
  *   node e2e.js postgres   → PostgreSQL
+ *   node e2e.js mongodb    → MongoDB
  *
- * Servicios para mysql/postgres (puertos no estándar para no chocar):
- *   docker run -d --name dbcube-test-mysql -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=testdb -p 3307:3306 mysql:8
- *   docker run -d --name dbcube-test-postgres -e POSTGRES_PASSWORD=test -e POSTGRES_DB=testdb -p 5433:5432 postgres:16
+ * Servicios reales (MySQL 30045, PostgreSQL 30046, MongoDB 30047 con replica set):
+ *   docker compose -f tests/e2e/docker-compose.yml up -d --wait
  *
- * Requisitos: npm install + node copy-binaries.js
+ * Requisitos: `bun install && bun run build` en la raíz y el motor en .dbcube/bin
+ * (ver engines/README.md).
  */
 const fs = require('fs');
 const path = require('path');

@@ -170,7 +170,7 @@ This repo ships a Docker setup and a runnable starter so you can try Dbcube in
 under a minute:
 
 ```bash
-git clone https://github.com/Dbcube/dbcube && cd dbcube
+git clone https://github.com/Dbcube/Dbcube && cd Dbcube
 ./scripts/db.sh up postgres            # start a local Postgres
 cd examples/quickstart
 npm install && npm run setup && npm start
@@ -178,19 +178,52 @@ npm install && npm run setup && npm start
 
 ## What's in this repo
 
+Everything that makes up Dbcube lives here: the TypeScript packages, the Rust
+engines, the editor extensions and the end-to-end tests.
+
 ```
 dbcube/
+├── packages/
+│   ├── dbcube/            the all-in-one package you install (`npm install dbcube`)
+│   ├── query-builder/     the fluent query API
+│   ├── schema-builder/    `.cube` schema parsing and validation
+│   ├── core/              engine bridge, binaries and connection management
+│   ├── cli/               the `dbcube` command-line tool
+│   ├── ai/ vector/ rag/   embeddings, vector columns and retrieval (RAG)
+│   └── studio/            a local visual browser for your databases
+├── engines/
+│   ├── query-engine/      Rust: runs queries, pools connections (napi addon + FFI + daemon)
+│   └── schema-engine/     Rust: applies `.cube` schemas, migrations, seeders, triggers
+├── extensions/            VS Code: `.cube` formatter/highlighting and snippets
+├── tests/e2e/             end-to-end suite against SQLite, PostgreSQL, MySQL and MongoDB
 ├── examples/quickstart/   a minimal, runnable Dbcube app
-├── docker/                docker-compose for Postgres / MySQL / MongoDB
-├── scripts/               db.sh — start/stop local databases
-├── sandbox/               a scratch file to try queries
-├── ARCHITECTURE.md        how Dbcube is put together (high level)
-└── .env.example           connection strings for the docker databases
+├── docker/ · scripts/     local databases and release tooling
+└── legacy/                retired tools, kept for reference
 ```
 
-> The native engine and the published packages are not in this repo — they're on
-> npm (`npm install dbcube`). This is the community front door: docs, examples and
-> setup. See [ARCHITECTURE.md](./ARCHITECTURE.md).
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for how the pieces fit together.
+
+## Build from source
+
+You need [Bun](https://bun.sh) and, for the engines, a stable
+[Rust toolchain](https://rustup.rs).
+
+```bash
+git clone https://github.com/Dbcube/Dbcube && cd Dbcube
+bun install
+bun run build           # all TypeScript packages, in dependency order
+bun run engines:build   # the Rust engines (optional: npm installs prebuilt ones)
+```
+
+Run the end-to-end suite against real databases:
+
+```bash
+docker compose -f tests/e2e/docker-compose.yml up -d --wait
+cd tests/e2e && node e2e.js postgres   # or sqlite | mysql | mongodb
+```
+
+[engines/README.md](./engines/README.md) explains how to use a locally built
+engine and how release binaries are produced.
 
 ## Ecosystem
 
@@ -199,7 +232,6 @@ dbcube/
 | [examples](https://github.com/Dbcube/examples) | Runnable examples + real-world use cases (blog, checkout, auth, dashboard) |
 | [benchmarks](https://github.com/Dbcube/benchmarks) | Reproducible benchmark suite vs Prisma/Drizzle/TypeORM/Knex |
 | [skills](https://github.com/Dbcube/skills) | Official Claude Code skill — native Dbcube support in your editor |
-| [vscode-extension-formater](https://github.com/Dbcube/vscode-extension-formater) | `.cube` syntax highlighting, IntelliSense & validation |
 
 ## Editor & AI tooling
 
