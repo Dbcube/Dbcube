@@ -1,0 +1,12 @@
+@meta({
+    name: "users",
+    database: "testdb"
+})
+
+@fields({
+    id: { type: int, options: [primary, autoincrement] },
+    name: { type: varchar, length: 100 },
+    email: { type: varchar, length: 150 },
+    age: { type: int, options: [nullable] },
+    status: { type: varchar, length: 20, default: "active" }
+})

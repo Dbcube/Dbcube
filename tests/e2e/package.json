@@ -1,0 +1,14 @@
+{
+  "name": "dbcube-e2e-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Suite e2e permanente de DBCube (query-builder + daemon + transacciones) contra SQLite local",
+  "scripts": {
+    "test": "node e2e.js"
+  },
+  "dependencies": {
+    "@dbcube/core": "file:../core",
+    "@dbcube/query-builder": "file:../query-builder",
+    "koffi": "^3.0.2"
+  }
+}
