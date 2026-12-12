@@ -1,0 +1,18 @@
+{
+    "compilerOptions": {
+      "target": "ESNext",
+      "module": "ESNext",
+      "declaration": true,
+      "declarationDir": "./dist",
+      "outDir": "./dist",
+      "rootDir": ".",
+      "moduleResolution": "bundler",
+      "esModuleInterop": true,
+      "skipLibCheck": true,
+      "strict": true,
+      "allowSyntheticDefaultImports": true,
+      "types": ["node"]
+    },
+    "include": ["src/**/*", "checkEnv.js"],
+    "exclude": ["node_modules", "dist"]
+  }

@@ -1,0 +1,92 @@
+{
+  "name": "@dbcube/core",
+  "version": "6.0.0",
+  "description": "DBCube core runtime: manages the Rust query/schema engines (daemon mode, binary download, config loading) shared by the query builder, schema builder and ORM.",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    "import": "./dist/index.js",
+    "require": "./dist/index.cjs"
+  },
+  "bin": {
+    "dbcube-core": "dist/bin.cjs"
+  },
+  "scripts": {
+    "build": "tsup && bunx dts-bundle-generator --no-banner -o dist/index.d.ts src/index.ts && node -e \"const fs=require('fs');fs.copyFileSync('dist/index.d.ts','dist/index.d.mts')\"",
+    "test": "node test/engine-verdict.cjs"
+  },
+  "keywords": [
+    "dbcube",
+    "mysql",
+    "mongodb",
+    "postgresql",
+    "sqlite",
+    "database",
+    "db",
+    "orm",
+    "sql",
+    "query builder",
+    "query",
+    "builder",
+    "nodejs",
+    "backend",
+    "library",
+    "database library",
+    "base de datos",
+    "sequelize alternative",
+    "lightweight orm",
+    "sql toolkit",
+    "query optimizer",
+    "typescript",
+    "javascript",
+    "async",
+    "modern database",
+    "dbcube-orm",
+    "@dbcube/query-builder",
+    "query-builder",
+    "dbcube-query-builder",
+    "@dbcube/query-builder",
+    "albert",
+    "araya",
+    "@dbcube",
+    "@albrtaraya"
+  ],
+  "author": "Albert Araya",
+  "license": "MIT",
+  "files": [
+    "dist/**/*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dbcube/Dbcube.git"
+  },
+  "devDependencies": {
+    "@types/follow-redirects": "^1.14.4",
+    "@types/node": "^26.1.1",
+    "@types/unzipper": "^0.10.11",
+    "dts-bundle-generator": "^9.5.1",
+    "rollup": "^4.62.2",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "chalk": "4.1.2",
+    "deasync": "^0.1.31",
+    "follow-redirects": "^1.16.0",
+    "koffi": "^3.1.2",
+    "ora": "5.4.1",
+    "unzipper": "^0.12.5"
+  },
+  "overrides": {
+    "chalk": "4.1.2",
+    "ora": "5.4.1"
+  },
+  "homepage": "https://dbcube.dev",
+  "bugs": {
+    "url": "https://github.com/Dbcube/Dbcube/issues"
+  }
+}
