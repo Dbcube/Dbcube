@@ -73,7 +73,7 @@ VOL_REG="cargo-registry"; VOL_GIT="cargo-git"
 VOL_TGT="cargo-target"          # Linux nativo + windows-gnu
 VOL_TGT_DARWIN="cargo-target-darwin"
 VOL_TGT_XWIN="cargo-target-xwin"   # windows-msvc (napi)
-# Toolchain fijo: rust:latest (1.100+) rompe sqlx-postgres 0.7 (fallback del tipo `!`).
+# Toolchain fijo para builds de release reproducibles (sobrescribible con RUST_IMAGE).
 RUST_IMAGE="${RUST_IMAGE:-rust:1.96}"
 
 # Convierte una ruta a formato que Docker Desktop (Windows) acepta como bind mount.
