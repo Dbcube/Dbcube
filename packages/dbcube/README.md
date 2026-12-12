@@ -199,7 +199,7 @@ dbcube/
 | [examples](https://github.com/Dbcube/examples) | Runnable examples + real-world use cases (blog, checkout, auth, dashboard) |
 | [benchmarks](https://github.com/Dbcube/benchmarks) | Reproducible benchmark suite vs Prisma/Drizzle/TypeORM/Knex |
 | [skills](https://github.com/Dbcube/skills) | Official Claude Code skill — native Dbcube support in your editor |
-| [vscode-extension-formater](https://github.com/Dbcube/vscode-extension-formater) | `.cube` syntax highlighting, IntelliSense & validation |
+| [extensions](https://github.com/Dbcube/Dbcube/tree/main/extensions) | VS Code: `.cube` syntax highlighting, formatting & snippets |
 
 ## Editor & AI tooling
 

@@ -55,7 +55,7 @@ const result = await db.table('your_table')
     const showDocsCommand = vscode.commands.registerCommand(
         'dbcubeSnippets.showDocumentation',
         () => {
-            vscode.env.openExternal(vscode.Uri.parse('https://dbcube.com/docs'));
+            vscode.env.openExternal(vscode.Uri.parse('https://dbcube.dev'));
         }
     );
 

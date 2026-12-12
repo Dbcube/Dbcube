@@ -6,7 +6,7 @@
   "publisher": "Dbcube",
   "author": {
     "name": "Dbcube Team",
-    "email": "support@dbcube.com"
+    "email": "support@dbcube.dev"
   },
   "repository": {
     "type": "git",
@@ -14,9 +14,9 @@
     "directory": "extensions/vscode-snippets"
   },
   "bugs": {
-    "url": "https://github.com/dbcube/vscode-dbcube-snippets/issues"
+    "url": "https://github.com/Dbcube/Dbcube/issues"
   },
-  "homepage": "https://github.com/dbcube/vscode-dbcube-snippets#readme",
+  "homepage": "https://github.com/Dbcube/Dbcube/tree/main/extensions/vscode-snippets#readme",
   "license": "Apache-2.0",
   "icon": "icons/logo-dbcube-extension.png",
   "galleryBanner": {

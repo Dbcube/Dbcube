@@ -121,8 +121,8 @@ async function showHelp() {
     // Más info
     renderer.blank();
     renderer.line(theme.dim(t('help.section.more')));
-    renderer.line(`  ${theme.name(t('help.docs').padEnd(16))}${theme.brand('https://github.com/Dbcube/query-builder')}`);
-    renderer.line(`  ${theme.name(t('help.issues').padEnd(16))}${theme.brand('https://github.com/Dbcube/query-builder/issues')}`);
+    renderer.line(`  ${theme.name(t('help.docs').padEnd(16))}${theme.brand('https://dbcube.dev')}`);
+    renderer.line(`  ${theme.name(t('help.issues').padEnd(16))}${theme.brand('https://github.com/Dbcube/Dbcube/issues')}`);
     renderer.blank();
   } catch (error) {
     ui.handleError(error);

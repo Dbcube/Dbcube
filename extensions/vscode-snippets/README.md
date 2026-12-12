@@ -4,7 +4,7 @@
 
 **Intelligent snippets, autocompletion, and documentation for Dbcube Query Builder**
 
-This Visual Studio Code extension provides comprehensive support for [Dbcube](https://dbcube.com) Query Builder, including intelligent autocompletion, contextual snippets, parameter hints, and rich documentation on hover.
+This Visual Studio Code extension provides comprehensive support for [Dbcube](https://dbcube.dev) Query Builder, including intelligent autocompletion, contextual snippets, parameter hints, and rich documentation on hover.
 
 ## 🚀 Features
 
@@ -56,7 +56,7 @@ This Visual Studio Code extension provides comprehensive support for [Dbcube](ht
 4. Click Install
 
 ### From VSIX
-1. Download the latest `.vsix` file from the [releases page](https://github.com/dbcube/vscode-dbcube-snippets/releases)
+1. Build the `.vsix` from source (see [Development Setup](#development-setup)) or download it from the Marketplace
 2. Open VS Code
 3. Press `Ctrl+Shift+P` and type "Extensions: Install from VSIX"
 4. Select the downloaded `.vsix` file
@@ -264,8 +264,8 @@ We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) f
 
 1. Clone the repository
 ```bash
-git clone https://github.com/dbcube/vscode-dbcube-snippets.git
-cd vscode-dbcube-snippets
+git clone https://github.com/Dbcube/Dbcube.git
+cd Dbcube/extensions/vscode-snippets
 ```
 
 2. Install dependencies
@@ -299,9 +299,9 @@ This extension is licensed under the [Apache License 2.0](LICENSE).
 
 ## 📞 **Support**
 
-- 🐛 **Issues**: [GitHub Issues](https://github.com/dbcube/vscode-dbcube-snippets/issues)
-- 📖 **Documentation**: [Dbcube Docs](https://dbcube.com/docs)
-- 💬 **Discussions**: [GitHub Discussions](https://github.com/dbcube/vscode-dbcube-snippets/discussions)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/Dbcube/Dbcube/issues)
+- 📖 **Documentation**: [Dbcube Docs](https://dbcube.dev)
+- 💬 **Discussions**: [GitHub Discussions](https://github.com/Dbcube/Dbcube/discussions)
 
 ---
 
