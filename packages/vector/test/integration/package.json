@@ -1,0 +1,8 @@
+{
+  "name": "pgvector-integration-test",
+  "private": true,
+  "description": "Integration test: PgVectorStore running through the real Dbcube stack (query-builder -> core -> daemon -> Rust engine -> Postgres+pgvector).",
+  "dependencies": {
+    "@dbcube/query-builder": "latest"
+  }
+}
