@@ -3764,12 +3764,171 @@ fn is_fetch_query(sql: &str) -> bool {
         || s.contains(" RETURNING ")
 }
 
+/// Placeholders del SQL crudo (`raw`): se aceptan `?` y `$n` en todos los motores SQL.
+///
+/// - PostgreSQL (`to_dollar = true`) solo entiende `$n`: si la consulta no tiene
+///   ningún `$n` y tiene tantos `?` como parámetros, cada `?` pasa a `$1`, `$2`…
+///   Los operadores jsonb `?|` y `?&` no cuentan, y un `?` jsonb suelto en una
+///   consulta sin parámetros tampoco (el número de `?` no coincide con 0 params).
+/// - MySQL y SQLite (`to_dollar = false`) usan `?`: si la consulta no tiene `?` y
+///   sí `$n`, cada `$n` pasa a `?` y los parámetros se reordenan (y repiten) según
+///   su índice, así `$2 … $1 … $1` funciona igual que en PostgreSQL.
+///
+/// Se ignora lo que está dentro de cadenas ('…', "…", `…`, $tag$…$tag$) y
+/// comentarios (-- y /* */). Si algo no cuadra, la consulta se deja intacta y la
+/// base de datos reporta el error real.
+pub(crate) fn normalize_raw_placeholders<'a>(
+    sql: &'a str,
+    params: &'a [serde_json::Value],
+    to_dollar: bool,
+) -> (std::borrow::Cow<'a, str>, std::borrow::Cow<'a, [serde_json::Value]>) {
+    use std::borrow::Cow;
+    let b = sql.as_bytes();
+    let n = b.len();
+    // (inicio, fin, índice) de cada `$n`; posiciones de cada `?`
+    let mut dollars: Vec<(usize, usize, usize)> = Vec::new();
+    let mut qmarks: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let c = b[i];
+        match c {
+            b'\'' | b'"' | b'`' => {
+                i += 1;
+                while i < n {
+                    if b[i] == c {
+                        if i + 1 < n && b[i + 1] == c { i += 2; continue; } // '' escapado
+                        break;
+                    }
+                    if b[i] == b'\\' && c != b'"' { i += 1; } // \' en MySQL
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'-' if i + 1 < n && b[i + 1] == b'-' => {
+                while i < n && b[i] != b'\n' { i += 1; }
+            }
+            b'/' if i + 1 < n && b[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') { i += 1; }
+                i += 2;
+            }
+            b'$' => {
+                let mut j = i + 1;
+                if j < n && b[j].is_ascii_digit() {
+                    while j < n && b[j].is_ascii_digit() { j += 1; }
+                    let idx: usize = sql[i + 1..j].parse().unwrap_or(0);
+                    dollars.push((i, j, idx));
+                    i = j;
+                } else {
+                    // ¿dollar-quote $tag$ … $tag$?
+                    while j < n && (b[j].is_ascii_alphanumeric() || b[j] == b'_') { j += 1; }
+                    if j < n && b[j] == b'$' {
+                        let tag = &sql[i..=j];
+                        match sql[j + 1..].find(tag) {
+                            Some(end) => i = j + 1 + end + tag.len(),
+                            None => i = n,
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'?' => {
+                let next = if i + 1 < n { b[i + 1] } else { 0 };
+                if next != b'|' && next != b'&' { qmarks.push(i); }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    if to_dollar {
+        if !dollars.is_empty() || qmarks.is_empty() || qmarks.len() != params.len() {
+            return (Cow::Borrowed(sql), Cow::Borrowed(params));
+        }
+        let mut out = String::with_capacity(sql.len() + qmarks.len() * 2);
+        let mut last = 0;
+        for (k, &pos) in qmarks.iter().enumerate() {
+            out.push_str(&sql[last..pos]);
+            out.push('$');
+            out.push_str(&(k + 1).to_string());
+            last = pos + 1;
+        }
+        out.push_str(&sql[last..]);
+        (Cow::Owned(out), Cow::Borrowed(params))
+    } else {
+        if !qmarks.is_empty() || dollars.is_empty()
+            || dollars.iter().any(|&(_, _, idx)| idx == 0 || idx > params.len())
+        {
+            return (Cow::Borrowed(sql), Cow::Borrowed(params));
+        }
+        let mut out = String::with_capacity(sql.len());
+        let mut ordered = Vec::with_capacity(dollars.len());
+        let mut last = 0;
+        for &(start, end, idx) in &dollars {
+            out.push_str(&sql[last..start]);
+            out.push('?');
+            ordered.push(params[idx - 1].clone());
+            last = end;
+        }
+        out.push_str(&sql[last..]);
+        (Cow::Owned(out), Cow::Owned(ordered))
+    }
+}
+
+#[cfg(test)]
+mod raw_placeholder_tests {
+    use super::normalize_raw_placeholders as norm;
+    use serde_json::json;
+
+    #[test]
+    fn postgres_converts_question_marks() {
+        let p = [json!(1), json!("a")];
+        let (s, _) = norm("SELECT * FROM t WHERE id = ? AND name = ? LIMIT 5", &p, true);
+        assert_eq!(s, "SELECT * FROM t WHERE id = $1 AND name = $2 LIMIT 5");
+    }
+
+    #[test]
+    fn postgres_keeps_dollar_and_strings_and_jsonb() {
+        let p = [json!(1)];
+        assert_eq!(norm("SELECT $1", &p, true).0, "SELECT $1");
+        assert_eq!(norm("SELECT '?' , ? -- ?\n", &p, true).0, "SELECT '?' , $1 -- ?\n");
+        assert_eq!(norm("SELECT data ? 'k' FROM t", &[], true).0, "SELECT data ? 'k' FROM t");
+        assert_eq!(norm("SELECT data ?| array['a'] FROM t WHERE id = ?", &p, true).0,
+                   "SELECT data ?| array['a'] FROM t WHERE id = $1");
+        assert_eq!(norm("SELECT $q$ ? $q$, ?", &p, true).0, "SELECT $q$ ? $q$, $1");
+    }
+
+    #[test]
+    fn mysql_sqlite_convert_dollars_and_reorder() {
+        let p = [json!("x"), json!(7)];
+        let (s, ps) = norm("SELECT * FROM t WHERE a = $2 AND b = $1 OR c = $2", &p, false);
+        assert_eq!(s, "SELECT * FROM t WHERE a = ? AND b = ? OR c = ?");
+        assert_eq!(ps.to_vec(), vec![json!(7), json!("x"), json!(7)]);
+        let (s, ps) = norm("SELECT * FROM t WHERE a = ?", &p[..1], false);
+        assert_eq!(s, "SELECT * FROM t WHERE a = ?");
+        assert_eq!(ps.len(), 1);
+        assert_eq!(norm("SELECT '$1'", &[], false).0, "SELECT '$1'");
+    }
+}
+
 pub async fn execute_raw_query(
     pools: &SmartDatabasePools,
     sql: &str,
     params: &[serde_json::Value],
 ) -> Result<QueryResult> {
     pools.check_circuit()?;
+    let normalized = match pools {
+        SmartDatabasePools::Postgres { .. } => Some(normalize_raw_placeholders(sql, params, true)),
+        SmartDatabasePools::MySql { .. } | SmartDatabasePools::Sqlite { .. } => {
+            Some(normalize_raw_placeholders(sql, params, false))
+        }
+        _ => None,
+    };
+    let (sql, params): (&str, &[serde_json::Value]) = match &normalized {
+        Some((s, p)) => (s, p),
+        None => (sql, params),
+    };
     match pools {
         SmartDatabasePools::MySql { pool, .. } => {
             if is_fetch_query(sql) {
@@ -4109,6 +4268,17 @@ pub async fn execute_sql_on_transaction(
     let timed = txs.get_mut(tx_id)
         .ok_or_else(|| anyhow::anyhow!("Transaction not found (it may have been rolled back after {}s of inactivity): {}", TRANSACTION_IDLE_TIMEOUT_SECS, tx_id))?;
     timed.last_used = std::time::Instant::now();
+    let normalized = match &timed.tx {
+        ActiveTransaction::Postgres(_) => Some(normalize_raw_placeholders(sql, params, true)),
+        ActiveTransaction::MySql(_) | ActiveTransaction::Sqlite(_) => {
+            Some(normalize_raw_placeholders(sql, params, false))
+        }
+        _ => None,
+    };
+    let (sql, params): (&str, &[serde_json::Value]) = match &normalized {
+        Some((s, p)) => (s, p),
+        None => (sql, params),
+    };
     let tx = &mut timed.tx;
 
     match tx {

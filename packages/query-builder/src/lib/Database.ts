@@ -30,8 +30,12 @@ export class Database {
      * Executes raw SQL (MySQL/PostgreSQL/SQLite) or a raw command document (MongoDB)
      * with bound parameters. The escape hatch for anything the builder doesn't cover.
      *
+     * Placeholders: both `?` and `$1, $2…` work on every SQL engine. The engine
+     * rewrites them to the database's native style (`$n` reorders and repeats).
+     *
      * @example
      * const rows = await db.raw('SELECT * FROM users WHERE age > ?', [25]);
+     * const same = await db.raw('SELECT * FROM users WHERE age > $1', [25]);
      * await db.raw('CREATE INDEX idx_users_email ON users(email)');
      */
     async raw<R = DatabaseRecord>(query: string, params: unknown[] = []): Promise<R[]> {
