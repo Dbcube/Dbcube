@@ -34,7 +34,7 @@ load and feels great to use.
 - 🧩 **One API, four engines** — **PostgreSQL, MySQL, SQLite and MongoDB** with the same fluent builder.
 - ☁️ **Cloud-ready** — works with **Supabase, Turso, PlanetScale, MongoDB Atlas, Neon, RDS** over TLS.
 - 🧊 **Schema as code** — declarative `.cube` files, migrations with rollback, seeders and runtime triggers.
-- ⚡ **Fast** — beats Prisma across the board in our [reproducible benchmark](https://dbcube.dev/performance/benchmarks).
+- ⚡ **Fast** — fastest of five ORMs in 5 of 9 operations, and transactions in one round trip, in our [reproducible benchmark](https://github.com/Dbcube/benchmarks).
 
 ## Install
 
@@ -139,8 +139,11 @@ edge: { type: "sqlite", config: { URL: process.env.TURSO_URL, AUTH_TOKEN: proces
 
 Dbcube is benchmarked against **Prisma, Drizzle, TypeORM and Knex** on a real
 PostgreSQL 16 database — identical schema, data, machine and connection budget.
-It's **#1 of all five at reads, transactions and concurrency**, and beats Prisma
-on every operation. Where it isn't first (raw bulk insert → Knex), we say so.
+Against the latest versions (Dbcube 6.0.0 · Prisma 7.10.1 · Drizzle 0.45.4 ·
+TypeORM 1.1.4 · Knex 3.3.0, median of 3 runs) it is **fastest in 5 of 9 operations**,
+including transactions at about 1.9× Prisma's speed, and faster than Prisma in 7 of 9.
+Where it isn't first we say so: Knex leads bulk inserts, lists and relations, and
+Prisma 7 leads under concurrency.
 
 The suite is fully reproducible — run it yourself:
 
