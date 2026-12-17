@@ -1787,9 +1787,11 @@ const MAX_PARALLEL_BATCHES: usize = 4; // Parallel execution limit
 
 
 fn quote_identifier(name: &str, motor: &str) -> String {
-    // Duplicar el carácter de quoting impide escapar del identificador
+    // Duplicar el carácter de quoting impide escapar del identificador.
+    // SQLite también usa backticks: con comillas dobles, un nombre que no es
+    // columna se convierte en texto en silencio en vez de dar error.
     match motor {
-        "mysql" => format!("`{}`", name.replace('`', "``")),
+        "mysql" | "sqlite" => format!("`{}`", name.replace('`', "``")),
         _ => format!("\"{}\"", name.replace('"', "\"\"")),
     }
 }
@@ -3977,6 +3979,7 @@ mod identifier_injection_tests {
         assert_eq!(sql, "\"a\"\"b\" = $1");
         let sql = where_sql("a`b", "=", "mysql");
         assert_eq!(sql, "`a``b` = ?");
+        assert_eq!(where_sql("(SELECT 1)", "=", "sqlite"), "`(SELECT 1)` = ?");
     }
 
     #[test]
