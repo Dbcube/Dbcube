@@ -1,50 +1,46 @@
-# query-engine v2.1.4
+# query-engine v2.1.5
 
-**Security fix: column names can no longer inject SQL.** Upgrade if your
-application ever passes a column name that comes from a request, such as a
-search filter or a sort column.
+**Security fix for MongoDB: request data can no longer act as an operator.**
+Upgrade if you use Dbcube with MongoDB. PostgreSQL, MySQL and SQLite got their
+fix in v2.1.4, which this version includes.
 
 ## What was wrong
 
-The engine quoted column names, except when a name contained `(` or a space:
-then it copied the name into the SQL unchanged. That exception exists for
-SELECT expressions like `COUNT(id) AS count`, but it also applied to WHERE,
-HAVING, ORDER BY, GROUP BY and JOIN ON. So this was injectable:
+The MongoDB filter was built from column names and values without checking them
+for operators:
 
 ```ts
-db.table('users').where(filter.name, '=', value)   // filter.name from a request
-db.table('users').orderBy(req.query.sort, 'ASC')
+// body.token = { "$ne": null } matched any user
+db.table('users').where('token', '=', body.token).first()
+
+// filter.name = "$where" ran JavaScript on the MongoDB server
+db.table('users').where(filter.name, '=', filter.value).get()
 ```
 
-A column name like `(SELECT ...)` ran as a subquery. Values were always sent as
-parameters; only identifiers were affected.
+## What v2.1.5 does
 
-## What v2.1.4 does
+- **Operators inside values are rejected** in `where()`, including lists and
+  nested objects: `$ne`, `$gt`, `$regex`, regular expressions and the rest. The
+  query fails with a clear error.
+- **Operators as field names are rejected** in `where()`, `orderBy()` and
+  `sum/avg/max/min`. DBRef fields such as `author.$id` still work.
+- **Equality uses `$eq`**, so a value is always compared literally.
+- **Values returned by the engine still work** in the next query: `{ $oid }`,
+  dates, numbers and binary. `where('_id', '=', row._id)` behaves as before.
 
-- **Columns in WHERE, HAVING, ORDER BY, GROUP BY and JOIN ON are always
-  quoted**, part by part (`users.id` → `"users"."id"`). Anything that is not a
-  column becomes a single quoted name, and the database rejects it as an unknown
-  column. Quotes inside a name are doubled, so they cannot close it.
-- **Plain aggregates still work** where `having()` documents them: `COUNT(*)`,
-  `SUM(orders.total)`, `COUNT(DISTINCT user_id)`. They must match a strict
-  pattern, and their argument is quoted too.
-- **The JOIN type and operator, and the ORDER BY direction**, are checked
-  against a fixed list in the engine.
-- **SQLite identifiers use backticks.** With double quotes, SQLite reads an
-  unknown name as a string, so a bad column silently matched nothing instead of
-  failing.
+The same checks apply inside transactions, and to updates and deletes.
 
-`select()` and `selectRaw()` still accept SQL expressions on purpose. Never build
-them from request input.
+`raw()` still sends your command document to MongoDB as it is, and so do the
+conflict keys of `upsert()`. Check the type of request values before using them
+there.
 
 ## Breaking change
 
-Passing an SQL expression as a WHERE, ORDER BY or GROUP BY column, for example
-`where('LOWER(email)', '=', x)`, now fails with an unknown-column error. Use
-`db.raw()` with parameters for those queries.
+Code that passed an operator on purpose, such as
+`where('age', '=', { $gt: 30 })`, now fails. Use the builder's operators
+(`where('age', '>', 30)`, `LIKE`, `IN`, `BETWEEN`) or `raw()`.
 
-Everything else behaves as before, including v2.1.3's support for both `?` and
-`$1` in raw SQL.
+Nothing changes for PostgreSQL, MySQL and SQLite.
 
 ## Binaries available
 
@@ -52,10 +48,10 @@ Everything else behaves as before, including v2.1.3's support for both `?` and
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [query-engine-v2.1.4-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.4-windows-x64.zip) |
-| Linux x64 | [query-engine-v2.1.4-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.4-linux-x64.zip) |
-| macOS x64 (Intel) | [query-engine-v2.1.4-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.4-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [query-engine-v2.1.4-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.4-macos-arm64.zip) |
+| Windows x64 | [query-engine-v2.1.5-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-windows-x64.zip) |
+| Linux x64 | [query-engine-v2.1.5-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-linux-x64.zip) |
+| macOS x64 (Intel) | [query-engine-v2.1.5-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [query-engine-v2.1.5-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-macos-arm64.zip) |
 
 Each ZIP carries three artifacts: the standalone executable (versioned), the
 embedded FFI library and the napi addon (both unversioned — the loader resolves
@@ -68,20 +64,20 @@ explicitly:
 
 ```bash
 dbcube update                             # latest engines
-dbcube run download query-engine v2.1.4   # a specific version
+dbcube run download query-engine v2.1.5   # a specific version
 ```
 
 ## Compatibility
 
 - Node.js 18+ · Windows x64, Linux x64, macOS x64 & arm64.
 - Works with MySQL, PostgreSQL, SQLite, MongoDB and Turso — local or cloud (TLS).
-- Backward-compatible with v2.1.3, except for the breaking change above. No configuration changes.
+- Backward-compatible with v2.1.4, except for the breaking change above. No configuration changes.
 
 ## Checksums (SHA-256)
 
 ```
-705f672fd9b90c6ac7fb679cd6725676141e741f992597228674913180678379  query-engine-v2.1.4-windows-x64.zip
-c88897a83cba125f242de004c0a06b20f3e28cdedf58f1655f2395631600305b  query-engine-v2.1.4-linux-x64.zip
-b5023cece7409bca8d63f6cdaa3e5b4ca5efd096a09a5443a99bd6fe19f256f9  query-engine-v2.1.4-macos-x64.zip
-83be684f6453e3e91a8c23ed2ae67fdeff89e147cc803e37bd5eaadbfcfa8da1  query-engine-v2.1.4-macos-arm64.zip
+d7be5d14cff3c72e7952db994c86a36b23004aab5208ff4b92b3e50ccd3c7fc3  query-engine-v2.1.5-windows-x64.zip
+463c1800821c869ab0d9152c7396fa4d7558c8f8d4596a0e73dcd6b257f04660  query-engine-v2.1.5-linux-x64.zip
+7bc46f005e3601b951dd75a4e936f8736647652ad220650b923fc5ac34ee80c3  query-engine-v2.1.5-macos-x64.zip
+bca2e285b2843d855c926f0fd734a029e1d07e38fae9e9f38153225e3f0d69b0  query-engine-v2.1.5-macos-arm64.zip
 ```
