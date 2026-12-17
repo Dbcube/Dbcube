@@ -266,6 +266,9 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
      * Specifies the columns to select in a SELECT query.
      *
      * @param {string[]} fields - Array of column names to select. If empty, selects all columns.
+     *   Like selectRaw(), the select list accepts expressions such as `COUNT(id) AS n`,
+     *   so never build it from request input. Columns passed to where(), orderBy(),
+     *   groupBy(), having() and join() are always quoted and cannot inject SQL.
      * @returns {Table} - Returns the current instance of Table for method chaining.
      *
      * @example
@@ -1373,6 +1376,9 @@ clone.dml.columns = [`MIN(${column}) AS min`];
     /**
      * Appends raw expressions to the SELECT list (aggregates, functions, aliases).
      * Combine with groupBy() and having() for per-group metrics.
+     *
+     * The expressions are written into the SQL as they are. Never build them from
+     * request input.
      *
      * @example
      * const stats = await db.table('orders')
