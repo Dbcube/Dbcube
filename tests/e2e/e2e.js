@@ -424,6 +424,40 @@ async function main() {
         });
     }
 
+    if (IS_MONGO) {
+        await test('operadores de MongoDB en columnas y valores no actúan como operadores', async () => {
+            const t = () => db.table('users');
+            const before = Number(await t().count());
+            for (const column of ['$where', '$expr', 'name.$where']) {
+                await assert.rejects(() => t().where(column, '=', 'return true').get(), `where(${column})`);
+                await assert.rejects(() => t().orderBy(column, 'ASC').get(), `orderBy(${column})`);
+                await assert.rejects(() => t().sum(column), `sum(${column})`);
+            }
+            const payloads = [
+                { $ne: null },
+                { $gt: '' },
+                { $regex: '.*' },
+                { $regularExpression: { pattern: '.*', options: '' } },
+            ];
+            for (const p of payloads) {
+                const label = JSON.stringify(p);
+                await assert.rejects(() => t().where('name', '=', p).get(), `= ${label}`);
+                await assert.rejects(() => t().where('name', '!=', p).get(), `!= ${label}`);
+                await assert.rejects(() => t().where('name', 'IN', [p]).get(), `IN ${label}`);
+                await assert.rejects(() => t().where('name', '=', p).update({ status: 'x' }), `update ${label}`);
+                await assert.rejects(() => t().where('name', '=', p).delete(), `delete ${label}`);
+            }
+            assert.strictEqual(Number(await t().count()), before);
+            // Un _id devuelto por el motor sirve para la consulta siguiente
+            const [row] = await t().limit(1).get();
+            for (const q of [t().where('_id', '=', row._id), t().where('_id', 'IN', [row._id])]) {
+                const same = await q.get();
+                assert.strictEqual(same.length, 1);
+                assert.strictEqual(same[0].name, row.name);
+            }
+        });
+    }
+
     await test('valores con comillas y backslashes se guardan intactos', async () => {
         const tricky = `O'Brien \\ "quoted" 'x`;
         await db.table('users').insert([{ name: tricky, email: 'q@test.com', age: 1 }]);

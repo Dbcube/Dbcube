@@ -2198,6 +2198,77 @@ fn translate_dml_to_mongodb(dml: &DMLQuery) -> Result<String> {
     }
 }
 
+/// Field name for a MongoDB filter, sort or aggregate.
+///
+/// A name starting with `$` is an operator, not a field: `$where` runs
+/// JavaScript on the server and `$expr` evaluates any expression. Names often
+/// come from a request, so they are rejected. `author.$id`, `.$ref` and `.$db`
+/// are the fields of a DBRef and stay valid after the first part.
+fn check_mongodb_field(name: &str) -> Result<()> {
+    let is_operator = |(i, part): (usize, &str)| {
+        part.starts_with('$') && (i == 0 || !matches!(part, "$id" | "$ref" | "$db"))
+    };
+    if name.is_empty() || name.contains('\0') || name.split('.').enumerate().any(is_operator) {
+        return Err(anyhow::anyhow!("Invalid MongoDB field name: {:?}", name));
+    }
+    Ok(())
+}
+
+/// Value compared in a MongoDB filter.
+///
+/// An object from a request, such as `{"$ne": null}` in a password field, would
+/// act as an operator and match everything. Keys starting with `$` are only
+/// accepted for the typed values the engine itself returns (`{"$oid": "..."}`,
+/// dates, numbers, binary), so rows can be used in the next query. Regular
+/// expressions are left out on purpose: use LIKE.
+fn check_mongodb_value(value: &serde_json::Value) -> Result<()> {
+    match value {
+        serde_json::Value::Array(items) => items.iter().try_for_each(check_mongodb_value),
+        serde_json::Value::Object(map) => {
+            if let Some(key) = map.keys().find(|k| k.starts_with('$')) {
+                if map.len() != 1 || !is_mongodb_typed_value(key, &map[key.as_str()]) {
+                    return Err(anyhow::anyhow!(
+                        "MongoDB operators are not allowed inside a value: {:?}", key
+                    ));
+                }
+                return Ok(());
+            }
+            map.values().try_for_each(check_mongodb_value)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn is_mongodb_typed_value(key: &str, inner: &serde_json::Value) -> bool {
+    let has_exactly = |keys: [&str; 2]| {
+        inner.as_object().is_some_and(|o| {
+            o.len() == 2 && keys.iter().all(|k| o.get(*k).is_some_and(|v| v.is_string() || v.is_number()))
+        })
+    };
+    match key {
+        "$oid" | "$uuid" | "$numberInt" | "$numberLong" | "$numberDouble" | "$numberDecimal" => inner.is_string(),
+        "$date" => {
+            inner.is_string()
+                || inner.is_number()
+                || inner.as_object().is_some_and(|o| {
+                    o.len() == 1 && o.get("$numberLong").is_some_and(|v| v.is_string())
+                })
+        }
+        "$binary" => has_exactly(["base64", "subType"]),
+        "$timestamp" => has_exactly(["t", "i"]),
+        _ => false,
+    }
+}
+
+fn build_mongodb_sort(order_by: &[OrderBy]) -> Result<mongodb::bson::Document> {
+    let mut sort = mongodb::bson::Document::new();
+    for order in order_by {
+        check_mongodb_field(&order.column)?;
+        sort.insert(order.column.clone(), if order.direction.eq_ignore_ascii_case("DESC") { -1 } else { 1 });
+    }
+    Ok(sort)
+}
+
 fn build_mongodb_filter(conditions: &[WhereCondition]) -> Result<serde_json::Value> {
     if conditions.is_empty() {
         return Ok(serde_json::Value::Object(serde_json::Map::new()));
@@ -2219,9 +2290,15 @@ fn build_mongodb_filter(conditions: &[WhereCondition]) -> Result<serde_json::Val
                 .ok_or_else(|| anyhow::anyhow!("Column name is required"))?;
             let operator = condition.operator.as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Operator is required"))?;
-            
+
+            check_mongodb_field(column)?;
+            if let Some(value) = &condition.value {
+                check_mongodb_value(value)?;
+            }
+
             let mongo_condition = match operator.as_str() {
-                "=" => condition.value.clone().unwrap_or(serde_json::Value::Null),
+                // $eq compara siempre de forma literal
+                "=" => serde_json::json!({ "$eq": condition.value }),
                 ">" => serde_json::json!({ "$gt": condition.value }),
                 "<" => serde_json::json!({ "$lt": condition.value }),
                 ">=" => serde_json::json!({ "$gte": condition.value }),
@@ -3361,12 +3438,7 @@ async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<Quer
 
             // Apply orderBy (sort)
             if !dml.order_by.is_empty() {
-                let mut sort_doc = mongodb::bson::Document::new();
-                for order in &dml.order_by {
-                    let direction = if order.direction.to_uppercase() == "DESC" { -1 } else { 1 };
-                    sort_doc.insert(order.column.clone(), direction);
-                }
-                find_options.sort = Some(sort_doc);
+                find_options.sort = Some(build_mongodb_sort(&dml.order_by)?);
             }
 
             let mut cursor = collection.find(filter_doc).with_options(find_options).await?;
@@ -3539,6 +3611,7 @@ async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<Quer
                         })
                     }
                     "SUM" | "AVG" | "MAX" | "MIN" => {
+                        check_mongodb_field(&aggregation.column)?;
                         // Build aggregation pipeline
                         let mut pipeline = Vec::new();
 
@@ -4022,6 +4095,74 @@ mod identifier_injection_tests {
             " LEFT JOIN \"roles\" ON \"roles\".\"id\" = \"users\".\"id_role\"");
         assert!(build_joins_clause(&[join("LEFT", "= 1 OR 1")], "postgresql").is_err());
         assert!(build_joins_clause(&[join("LEFT JOIN x ON 1=1 --", "=")], "postgresql").is_err());
+    }
+}
+
+#[cfg(test)]
+mod mongodb_injection_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn filter(column: &str, operator: &str, value: serde_json::Value) -> Result<serde_json::Value> {
+        build_mongodb_filter(&[WhereCondition {
+            column: Some(column.to_string()),
+            operator: Some(operator.to_string()),
+            value: Some(value),
+            condition_type: "AND".to_string(),
+            is_group: false,
+            conditions: None,
+        }])
+    }
+
+    #[test]
+    fn operators_as_field_names_are_rejected() {
+        for column in ["$where", "$expr", "$or", "a.$where", "$id", ""] {
+            assert!(filter(column, "=", json!("return true")).is_err(), "{}", column);
+            let order = OrderBy { column: column.into(), direction: "ASC".into() };
+            assert!(build_mongodb_sort(&[order]).is_err(), "{}", column);
+        }
+        assert_eq!(filter("address.city", "=", json!("LP")).unwrap(), json!({"address.city": {"$eq": "LP"}}));
+        assert!(filter("author.$id", "=", json!(1)).is_ok());
+    }
+
+    #[test]
+    fn operators_inside_values_are_rejected() {
+        for value in [
+            json!({"$ne": null}),
+            json!({"$gt": ""}),
+            json!({"$regex": "^a"}),
+            json!({"$regularExpression": {"pattern": ".*", "options": ""}}),
+            json!({"$oid": "507f1f77bcf86cd799439011", "$ne": 1}),
+            json!({"$oid": {"$ne": 1}}),
+            json!({"$date": {"$gt": ""}}),
+            json!({"a": {"$ne": null}}),
+        ] {
+            for operator in ["=", "!=", ">", "<="] {
+                assert!(filter("pass", operator, value.clone()).is_err(), "{} {}", operator, value);
+            }
+            assert!(filter("pass", "IN", json!([value.clone()])).is_err(), "IN {}", value);
+            assert!(filter("pass", "BETWEEN", json!([value.clone(), 1])).is_err(), "BETWEEN {}", value);
+        }
+    }
+
+    #[test]
+    fn values_returned_by_the_engine_still_work() {
+        for value in [
+            json!("a1"),
+            json!(null),
+            json!(["a", "b"]),
+            json!({"city": "LP"}),
+            json!({"$oid": "507f1f77bcf86cd799439011"}),
+            json!({"$date": {"$numberLong": "1700000000000"}}),
+            json!({"$numberDecimal": "1.5"}),
+            json!({"$binary": {"base64": "AA==", "subType": "00"}}),
+        ] {
+            assert_eq!(filter("x", "=", value.clone()).unwrap(), json!({"x": {"$eq": value}}));
+        }
+        let doc: mongodb::bson::Document = serde_json::from_str(
+            &filter("_id", "=", json!({"$oid": "507f1f77bcf86cd799439011"})).unwrap().to_string()
+        ).unwrap();
+        assert!(doc.get_document("_id").unwrap().get_object_id("$eq").is_ok());
     }
 }
 
@@ -4661,12 +4802,7 @@ async fn execute_mongodb_dml_in_session(
                 find = find.skip(offset as u64);
             }
             if !dml.order_by.is_empty() {
-                let mut sort_doc = mongodb::bson::Document::new();
-                for order in &dml.order_by {
-                    let direction = if order.direction.to_uppercase() == "DESC" { -1 } else { 1 };
-                    sort_doc.insert(order.column.clone(), direction);
-                }
-                find = find.sort(sort_doc);
+                find = find.sort(build_mongodb_sort(&dml.order_by)?);
             }
 
             let mut cursor = find.await?;
