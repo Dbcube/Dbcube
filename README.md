@@ -45,6 +45,9 @@ npm install dbcube
 That's it — the native engine binary is fetched automatically for your platform
 (no C++ toolchain required).
 
+Upgrading from 5.x? See [MIGRATING-5-to-6.md](./MIGRATING-5-to-6.md). Every release
+is listed in [CHANGELOG.md](./CHANGELOG.md).
+
 ## Quickstart
 
 **1. Configure a connection** in `dbcube.config.js`:
