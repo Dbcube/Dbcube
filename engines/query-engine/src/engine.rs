@@ -1321,7 +1321,7 @@ fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
             let mut valid_condition = false;
             let mut condition_text = String::new();
             
-            let quoted_column = quote_col_ref(column, motor);
+            let quoted_column = quote_column(column, motor);
             // Whitelist de operadores: nada fuera de esta lista llega al SQL
             match operator.as_str() {
                 "IS NULL" | "IS NOT NULL" => {
@@ -1500,7 +1500,7 @@ fn build_where_clause_params(conditions: &[WhereCondition], motor: &str, sp: &mu
             let mut valid_condition = false;
             let mut condition_text = String::new();
 
-            let quoted_column = quote_col_ref(column, motor);
+            let quoted_column = quote_column(column, motor);
             // Whitelist de operadores: nada fuera de esta lista llega al SQL
             match operator.as_str() {
                 "IS NULL" | "IS NOT NULL" => {
@@ -1581,7 +1581,7 @@ fn translate_dml_to_sql_params(dml: &DMLQuery, motor: &str) -> Result<(String, V
             }
 
             query.push_str(&format!(" FROM {}", quote_identifier(&dml.table, motor)));
-            query.push_str(&build_joins_clause(&dml.joins, motor));
+            query.push_str(&build_joins_clause(&dml.joins, motor)?);
 
             let where_clause = build_where_clause_params(&dml.where_conditions, motor, &mut sp);
             if !where_clause.is_empty() {
@@ -1703,23 +1703,32 @@ macro_rules! dlog {
     };
 }
 
-fn build_joins_clause(joins: &[JoinCondition], motor: &str) -> String {
-    if joins.is_empty() {
-        return String::new();
-    }
-
+fn build_joins_clause(joins: &[JoinCondition], motor: &str) -> Result<String> {
     let mut clause = String::new();
     for join in joins {
+        // El tipo y el operador se escriben en el SQL: solo valores de una lista fija.
+        let join_type = match join.join_type.to_uppercase().as_str() {
+            "INNER" => "INNER",
+            "LEFT" => "LEFT",
+            "RIGHT" => "RIGHT",
+            "FULL" => "FULL",
+            "CROSS" => "CROSS",
+            other => return Err(anyhow::anyhow!("Unsupported join type: {}", other)),
+        };
+        let operator = match join.on.operator.as_str() {
+            op @ ("=" | "!=" | "<>" | ">" | "<" | ">=" | "<=") => op,
+            other => return Err(anyhow::anyhow!("Unsupported join operator: {}", other)),
+        };
         clause.push_str(&format!(" {} JOIN {} ON {} {} {}",
-            join.join_type,
+            join_type,
             quote_identifier(&join.table, motor),
-            quote_col_ref(&join.on.column1, motor),
-            join.on.operator,
-            quote_col_ref(&join.on.column2, motor)
+            quote_column(&join.on.column1, motor),
+            operator,
+            quote_column(&join.on.column2, motor)
         ));
     }
 
-    clause
+    Ok(clause)
 }
 
 fn build_order_by_clause(order_by: &[OrderBy], motor: &str) -> String {
@@ -1728,7 +1737,10 @@ fn build_order_by_clause(order_by: &[OrderBy], motor: &str) -> String {
     }
 
     let clauses: Vec<String> = order_by.iter()
-        .map(|ob| format!("{} {}", quote_col_ref(&ob.column, motor), ob.direction))
+        .map(|ob| {
+            let direction = if ob.direction.eq_ignore_ascii_case("DESC") { "DESC" } else { "ASC" };
+            format!("{} {}", quote_column(&ob.column, motor), direction)
+        })
         .collect();
 
     format!(" ORDER BY {}", clauses.join(", "))
@@ -1740,7 +1752,7 @@ fn build_group_by_clause(group_by: &[String], motor: &str) -> String {
     }
 
     let quoted: Vec<String> = group_by.iter()
-        .map(|c| quote_col_ref(c, motor))
+        .map(|c| quote_column(c, motor))
         .collect();
     format!(" GROUP BY {}", quoted.join(", "))
 }
@@ -1782,7 +1794,56 @@ fn quote_identifier(name: &str, motor: &str) -> String {
     }
 }
 
-// Quotes a column reference, handling table.column and * correctly
+/// Column reference in WHERE, HAVING, ORDER BY, GROUP BY and JOIN ON.
+///
+/// These names often come from a request (a filter, a sort column), so nothing
+/// is ever written raw: each dot-separated part is quoted, and anything that is
+/// not a column, like `(SELECT ...)`, becomes a quoted name the database rejects
+/// as an unknown column. The one exception is a plain aggregate such as
+/// `COUNT(*)` or `SUM(orders.total)`, which `having()` documents: it is matched
+/// against a strict pattern and its argument is quoted too.
+fn quote_column(name: &str, motor: &str) -> String {
+    if let Some(aggregate) = quote_aggregate(name, motor) {
+        return aggregate;
+    }
+    name.split('.')
+        .map(|part| quote_identifier(part, motor))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn is_plain_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+/// `COUNT(*)`, `COUNT(DISTINCT col)`, `SUM(table.col)`... with every name quoted.
+fn quote_aggregate(name: &str, motor: &str) -> Option<String> {
+    let open = name.find('(')?;
+    let function = name[..open].trim().to_uppercase();
+    if !matches!(function.as_str(), "COUNT" | "SUM" | "AVG" | "MIN" | "MAX") {
+        return None;
+    }
+    let inner = name[open + 1..].strip_suffix(')')?.trim();
+    if inner == "*" {
+        return (function == "COUNT").then(|| "COUNT(*)".to_string());
+    }
+    let (distinct, column) = match inner.get(..9) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("DISTINCT ") => ("DISTINCT ", inner[9..].trim()),
+        _ => ("", inner),
+    };
+    let parts: Vec<&str> = column.split('.').collect();
+    if parts.len() > 3 || !parts.iter().all(|p| is_plain_identifier(p)) {
+        return None;
+    }
+    let quoted: Vec<String> = parts.iter().map(|p| quote_identifier(p, motor)).collect();
+    Some(format!("{}({}{})", function, distinct, quoted.join(".")))
+}
+
+/// SELECT list item. Unlike `quote_column`, expressions pass through on purpose:
+/// `count()`, `sum()` and `selectRaw()` send `COUNT(id) AS count` and the like.
+/// Never build a select list from request input.
 fn quote_col_ref(name: &str, motor: &str) -> String {
     if name == "*" || name.contains('(') || name.contains(' ') {
         return name.to_string();
@@ -1933,7 +1994,7 @@ fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
             query.push_str(&format!(" FROM {}", quote_identifier(&dml.table, motor)));
             
             // JOIN clauses
-            query.push_str(&build_joins_clause(&dml.joins, motor));
+            query.push_str(&build_joins_clause(&dml.joins, motor)?);
             
             // WHERE clause
             let where_clause = build_where_clause(&dml.where_conditions, motor);
@@ -3873,6 +3934,91 @@ pub(crate) fn normalize_raw_placeholders<'a>(
         }
         out.push_str(&sql[last..]);
         (Cow::Owned(out), Cow::Owned(ordered))
+    }
+}
+
+#[cfg(test)]
+mod identifier_injection_tests {
+    use super::*;
+
+    fn cond(column: &str, operator: &str, value: serde_json::Value) -> WhereCondition {
+        WhereCondition {
+            column: Some(column.to_string()),
+            operator: Some(operator.to_string()),
+            value: Some(value),
+            condition_type: "AND".to_string(),
+            is_group: false,
+            conditions: None,
+        }
+    }
+
+    fn where_sql(column: &str, operator: &str, motor: &str) -> String {
+        let mut sp = SqlParams::new(motor);
+        build_where_clause_params(&[cond(column, operator, serde_json::json!(1))], motor, &mut sp)
+    }
+
+    #[test]
+    fn plain_columns_are_quoted() {
+        assert_eq!(where_sql("id", "=", "postgresql"), "\"id\" = $1");
+        assert_eq!(where_sql("users.createdAt", ">", "postgresql"), "\"users\".\"createdAt\" > $1");
+        assert_eq!(where_sql("users.id", "=", "mysql"), "`users`.`id` = ?");
+    }
+
+    #[test]
+    fn expressions_in_where_never_reach_the_sql() {
+        let payload = "(SELECT (SELECT max(oid)::text||'x' FROM pg_largeobject_metadata)::int)";
+        assert_eq!(
+            where_sql(payload, "=", "postgresql"),
+            "\"(SELECT (SELECT max(oid)::text||'x' FROM pg_largeobject_metadata)::int)\" = $1"
+        );
+        let sql = where_sql("users.id); DROP TABLE x;--", "=", "postgresql");
+        assert_eq!(sql, "\"users\".\"id); DROP TABLE x;--\" = $1");
+        let sql = where_sql("a\"b", "=", "postgresql");
+        assert_eq!(sql, "\"a\"\"b\" = $1");
+        let sql = where_sql("a`b", "=", "mysql");
+        assert_eq!(sql, "`a``b` = ?");
+    }
+
+    #[test]
+    fn unknown_operators_fail_closed() {
+        assert_eq!(where_sql("id", "; DROP", "postgresql"), "1=0");
+    }
+
+    #[test]
+    fn order_and_group_by_quote_and_validate() {
+        let ob = OrderBy { column: "1; DROP TABLE x".into(), direction: "DESC; DROP".into() };
+        assert_eq!(build_order_by_clause(&[ob], "postgresql"), " ORDER BY \"1; DROP TABLE x\" ASC");
+        let ob = OrderBy { column: "created_at".into(), direction: "desc".into() };
+        assert_eq!(build_order_by_clause(&[ob], "postgresql"), " ORDER BY \"created_at\" DESC");
+        assert_eq!(build_group_by_clause(&["users.id".into(), "(SELECT 1)".into()], "postgresql"),
+            " GROUP BY \"users\".\"id\", \"(SELECT 1)\"");
+    }
+
+    #[test]
+    fn aggregates_are_allowed_only_in_their_strict_form() {
+        assert_eq!(quote_column("COUNT(*)", "postgresql"), "COUNT(*)");
+        assert_eq!(quote_column("sum(orders.total)", "postgresql"), "SUM(\"orders\".\"total\")");
+        assert_eq!(quote_column("COUNT(DISTINCT user_id)", "mysql"), "COUNT(DISTINCT `user_id`)");
+        assert_eq!(quote_column("SUM(*)", "postgresql"), "\"SUM(*)\"");
+        assert_eq!(quote_column("COUNT((SELECT 1))", "postgresql"), "\"COUNT((SELECT 1))\"");
+        assert_eq!(quote_column("MAX(id) FROM x --)", "postgresql"), "\"MAX(id) FROM x --)\"");
+        assert_eq!(quote_column("pg_read_file('/etc/passwd')", "postgresql"), "\"pg_read_file('/etc/passwd')\"");
+    }
+
+    fn join(join_type: &str, operator: &str) -> JoinCondition {
+        JoinCondition {
+            join_type: join_type.into(),
+            table: "roles".into(),
+            on: JoinOn { column1: "roles.id".into(), operator: operator.into(), column2: "users.id_role".into() },
+        }
+    }
+
+    #[test]
+    fn joins_whitelist_type_and_operator() {
+        assert_eq!(build_joins_clause(&[join("LEFT", "=")], "postgresql").unwrap(),
+            " LEFT JOIN \"roles\" ON \"roles\".\"id\" = \"users\".\"id_role\"");
+        assert!(build_joins_clause(&[join("LEFT", "= 1 OR 1")], "postgresql").is_err());
+        assert!(build_joins_clause(&[join("LEFT JOIN x ON 1=1 --", "=")], "postgresql").is_err());
     }
 }
 

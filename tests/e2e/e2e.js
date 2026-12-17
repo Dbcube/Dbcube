@@ -401,6 +401,27 @@ async function main() {
             const l = await db.raw('SELECT name FROM users ORDER BY age DESC LIMIT ?', [1]);
             assert.strictEqual(l.length, 1);
         });
+
+        await test('nombres de columna con SQL no llegan crudos a la consulta', async () => {
+            const before = Number(await db.table('users').count());
+            const payloads = [
+                "(SELECT 1)",
+                "users.id); DELETE FROM users; --",
+                "1=1 OR id",
+            ];
+            for (const p of payloads) {
+                await assert.rejects(() => db.table('users').where(p, '=', 1).get(), `where(${p})`);
+                await assert.rejects(() => db.table('users').orderBy(p, 'ASC').get(), `orderBy(${p})`);
+            }
+            await assert.rejects(() => db.table('users').join('orders', 'orders.user_id', '= 1 OR 1', 'users.id').get());
+            assert.strictEqual(Number(await db.table('users').count()), before);
+            // Los usos legítimos siguen funcionando
+            const one = await db.table('users').where('users.age', '>', 50).orderBy('users.age', 'DESC').get();
+            assert.ok(one.length >= 1);
+            const groups = await db.table('users').select(['age']).selectRaw(['COUNT(*) AS n'])
+                .groupBy('age').having('COUNT(*)', '>=', 1).get();
+            assert.ok(groups.length >= 1);
+        });
     }
 
     await test('valores con comillas y backslashes se guardan intactos', async () => {
