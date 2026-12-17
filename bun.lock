@@ -6,7 +6,7 @@
     },
     "packages/ai": {
       "name": "@dbcube/ai",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "devDependencies": {
         "@types/node": "^26.1.1",
         "dts-bundle-generator": "^9.5.1",
@@ -16,7 +16,7 @@
     },
     "packages/cli": {
       "name": "@dbcube/cli",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "bin": {
         "dbcube": "src/index.js",
       },
@@ -33,7 +33,7 @@
     },
     "packages/core": {
       "name": "@dbcube/core",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "bin": {
         "dbcube-core": "dist/bin.cjs",
       },
@@ -57,10 +57,10 @@
     },
     "packages/dbcube": {
       "name": "dbcube",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "dependencies": {
         "@dbcube/core": "^6.0.0",
-        "@dbcube/query-builder": "^6.0.0",
+        "@dbcube/query-builder": "^6.0.1",
       },
       "devDependencies": {
         "@types/node": "^26.1.1",
@@ -75,7 +75,7 @@
     },
     "packages/query-builder": {
       "name": "@dbcube/query-builder",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "dependencies": {
         "@dbcube/core": "^6.0.0",
       },
@@ -99,7 +99,7 @@
     },
     "packages/rag": {
       "name": "@dbcube/rag",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "devDependencies": {
         "@types/node": "^26.1.1",
         "dts-bundle-generator": "^9.5.1",
@@ -113,7 +113,7 @@
     },
     "packages/schema-builder": {
       "name": "@dbcube/schema-builder",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "dependencies": {
         "@dbcube/core": "^6.0.0",
         "chalk": "^5.6.2",
@@ -142,7 +142,7 @@
     },
     "packages/vector": {
       "name": "@dbcube/vector",
-      "version": "6.0.0",
+      "version": "6.0.1",
       "devDependencies": {
         "@types/node": "^26.1.1",
         "dts-bundle-generator": "^9.5.1",

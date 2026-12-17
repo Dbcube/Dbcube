@@ -458,6 +458,51 @@ async function main() {
         });
     }
 
+    await test('where sin valor falla en vez de ignorarse', async () => {
+        const t = () => db.table('users');
+        const before = Number(await t().count());
+        // La función arma la consulta: el error puede saltar al encadenar o al ejecutar
+        const fails = (label, fn) => assert.rejects(async () => fn(), label);
+        const empty = {
+            'where undefined': () => t().where('id', '=', undefined),
+            'where + undefined': () => t().where('age', '>', 0).where('id', '=', undefined),
+            'orWhere undefined': () => t().where('age', '>', 0).orWhere('id', '=', undefined),
+            'IN []': () => t().where('id', 'IN', []),
+            'whereIn []': () => t().where('age', '>', 0).whereIn('id', []),
+            'whereNotIn []': () => t().where('age', '>', 0).whereNotIn('id', []),
+            'whereBetween': () => t().where('age', '>', 0).whereBetween('age', [1, undefined]),
+            'grupo undefined': () => t().whereGroup(q => { q.where('id', '=', undefined); }),
+        };
+        if (!IS_MONGO) empty['where null'] = () => t().where('id', '=', null);
+        for (const [label, q] of Object.entries(empty)) {
+            await fails(`get ${label}`, () => q().get());
+            await fails(`update ${label}`, () => q().update({ status: 'x' }));
+            await fails(`delete ${label}`, () => q().delete());
+        }
+        await fails('find undefined', () => t().find(undefined));
+        await fails('delete grupo vacío', () => t().whereGroup(() => {}).delete());
+        assert.strictEqual(Number(await t().count()), before);
+        assert.strictEqual(Number(await t().where('status', '=', 'x').count()), 0);
+
+        // Valores "falsy" legítimos y NULL explícito siguen funcionando
+        assert.strictEqual((await t().where('age', '=', 0).get()).length, 0);
+        assert.strictEqual((await t().where('name', '=', '').get()).length, 0);
+        assert.strictEqual((await t().whereNotNull('name').get()).length, before);
+    });
+
+    if (IS_MONGO) {
+        await test('upsert() compara la clave de conflicto de forma literal', async () => {
+            const s = () => db.table('upsert_literal');
+            await s().upsert([{ key: 'a', value: '1' }], ['key']);
+            await s().upsert([{ key: { $ne: null }, value: 'hacked' }], ['key']).catch(() => {});
+            assert.strictEqual((await s().where('key', '=', 'a').first()).value, '1');
+            await s().upsert([{ key: 'a', value: '2' }], ['key']);
+            assert.strictEqual((await s().where('key', '=', 'a').first()).value, '2');
+            await assert.rejects(() => s().upsert([{ key: undefined, value: 'x' }], ['key']));
+            await s().truncate();
+        });
+    }
+
     await test('valores con comillas y backslashes se guardan intactos', async () => {
         const tricky = `O'Brien \\ "quoted" 'x`;
         await db.table('users').insert([{ name: tricky, email: 'q@test.com', age: 1 }]);

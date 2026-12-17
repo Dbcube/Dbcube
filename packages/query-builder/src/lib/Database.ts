@@ -284,7 +284,37 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
     }
 
     /**
+     * A condition without a value used to be ignored, so the query ran without
+     * it: `where('id', '=', undefined).delete()` emptied the table.
+     */
+    private assertConditionValue(column: string, operator: string, value: unknown): void {
+        if (operator === 'IS NULL' || operator === 'IS NOT NULL') return;
+        if (operator === 'IN' || operator === 'NOT IN') {
+            if (!Array.isArray(value) || value.length === 0) {
+                throw new Error(`${operator} on '${column}' needs a non-empty list of values.`);
+            }
+            return;
+        }
+        if (operator === 'BETWEEN' || operator === 'NOT BETWEEN') {
+            if (!Array.isArray(value) || value.length !== 2 || value.some(v => v === undefined || v === null)) {
+                throw new Error(`${operator} on '${column}' needs two values.`);
+            }
+            return;
+        }
+        // On MongoDB, comparing with null is valid: it matches a null or absent field.
+        const nullAllowed = this.engine?.getConfig?.()?.type === 'mongodb';
+        if (value === undefined || (value === null && !nullAllowed)) {
+            throw new Error(
+                `The value for '${column}' ${operator} is ${value}. To match NULL use whereNull() or whereNotNull().`
+            );
+        }
+    }
+
+    /**
      * Adds a WHERE condition to the query.
+     *
+     * Throws if the value is undefined, null or an empty list. To match NULL use
+     * whereNull(); for an optional filter, add the condition only when there is a value.
      *
      * @param {string} column - The column to filter by.
      * @param {string} operator - The comparison operator (e.g., '=', '>', '<', 'IS NULL', 'IS NOT NULL').
@@ -299,6 +329,7 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
     where(column: string, operator: 'IS NULL' | 'IS NOT NULL'): Table<T>;
     where(column: string, operator: '=' | '!=' | '<>' | '>' | '<' | '>=' | '<=' | 'LIKE' | 'NOT LIKE' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN', value: any): Table<T>;
     where(column: string, operator: string, value?: any): Table<T> {
+        this.assertConditionValue(column, operator, value);
         const clone = this.clone();
         clone.dml.where.push({
             column,
@@ -327,6 +358,7 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
     orWhere(column: string, operator: 'IS NULL' | 'IS NOT NULL'): Table<T>;
     orWhere(column: string, operator: '=' | '!=' | '<>' | '>' | '<' | '>=' | '<=' | 'LIKE' | 'NOT LIKE' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN', value: any): Table<T>;
     orWhere(column: string, operator: string, value?: any): Table<T> {
+        this.assertConditionValue(column, operator, value);
         const clone = this.clone();
         clone.dml.where.push({
             column,
@@ -391,19 +423,7 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
      * console.log(users); // [{ id: 1, name: 'John', age: 30 }, { id: 2, name: 'Jane', age: 25 }]
      */
     whereBetween(column: string, values: [any, any]): Table<T> {
-        const clone = this.clone();
-        const [value1, value2] = values;
-        if (value1 !== undefined && value2 !== undefined) {
-            clone.dml.where.push({
-                column,
-                operator: 'BETWEEN',
-                value: [value1, value2],
-                type: clone.nextType,
-                isGroup: false
-            });
-            clone.nextType = 'AND';
-        }
-        return clone;
+        return this.where(column, 'BETWEEN', values);
     }
 
     /**
@@ -418,18 +438,7 @@ export class Table<T extends DatabaseRecord = DatabaseRecord> {
      * console.log(users); // [{ id: 1, name: 'John' }, { id: 2, name: 'Jane' }]
      */
     whereIn(column: string, values: any[]): Table<T> {
-        const clone = this.clone();
-        if (Array.isArray(values) && values.length > 0) {
-            clone.dml.where.push({
-                column,
-                operator: 'IN',
-                value: values,
-                type: clone.nextType,
-                isGroup: false
-            });
-            clone.nextType = 'AND';
-        }
-        return clone;
+        return this.where(column, 'IN', values);
     }
 
     /**
@@ -1113,6 +1122,7 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * console.log(user); // { id: 1, name: 'John' }
      */
     async find(value: string | number, column: string = 'id'): Promise<T | null> {
+        this.assertConditionValue(column, '=', value);
         // Hot path: la query más frecuente de cualquier app. Sin computed
         // fields, triggers ni relaciones pendientes no hay nada que preparar —
         // un DML literal evita la cadena de clones (~0.3-0.5ms por llamada).
@@ -1347,18 +1357,7 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * const users = await db.table('users').whereNotIn('status', ['banned', 'deleted']).get();
      */
     whereNotIn(column: string, values: any[]): Table<T> {
-        const clone = this.clone();
-        if (Array.isArray(values) && values.length > 0) {
-            clone.dml.where.push({
-                column,
-                operator: 'NOT IN',
-                value: values,
-                type: clone.nextType,
-                isGroup: false
-            });
-            clone.nextType = 'AND';
-        }
-        return clone;
+        return this.where(column, 'NOT IN', values);
     }
 
     /**
@@ -1405,6 +1404,7 @@ clone.dml.columns = [`MIN(${column}) AS min`];
      * .groupBy('user_id').having('COUNT(*)', '>', 5)
      */
     having(column: string, operator: string, value?: any): Table<T> {
+        this.assertConditionValue(column, operator, value);
         const clone = this.clone();
         clone.dml.having = clone.dml.having ?? [];
         clone.dml.having.push({
@@ -1591,7 +1591,13 @@ clone.dml.columns = [`MIN(${column}) AS min`];
             // y al insertar escribe la fila completa.
             const updates = data.map(row => {
                 const q: Record<string, unknown> = {};
-                for (const k of conflictKeys) q[k] = row[k];
+                for (const k of conflictKeys) {
+                    if (row[k] === undefined) {
+                        throw new Error(`The upsert method requires a value for the conflict key '${k}'.`);
+                    }
+                    // $eq compares literally: an object such as { $ne: null } is not an operator
+                    q[k] = { $eq: row[k] };
+                }
 
                 const set: Record<string, unknown> = {};
                 for (const c of targets) if (c in row) set[c] = row[c];

@@ -1286,6 +1286,69 @@ fn cleanup_dead_processes() -> Result<()> {
     Ok(())
 }
 
+/// Rejects conditions that cannot be turned into a filter.
+///
+/// A condition without a usable value used to be skipped, so the query ran
+/// without it: `where('id', '=', undefined).delete()` emptied the table. Every
+/// path that builds a filter calls this first.
+fn validate_conditions(dml: &DMLQuery, is_mongodb: bool) -> Result<()> {
+    let filters = count_valid_conditions(&dml.where_conditions, is_mongodb)?;
+    count_valid_conditions(&dml.having, is_mongodb)?;
+
+    // `whereGroup(() => {})` adds no filter. Harmless in a read, not in a write.
+    let is_write = matches!(dml.query_type.as_str(), "update" | "delete");
+    if is_write && filters == 0 && !dml.where_conditions.is_empty() {
+        return Err(anyhow::anyhow!(
+            "The WHERE of this {} has no conditions: it would affect every row", dml.query_type
+        ));
+    }
+    Ok(())
+}
+
+fn count_valid_conditions(conditions: &[WhereCondition], is_mongodb: bool) -> Result<usize> {
+    let mut count = 0;
+    for condition in conditions {
+        if condition.is_group {
+            count += count_valid_conditions(condition.conditions.as_deref().unwrap_or(&[]), is_mongodb)?;
+            continue;
+        }
+        let column = condition.column.as_deref().unwrap_or("");
+        let operator = condition.operator.as_deref().unwrap_or("");
+        if column.is_empty() || operator.is_empty() {
+            return Err(anyhow::anyhow!("A WHERE or HAVING condition needs a column and an operator"));
+        }
+        // JSON null llega como None, igual que un valor ausente (undefined)
+        let value = condition.value.as_ref().filter(|v| !v.is_null());
+        match operator {
+            "IS NULL" | "IS NOT NULL" => {}
+            "IN" | "NOT IN" => {
+                if !value.and_then(|v| v.as_array()).is_some_and(|v| !v.is_empty()) {
+                    return Err(anyhow::anyhow!("{} on '{}' needs a non-empty list of values", operator, column));
+                }
+            }
+            "BETWEEN" | "NOT BETWEEN" => {
+                let complete = value.and_then(|v| v.as_array())
+                    .is_some_and(|v| v.len() == 2 && v.iter().all(|x| !x.is_null()));
+                if !complete {
+                    return Err(anyhow::anyhow!("{} on '{}' needs two values", operator, column));
+                }
+            }
+            // En MongoDB comparar con null es válido: campo nulo o ausente
+            "=" | "!=" | "<>" if is_mongodb => {}
+            _ => {
+                if value.is_none() {
+                    return Err(anyhow::anyhow!(
+                        "The value for '{}' {} is null or undefined. To match NULL use whereNull() or whereNotNull()",
+                        column, operator
+                    ));
+                }
+            }
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 fn build_where_clause(conditions: &[WhereCondition], motor: &str) -> String {
     if conditions.is_empty() {
         return String::new();
@@ -1561,6 +1624,7 @@ fn build_where_clause_params(conditions: &[WhereCondition], motor: &str, sp: &mu
 
 /// Traduce el plan DML a SQL con TODOS los valores como bind params.
 fn translate_dml_to_sql_params(dml: &DMLQuery, motor: &str) -> Result<(String, Vec<serde_json::Value>)> {
+    validate_conditions(dml, false)?;
     let mut sp = SqlParams::new(motor);
 
     let sql = match dml.query_type.as_str() {
@@ -1973,6 +2037,7 @@ async fn execute_single_insert(dml: &DMLQuery, pools: &SmartDatabasePools) -> Re
 }
 
 fn translate_dml_to_sql(dml: &DMLQuery, motor: &str) -> Result<String> {
+    validate_conditions(dml, false)?;
     match dml.query_type.as_str() {
         "select" => {
             let mut query = String::new();
@@ -3405,6 +3470,7 @@ fn build_mongodb_column_structure(doc: &mongodb::bson::Document) -> serde_json::
 }
 
 async fn execute_mongodb_query(dml: &mut DMLQuery, db: &Database) -> Result<QueryResult> {
+    validate_conditions(dml, true)?;
     let collection = db.collection::<mongodb::bson::Document>(&dml.table);
 
     // Un select con agregación (count/sum/avg/max/min) debe ir al pipeline de
@@ -4099,6 +4165,72 @@ mod identifier_injection_tests {
 }
 
 #[cfg(test)]
+mod empty_condition_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn dml(query_type: &str, conditions: serde_json::Value) -> DMLQuery {
+        serde_json::from_value(json!({
+            "type": query_type, "database": "d", "table": "t", "columns": ["*"], "distinct": false,
+            "joins": [], "where": conditions, "orderBy": [], "groupBy": [], "limit": null,
+            "offset": null, "data": {"a": 1}, "aggregation": null, "having": []
+        })).unwrap()
+    }
+
+    fn cond(operator: &str, value: serde_json::Value) -> serde_json::Value {
+        json!({"column": "id", "operator": operator, "value": value, "type": "AND", "isGroup": false})
+    }
+
+    fn group(conditions: serde_json::Value) -> serde_json::Value {
+        json!({"type": "AND", "isGroup": true, "conditions": conditions})
+    }
+
+    #[test]
+    fn conditions_without_a_value_are_errors() {
+        let missing = json!({"column": "id", "operator": "=", "type": "AND", "isGroup": false});
+        let invalid = [
+            missing, cond("=", json!(null)), cond("LIKE", json!(null)), cond("IN", json!([])),
+            cond("NOT IN", json!([])), cond("IN", json!("a")), cond("BETWEEN", json!([1])),
+            cond("BETWEEN", json!([1, null])), cond("", json!(1)),
+        ];
+        for c in invalid {
+            for query_type in ["select", "update", "delete"] {
+                for conditions in [json!([c.clone()]), json!([cond("=", json!(1)), c.clone()]), json!([group(json!([c.clone()]))])] {
+                    let dml = dml(query_type, conditions);
+                    assert!(translate_dml_to_sql_params(&dml, "postgresql").is_err(), "{} {}", query_type, c);
+                    assert!(translate_dml_to_sql(&dml, "sqlite").is_err(), "{} {}", query_type, c);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_groups_are_errors_only_in_writes() {
+        let only_group = json!([group(json!([]))]);
+        assert!(translate_dml_to_sql_params(&dml("select", only_group.clone()), "mysql").is_ok());
+        for query_type in ["update", "delete"] {
+            assert!(translate_dml_to_sql_params(&dml(query_type, only_group.clone()), "mysql").is_err());
+            assert!(validate_conditions(&dml(query_type, only_group.clone()), true).is_err());
+        }
+    }
+
+    #[test]
+    fn valid_conditions_still_work() {
+        let conditions = json!([
+            cond("=", json!(0)), cond("=", json!("")), cond("=", json!(false)), cond("IN", json!([1])),
+            cond("BETWEEN", json!([1, 2])), cond("IS NULL", json!(null)), group(json!([cond(">", json!(1))]))
+        ]);
+        for query_type in ["select", "update", "delete"] {
+            assert!(translate_dml_to_sql_params(&dml(query_type, conditions.clone()), "postgresql").is_ok());
+        }
+        // Sin condiciones (truncate, listados) no cambia nada
+        assert!(translate_dml_to_sql_params(&dml("delete", json!([])), "postgresql").is_ok());
+        assert!(validate_conditions(&dml("select", json!([cond("=", json!(null))])), true).is_ok());
+        assert!(validate_conditions(&dml("select", json!([cond("IN", json!([]))])), true).is_err());
+    }
+}
+
+#[cfg(test)]
 mod mongodb_injection_tests {
     use super::*;
     use serde_json::json;
@@ -4740,6 +4872,7 @@ async fn execute_mongodb_dml_in_session(
     database: &Database,
     session: &mut mongodb::ClientSession,
 ) -> Result<QueryResult> {
+    validate_conditions(dml, true)?;
     let collection = database.collection::<mongodb::bson::Document>(&dml.table);
 
     match dml.query_type.as_str() {
