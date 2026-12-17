@@ -1,46 +1,49 @@
-# query-engine v2.1.5
+# query-engine v2.1.6
 
-**Security fix for MongoDB: request data can no longer act as an operator.**
-Upgrade if you use Dbcube with MongoDB. PostgreSQL, MySQL and SQLite got their
-fix in v2.1.4, which this version includes.
+**A condition without a value is now an error, not a missing filter.** Upgrade
+on every database: before this version, a missing value could make `delete()`
+empty the whole table.
 
 ## What was wrong
 
-The MongoDB filter was built from column names and values without checking them
-for operators:
+On PostgreSQL, MySQL and SQLite, a `where` whose value was `undefined`, `null`
+or an empty list was silently dropped, and the query ran without it:
 
 ```ts
-// body.token = { "$ne": null } matched any user
-db.table('users').where('token', '=', body.token).first()
-
-// filter.name = "$where" ran JavaScript on the MongoDB server
-db.table('users').where(filter.name, '=', filter.value).get()
+// req.body.id is missing → DELETE FROM users, with no WHERE
+await db.table('users').where('id', '=', req.body.id).delete();
 ```
 
-## What v2.1.5 does
+Reads were affected too: a missing tenant or owner id returned every row.
 
-- **Operators inside values are rejected** in `where()`, including lists and
-  nested objects: `$ne`, `$gt`, `$regex`, regular expressions and the rest. The
-  query fails with a clear error.
-- **Operators as field names are rejected** in `where()`, `orderBy()` and
-  `sum/avg/max/min`. DBRef fields such as `author.$id` still work.
-- **Equality uses `$eq`**, so a value is always compared literally.
-- **Values returned by the engine still work** in the next query: `{ $oid }`,
-  dates, numbers and binary. `where('_id', '=', row._id)` behaves as before.
+## What v2.1.6 does
 
-The same checks apply inside transactions, and to updates and deletes.
+- **`where`, `orWhere` and `having` fail** with a clear error when the value is
+  `undefined` or `null`, when `IN` / `NOT IN` get an empty list, or when
+  `BETWEEN` does not get two values. This applies to reads and writes, inside
+  groups and inside transactions.
+- **An `update()` or `delete()` whose WHERE ends up with no conditions** (for
+  example an empty `whereGroup()`) fails instead of touching every row.
+- **MongoDB** gets the same checks, except that `where(col, '=', null)` stays
+  valid there: it matches a null or missing field.
 
-`raw()` still sends your command document to MongoDB as it is, and so do the
-conflict keys of `upsert()`. Check the type of request values before using them
-there.
+Valid values such as `0`, `''` and `false` work as before, and so does a query
+with no `where` at all.
 
 ## Breaking change
 
-Code that passed an operator on purpose, such as
-`where('age', '=', { $gt: 30 })`, now fails. Use the builder's operators
-(`where('age', '>', 30)`, `LIKE`, `IN`, `BETWEEN`) or `raw()`.
+Code that relied on a missing value being ignored, for example an optional
+filter written as `where('status', '=', req.query.status)`, now fails. Add the
+condition only when there is a value. To match NULL on SQL databases, use
+`whereNull()` / `whereNotNull()`.
 
-Nothing changes for PostgreSQL, MySQL and SQLite.
+## With npm 6.0.1
+
+`@dbcube/query-builder` 6.0.1 adds the same checks in the builder, so the error
+appears where the condition is written. It also makes `whereIn()` /
+`whereNotIn()` with an empty list an error (6.0.0 dropped them before they
+reached the engine), and on MongoDB compares the conflict keys of `upsert()`
+literally. The engine fix works with npm 6.0.0 too.
 
 ## Binaries available
 
@@ -48,10 +51,10 @@ Nothing changes for PostgreSQL, MySQL and SQLite.
 
 | Platform | Download |
 |---|---|
-| Windows x64 | [query-engine-v2.1.5-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-windows-x64.zip) |
-| Linux x64 | [query-engine-v2.1.5-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-linux-x64.zip) |
-| macOS x64 (Intel) | [query-engine-v2.1.5-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-macos-x64.zip) |
-| macOS arm64 (Apple Silicon) | [query-engine-v2.1.5-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.5-macos-arm64.zip) |
+| Windows x64 | [query-engine-v2.1.6-windows-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.6-windows-x64.zip) |
+| Linux x64 | [query-engine-v2.1.6-linux-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.6-linux-x64.zip) |
+| macOS x64 (Intel) | [query-engine-v2.1.6-macos-x64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.6-macos-x64.zip) |
+| macOS arm64 (Apple Silicon) | [query-engine-v2.1.6-macos-arm64.zip](https://github.com/Dbcube/binaries/releases/download/query-engine/query-engine-v2.1.6-macos-arm64.zip) |
 
 Each ZIP carries three artifacts: the standalone executable (versioned), the
 embedded FFI library and the napi addon (both unversioned — the loader resolves
@@ -64,20 +67,20 @@ explicitly:
 
 ```bash
 dbcube update                             # latest engines
-dbcube run download query-engine v2.1.5   # a specific version
+dbcube run download query-engine v2.1.6   # a specific version
 ```
 
 ## Compatibility
 
 - Node.js 18+ · Windows x64, Linux x64, macOS x64 & arm64.
 - Works with MySQL, PostgreSQL, SQLite, MongoDB and Turso — local or cloud (TLS).
-- Backward-compatible with v2.1.4, except for the breaking change above. No configuration changes.
+- Backward-compatible with v2.1.5, except for the breaking change above. No configuration changes.
 
 ## Checksums (SHA-256)
 
 ```
-d7be5d14cff3c72e7952db994c86a36b23004aab5208ff4b92b3e50ccd3c7fc3  query-engine-v2.1.5-windows-x64.zip
-463c1800821c869ab0d9152c7396fa4d7558c8f8d4596a0e73dcd6b257f04660  query-engine-v2.1.5-linux-x64.zip
-7bc46f005e3601b951dd75a4e936f8736647652ad220650b923fc5ac34ee80c3  query-engine-v2.1.5-macos-x64.zip
-bca2e285b2843d855c926f0fd734a029e1d07e38fae9e9f38153225e3f0d69b0  query-engine-v2.1.5-macos-arm64.zip
+19d04b9ad1d8775261704497481e4bdcaa4671e6ec817580dc254fb86c1fd768  query-engine-v2.1.6-windows-x64.zip
+85aae854fb6eb14067b00cf10288c42f354f60065c6eb9bbd31ae9408ff50b03  query-engine-v2.1.6-linux-x64.zip
+ba086abc0d59bdb6b1b43c79f13cccdfe11ffa37e4b90e8e4108168b74afac09  query-engine-v2.1.6-macos-x64.zip
+17be3b3604ce06810c6811fd5661b84768a983c4dd716db42d6454e10fe75645  query-engine-v2.1.6-macos-arm64.zip
 ```

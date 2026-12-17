@@ -1,6 +1,6 @@
 {
   "name": "@dbcube/cli",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "main": "src/index.js",
   "scripts": {
     "dbcube": "node src/index.js",
